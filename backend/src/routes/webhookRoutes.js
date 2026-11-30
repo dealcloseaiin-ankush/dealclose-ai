@@ -6,6 +6,11 @@ const instagramController = require('../controllers/instagram.webhook.controller
 const exotelController = require('../controllers/exotel.webhook.controller');
 const universalController = require('../controllers/universal.webhook.controller');
 const twilioWebhookController = require('../controllers/twilio.webhook.controller');
+const plivoController = require('../controllers/plivo.webhook.controller');
+
+// Plivo (Voice AI Real-Time Streams)
+router.post('/plivo/voice', plivoController.handlePlivoVoice);
+router.get('/plivo/voice', plivoController.handlePlivoVoice);
 
 // Exotel (Voice Calls)
 router.post('/voice', exotelController.handleIncomingVoice);

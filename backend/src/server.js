@@ -47,14 +47,25 @@ const port = 5005;
 
 const server = http.createServer(app);
 
-// 🚀 MULTI-WEBSOCKET SETUP: Twilio Calling & Mobile/Web App Calling
+// 🚀 MULTI-WEBSOCKET SETUP: Twilio, Plivo Calling & Mobile/Web App Calling
 const wssTwilio = new WebSocket.Server({ noServer: true });
+const wssPlivo = new WebSocket.Server({ noServer: true });
 const wssMobile = new WebSocket.Server({ noServer: true });
 const wssChat = new WebSocket.Server({ noServer: true }); // 🚀 NEW: For Live Chat Updates
 
 wssTwilio.on('connection', (ws) => {
   console.log('🔗 [WebSocket] Twilio Stream Connection established');
   require('./websockets/twilioStreamHandler')(ws);
+});
+
+wssPlivo.on('connection', (ws) => {
+  console.log('🚀 [WebSocket] Plivo Stream Connection established');
+  try {
+    require('./websockets/plivoStreamHandler')(ws);
+  } catch (error) {
+    console.error('❌ [WebSocket] Plivo Stream Handler Error:', error.message);
+    ws.close();
+  }
 });
 
 wssMobile.on('connection', (ws) => {
@@ -83,6 +94,8 @@ server.on('upgrade', (request, socket, head) => {
 
   if (pathname === '/api/webhooks/twilio/stream') {
     wssTwilio.handleUpgrade(request, socket, head, (ws) => wssTwilio.emit('connection', ws, request));
+  } else if (pathname === '/api/webhooks/plivo/stream') {
+    wssPlivo.handleUpgrade(request, socket, head, (ws) => wssPlivo.emit('connection', ws, request));
   } else if (pathname === '/api/webhooks/mobile/stream') {
     wssMobile.handleUpgrade(request, socket, head, (ws) => wssMobile.emit('connection', ws, request));
   } else if (pathname === '/api/chat/stream') { // 🚀 NEW: Chat WebSocket Route

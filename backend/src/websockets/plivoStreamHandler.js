@@ -1,0 +1,244 @@
+const OpenAI = require('openai');
+const Call = require('../models/callModel');
+const Lead = require('../models/leadModel');
+const WebSocket = require('ws');
+
+// Global Pre-cached Audio for Plivo (8kHz mulaw)
+let cachedPlivoGreetingAudio = null;
+const ETHICAL_AI_GREETING = "Namaste! Main DealClose ka AI assistant bol raha hoon. Boliye, main aapki kya madad kar sakta hoon?";
+const DNC_REGEX = /(mat karo|nahi chahiye|band karo|call mat karna|phone mat karo|delete karo|dnd|don't call|do not call)/i;
+
+/**
+ * Synthesize Deepgram TTS in 8kHz mulaw for Plivo
+ */
+async function synthesizePlivoTts(text) {
+  if (!process.env.DEEPGRAM_API_KEY) return null;
+  try {
+    const ttsResponse = await fetch('https://api.deepgram.com/v1/speak?model=aura-asteria-en&encoding=mulaw&sample_rate=8000', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Token ${process.env.DEEPGRAM_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ text })
+    });
+    if (ttsResponse.ok) {
+      let buf = Buffer.from(await ttsResponse.arrayBuffer());
+      if (buf.length > 44 && buf.slice(0, 4).toString('ascii') === 'RIFF') {
+        buf = buf.slice(44);
+      }
+      return buf.toString('base64');
+    }
+  } catch (err) {
+    console.warn("Plivo TTS synthesis error:", err.message);
+  }
+  return null;
+}
+
+// Pre-warm greeting audio
+if (process.env.DEEPGRAM_API_KEY) {
+  synthesizePlivoTts(ETHICAL_AI_GREETING).then(audio => {
+    if (audio) {
+      cachedPlivoGreetingAudio = audio;
+      console.log(`⚡ [Plivo] Pre-cached ethical greeting audio (8kHz mulaw)`);
+    }
+  });
+}
+
+module.exports = function (ws) {
+  let callId = 'PLIVO_' + Date.now();
+  let streamId = null;
+  let rawTranscript = [];
+  let conversationHistory = [];
+  let isAiSpeaking = false;
+  let activePhone = null;
+
+  const openai = process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('dummy')
+    ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+    : null;
+
+  // 1. Deepgram STT (8kHz mulaw, Hindi/Hinglish, 300ms endpointing)
+  let deepgramLive;
+  try {
+    deepgramLive = new WebSocket('wss://api.deepgram.com/v1/listen?model=nova-2&language=hi&smart_format=true&encoding=mulaw&sample_rate=8000&endpointing=300&interim_results=true', {
+      headers: { Authorization: `Token ${process.env.DEEPGRAM_API_KEY}` }
+    });
+
+    deepgramLive.on('open', () => {
+      console.log(`✅ [Plivo Deepgram STT] Live connection active.`);
+    });
+
+    deepgramLive.on('message', async (data) => {
+      try {
+        const response = JSON.parse(data);
+        if (!response.channel || !response.channel.alternatives[0]) return;
+
+        const transcript = response.channel.alternatives[0].transcript?.trim() || '';
+        if (!transcript) return;
+
+        // Barge-in: If customer speaks while AI is playing audio, interrupt!
+        if (isAiSpeaking && transcript.length > 3) {
+          console.log(`🚨 [Plivo Barge-in] Customer spoke: "${transcript}". Clearing audio queue.`);
+          isAiSpeaking = false;
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ event: 'clearAudio' }));
+          }
+        }
+
+        if (response.is_final || response.speech_final) {
+          console.log(`👤 [Customer on Plivo]: "${transcript}"`);
+          rawTranscript.push({ speaker: 'Customer', text: transcript, time: new Date() });
+          conversationHistory.push({ role: 'user', content: transcript });
+
+          // DNC Check
+          if (DNC_REGEX.test(transcript)) {
+            await handleDnc(transcript);
+            return;
+          }
+
+          await processAiTurn();
+        }
+      } catch (err) {
+        console.error("Plivo STT error:", err.message);
+      }
+    });
+
+    deepgramLive.on('error', (err) => {
+      console.error(`❌ [Plivo STT Error]:`, err.message);
+    });
+  } catch (err) {
+    console.error("Plivo Deepgram init error:", err.message);
+    return ws.close();
+  }
+
+  async function handleDnc(transcript) {
+    const dncClosing = "Theek hai ji, main aapka number Do Not Call list me daal raha hoon. Aage se call nahi aayegi. Namaste.";
+    rawTranscript.push({ speaker: 'AI', text: dncClosing, time: new Date() });
+    const audioB64 = await synthesizePlivoTts(dncClosing);
+    if (audioB64 && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ event: 'playAudio', media: { payload: audioB64 } }));
+    }
+  }
+
+  async function processAiTurn() {
+    if (!openai) return;
+    try {
+      isAiSpeaking = true;
+      const systemPrompt = "You are a professional, polite AI calling assistant. Keep answers brief (1-2 short sentences maximum). Speak in natural conversational Hinglish. Be respectful and warm.";
+
+      const stream = await openai.chat.completions.create({
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'system', content: systemPrompt }, ...conversationHistory],
+        max_tokens: 65,
+        temperature: 0.2,
+        stream: true
+      });
+
+      let fullAiText = "";
+      let sentenceBuffer = "";
+
+      for await (const chunk of stream) {
+        const token = chunk.choices[0]?.delta?.content || "";
+        if (!token) continue;
+
+        sentenceBuffer += token;
+        fullAiText += token;
+
+        const match = sentenceBuffer.match(/([^\.?!।\n]+[\.?!।\n]+)/);
+        if (match) {
+          const sentence = match[1].trim();
+          sentenceBuffer = sentenceBuffer.slice(match[0].length);
+
+          if (sentence.length > 0) {
+            const audioB64 = await synthesizePlivoTts(sentence);
+            if (audioB64 && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ event: 'playAudio', media: { payload: audioB64 } }));
+            }
+          }
+        }
+      }
+
+      if (sentenceBuffer.trim().length > 0 && ws.readyState === WebSocket.OPEN) {
+        const trailing = sentenceBuffer.trim();
+        const audioB64 = await synthesizePlivoTts(trailing);
+        if (audioB64 && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ event: 'playAudio', media: { payload: audioB64 } }));
+        }
+      }
+
+      if (fullAiText.trim().length > 0) {
+        const clean = fullAiText.replace(/\*/g, '').trim();
+        conversationHistory.push({ role: 'assistant', content: clean });
+        rawTranscript.push({ speaker: 'AI', text: clean, time: new Date() });
+      }
+    } catch (e) {
+      console.warn("Plivo AI turn error:", e.message);
+    } finally {
+      isAiSpeaking = false;
+    }
+  }
+
+  // Receive WebSocket messages from Plivo
+  ws.on('message', async (message) => {
+    try {
+      const msg = JSON.parse(message);
+
+      if (msg.event === 'start') {
+        callId = msg.start?.callId || callId;
+        streamId = msg.start?.streamId || streamId;
+        activePhone = msg.start?.from || activePhone;
+        console.log(`📞 [Plivo Stream Start] Call ID: ${callId}, Stream: ${streamId}, From: ${activePhone}`);
+
+        // Immediate Ethical Greeting Playback
+        const greetingAudio = cachedPlivoGreetingAudio || await synthesizePlivoTts(ETHICAL_AI_GREETING);
+        if (greetingAudio && ws.readyState === WebSocket.OPEN) {
+          isAiSpeaking = true;
+          rawTranscript.push({ speaker: 'AI', text: ETHICAL_AI_GREETING, time: new Date() });
+          conversationHistory.push({ role: 'assistant', content: ETHICAL_AI_GREETING });
+          ws.send(JSON.stringify({ event: 'playAudio', media: { payload: greetingAudio } }));
+          setTimeout(() => { isAiSpeaking = false; }, 3000);
+        }
+
+      } else if (msg.event === 'media') {
+        // Inbound caller audio (mulaw payload)
+        if (msg.media?.payload && deepgramLive && deepgramLive.readyState === WebSocket.OPEN) {
+          const rawMulaw = Buffer.from(msg.media.payload, 'base64');
+          deepgramLive.send(rawMulaw);
+        }
+      } else if (msg.event === 'stop') {
+        console.log(`⏹️ [Plivo Stream Stop] Call ended: ${callId}`);
+        if (deepgramLive && deepgramLive.readyState === WebSocket.OPEN) {
+          deepgramLive.close();
+        }
+      }
+    } catch (err) {
+      // Non-fatal parse warning
+    }
+  });
+
+  ws.on('close', async () => {
+    console.log(`🔌 [Plivo Stream Closed] Call ${callId}`);
+    if (deepgramLive && deepgramLive.readyState === WebSocket.OPEN) {
+      deepgramLive.close();
+    }
+
+    // Save Call Record in DB
+    if (rawTranscript.length > 0) {
+      try {
+        const formatted = rawTranscript.map(t => ({ ...t, speaker: t.speaker === 'AI' ? 'Agent' : t.speaker }));
+        await Call.create({
+          sid: callId,
+          to: 'Plivo Number',
+          from: activePhone || 'Customer',
+          callType: 'web',
+          status: 'completed',
+          provider: 'plivo',
+          transcript: formatted,
+          summary: 'Plivo AI Voice Session Completed.'
+        });
+      } catch (dbErr) {
+        console.error("Plivo Call DB save error:", dbErr.message);
+      }
+    }
+  });
+};
