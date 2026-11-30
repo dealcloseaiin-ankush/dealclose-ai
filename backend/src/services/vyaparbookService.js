@@ -5,22 +5,24 @@
  * calling campaigns (Debtor Recovery, Quotation Follow-ups, Offers, etc.)
  */
 
-const VYAPARBOOK_BASE_URL = process.env.VYAPARBOOK_BASE_URL || 'https://monorapo-accountingapp-1.onrender.com/api/ai';
-const VYAPARBOOK_API_KEY = process.env.VYAPARBOOK_API_KEY || 'vyaparbook-ai-secret-key-2026';
-const VYAPARBOOK_COMPANY_ID = process.env.VYAPARBOOK_COMPANY_ID || '6a8314470d93e58ad0920950';
-
 class VyaparbookService {
-  constructor() {
-    this.baseUrl = VYAPARBOOK_BASE_URL;
-    this.apiKey = VYAPARBOOK_API_KEY;
-    this.companyId = VYAPARBOOK_COMPANY_ID;
+  getBaseUrl() {
+    return process.env.VYAPARBOOK_BASE_URL || 'https://monorapo-accountingapp-1.onrender.com/api/ai';
+  }
+
+  getApiKey() {
+    return process.env.VYAPARBOOK_API_KEY || 'vyaparbook-ai-secret-key-2026';
+  }
+
+  getCompanyId() {
+    return process.env.VYAPARBOOK_COMPANY_ID || '6a8314470d93e58ad0920950';
   }
 
   getConfig() {
     return {
-      baseUrl: this.baseUrl,
-      apiKey: this.apiKey,
-      companyId: this.companyId
+      baseUrl: this.getBaseUrl(),
+      apiKey: this.getApiKey(),
+      companyId: this.getCompanyId()
     };
   }
 
@@ -30,13 +32,14 @@ class VyaparbookService {
    */
   async fetchContacts({
     type = 'debtors',
-    companyId = this.companyId,
-    apiKey = this.apiKey,
+    companyId = this.getCompanyId(),
+    apiKey = this.getApiKey(),
     limit = 500,
     page = 1,
     minBalance = 1
   } = {}) {
-    const url = new URL(`${this.baseUrl}/contacts`);
+    const baseUrl = this.getBaseUrl();
+    const url = new URL(`${baseUrl}/contacts`);
     url.searchParams.append('type', type);
     url.searchParams.append('apiKey', apiKey);
     if (companyId) url.searchParams.append('companyId', companyId);
@@ -68,9 +71,10 @@ class VyaparbookService {
    * @param {string} phone 
    * @param {string} apiKey 
    */
-  async checkCallEligibility(phone, apiKey = this.apiKey) {
+  async checkCallEligibility(phone, apiKey = this.getApiKey()) {
     const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
-    const url = new URL(`${this.baseUrl}/customer/call-eligibility`);
+    const baseUrl = this.getBaseUrl();
+    const url = new URL(`${baseUrl}/customer/call-eligibility`);
     url.searchParams.append('phone', cleanPhone);
     url.searchParams.append('apiKey', apiKey);
 
@@ -113,10 +117,11 @@ class VyaparbookService {
     nextFollowUpDate = null,
     promisedAmount = 0,
     notes = '',
-    apiKey = this.apiKey
+    apiKey = this.getApiKey()
   }) {
     const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
-    const url = new URL(`${this.baseUrl}/calling/call-log`);
+    const baseUrl = this.getBaseUrl();
+    const url = new URL(`${baseUrl}/calling/call-log`);
     url.searchParams.append('apiKey', apiKey);
 
     const payload = {

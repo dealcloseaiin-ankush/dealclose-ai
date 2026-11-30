@@ -685,6 +685,13 @@ export default function Calls() {
       if (u) setWorkspaces([{ _id: 'main', name: u.businessName || 'Main Business' }, ...(u.workspaces || [])]);
     }).catch(console.error);
 
+    // Dynamically load VyaparBook ERP configuration from Render Environment
+    api.get('/vyaparbook/config').then(res => {
+      if (res.data?.config?.companyId) {
+        setVyaparbookCompanyId(res.data.config.companyId);
+      }
+    }).catch(() => {});
+
     fetchBuckets();
     fetchCallHistory();
     fetchGatewayData();
