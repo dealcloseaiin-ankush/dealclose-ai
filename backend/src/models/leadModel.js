@@ -93,6 +93,12 @@ const leadSchema = new Schema({
   isDnc: { type: Boolean, default: false },
   dncDate: { type: Date, default: null },
   accountingSoftware: { type: String, default: '' },
+  contactType: { 
+    type: String, 
+    enum: ['customer', 'udhar', 'plumber', 'electrician', 'contractor', 'general'], 
+    default: 'customer' 
+  },
+  tags: [{ type: String }],
 
   // --- Call AI & Telephony 5-Bucket Tracking ---
   callingBucket: {

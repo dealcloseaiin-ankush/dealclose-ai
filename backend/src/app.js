@@ -41,6 +41,7 @@ const metaAdsRoutes = require('./routes/metaAdsRoutes'); // 🚀 NEW: Meta Ads
 const backupRoutes = require('./routes/backupRoutes'); // 🚀 NEW: Google Drive Backup
 const billingRoutes = require('./routes/billingRoutes'); // 🚀 NEW: Billing & Costing
 const routingRoutes = require('./routes/routingRoutes'); // 🚀 NEW: Multi-Agent Call Routing
+const accountingSyncRoutes = require('./routes/accountingSyncRoutes'); // 🚀 NEW: Accounting Single-Link Sync
 // 📦 MODULAR FEATURES
 const scaniqRoutes = require('./routes/scaniqRoutes');
 const creditMandateRoutes = require('./routes/creditMandateRoutes');
@@ -114,6 +115,7 @@ app.use('/api/posts', postRoutes); // ✅ FIX: Using the new post routes with de
 app.use('/api/meta-ads', metaAdsRoutes); // 🚀 NEW: Meta Ads
 app.use('/api/billing', billingRoutes); // 🚀 NEW: Billing & Costing
 app.use('/api/routing', routingRoutes); // 🚀 NEW: Multi-Agent Call Routing Hub
+app.use('/api/accounting-sync', accountingSyncRoutes); // 🚀 NEW: Accounting Single-Link Sync
 app.use('/api/backup', backupRoutes); // 🚀 NEW: Google Drive Backup
 // 👇 YAHAN PAR HAI AAPKA IMAGE UPLOAD ROUTE 👇
 app.use('/api/upload', uploadRoutes);

@@ -52,6 +52,8 @@ module.exports = function (ws) {
   let conversationHistory = [];
   let isAiSpeaking = false;
   let activePhone = null;
+  let currentLead = null;
+  let activeSystemPrompt = "You are a professional, polite AI calling assistant. Keep answers brief (1-2 short sentences maximum). Speak in natural conversational Hinglish. Be respectful and warm.";
 
   const openai = process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('dummy')
     ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
@@ -124,7 +126,7 @@ module.exports = function (ws) {
     if (!openai) return;
     try {
       isAiSpeaking = true;
-      const systemPrompt = "You are a professional, polite AI calling assistant. Keep answers brief (1-2 short sentences maximum). Speak in natural conversational Hinglish. Be respectful and warm.";
+      const systemPrompt = activeSystemPrompt;
 
       const stream = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
@@ -186,17 +188,48 @@ module.exports = function (ws) {
       if (msg.event === 'start') {
         callId = msg.start?.callId || callId;
         streamId = msg.start?.streamId || streamId;
-        activePhone = msg.start?.from || activePhone;
-        console.log(`📞 [Plivo Stream Start] Call ID: ${callId}, Stream: ${streamId}, From: ${activePhone}`);
+        activePhone = msg.start?.to || msg.start?.from || activePhone;
+        console.log(`📞 [Plivo Stream Start] Call ID: ${callId}, Stream: ${streamId}, Phone: ${activePhone}`);
 
-        // Immediate Ethical Greeting Playback
-        const greetingAudio = cachedPlivoGreetingAudio || await synthesizePlivoTts(ETHICAL_AI_GREETING);
+        // Dynamic Persona Lookup based on Lead contactType (Plumber, Electrician, Udhar, Customer)
+        let dynamicGreeting = ETHICAL_AI_GREETING;
+        try {
+          const cleanPhone = String(activePhone || '').replace(/\D/g, '').slice(-10);
+          if (cleanPhone.length >= 10) {
+            currentLead = await Lead.findOne({ phoneNumber: { $regex: cleanPhone + '$' } }).lean();
+          }
+        } catch (leadLookupErr) {
+          console.warn("Plivo Lead lookup non-fatal:", leadLookupErr.message);
+        }
+
+        if (currentLead) {
+          const leadName = currentLead.name || 'Ji';
+          const type = currentLead.contactType || 'customer';
+          const due = currentLead.dueAmount || 0;
+
+          if (type === 'plumber') {
+            dynamicGreeting = `Namaste ${leadName}! Dukan se baat kar raha hoon. Plumbers bhaiyon ke liye Astral aur Supreme pipes aur fittings par special wholesale rate offer aaya hai.`;
+            activeSystemPrompt = `You are the AI caller for a premier Hardware & Sanitary store in Sarangarh. You are talking to ${leadName}, a valued plumber/mistri. Inform him about wholesale prices, fresh stock of Astral/Supreme fittings, PVC/CPVC pipes, and quick site delivery. Keep answers short (1-2 sentences in natural Hindi/Hinglish). Be respectful and address him respectfully.`;
+          } else if (type === 'electrician') {
+            dynamicGreeting = `Namaste ${leadName}! Dukan se call hai. Electricians ke liye Havells aur Polycab wires aur switch accessories par special discount aaya hai.`;
+            activeSystemPrompt = `You are the AI caller for an Electrical supply store in Sarangarh. You are talking to ${leadName}, an electrical technician/wireman. Offer wholesale prices for Polycab/Havells wires, modular switches, and MCBs. Keep replies brief (1-2 short sentences in Hindi/Hinglish).`;
+          } else if (type === 'udhar' || due > 0) {
+            dynamicGreeting = `Namaste ${leadName}! Main dukan ke accounts section se call kar raha hoon. Aapke pending balance ke bare me baat karni thi.`;
+            activeSystemPrompt = `You are a polite, professional accounts assistant for the store. You are speaking with ${leadName}. They have a pending udhar balance of Rs. ${due}. Speak very politely and respectfully in Hindi/Hinglish. Inquire when they can clear the balance or make a partial UPI payment. Never be aggressive. Keep answers to 1-2 short sentences.`;
+          } else {
+            dynamicGreeting = `Namaste ${leadName}! Main dukan se AI assistant bol raha hoon. Boliye, main aapki kya madad kar sakta hoon?`;
+            activeSystemPrompt = `You are a polite AI assistant for the hardware, paints and sanitary shop in Sarangarh speaking with ${leadName}. Assist them with product availability, prices, and orders. Keep answers brief (1-2 sentences in conversational Hinglish).`;
+          }
+        }
+
+        // Immediate Ethical / Contextual Greeting Playback
+        const greetingAudio = await synthesizePlivoTts(dynamicGreeting);
         if (greetingAudio && ws.readyState === WebSocket.OPEN) {
           isAiSpeaking = true;
-          rawTranscript.push({ speaker: 'AI', text: ETHICAL_AI_GREETING, time: new Date() });
-          conversationHistory.push({ role: 'assistant', content: ETHICAL_AI_GREETING });
+          rawTranscript.push({ speaker: 'AI', text: dynamicGreeting, time: new Date() });
+          conversationHistory.push({ role: 'assistant', content: dynamicGreeting });
           ws.send(JSON.stringify({ event: 'playAudio', media: { payload: greetingAudio } }));
-          setTimeout(() => { isAiSpeaking = false; }, 3000);
+          setTimeout(() => { isAiSpeaking = false; }, 3200);
         }
 
       } else if (msg.event === 'media') {

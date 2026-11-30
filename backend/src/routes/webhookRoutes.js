@@ -7,6 +7,7 @@ const exotelController = require('../controllers/exotel.webhook.controller');
 const universalController = require('../controllers/universal.webhook.controller');
 const twilioWebhookController = require('../controllers/twilio.webhook.controller');
 const plivoController = require('../controllers/plivo.webhook.controller');
+const accountingSyncController = require('../controllers/accountingSyncController');
 
 // Plivo (Voice AI Real-Time Streams & Recording Callbacks)
 router.post('/plivo/voice', plivoController.handlePlivoVoice);
@@ -34,6 +35,9 @@ router.post('/instagram', instagramController.handleInstagramWebhook);
 
 // Universal (Shopify, Vyapar, etc.)
 router.post('/universal', universalController.handleUniversalData);
+
+// Single-Link Accounting App Webhook Receiver
+router.post('/accounting-sync', accountingSyncController.handleAccountingWebhook);
 
 // Outbound CRM Webhook (NewPropertyHub Broadcast)
 router.post('/outbound', universalController.handleOutboundMessage);

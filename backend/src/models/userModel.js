@@ -135,6 +135,7 @@ const userSchema = new Schema({
   servedPinCodes: [{ type: String }], // Array of local pin codes they deliver to
   productCategories: [{ type: String }], // e.g. ["Electronics", "Mobiles"]
   vyaparWebsiteUrl: { type: String }, // Link to their vyaparindia.online page
+  accountingSyncUrl: { type: String, default: '' }, // Single link to sync all accounting/shop contacts
   optInForSharedLeads: { type: Boolean, default: true }, // Willing to buy cancelled leads from others
   businessProfile: {
     catalog: [{

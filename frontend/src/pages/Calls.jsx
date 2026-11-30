@@ -8,7 +8,7 @@ import {
   Square, CheckSquare, Settings2, Play, Users, Flame, Send,
   FileSpreadsheet, CreditCard, Upload, ArrowDownToLine, DollarSign,
   Signal, Wifi, Battery, QrCode, Wrench, Briefcase, SlidersHorizontal, CheckCircle,
-  ShoppingBag, Edit3, Download
+  ShoppingBag, Edit3, Download, Link2, Copy
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -122,7 +122,21 @@ function SortableLeadCard({ lead, onCall, onLogCall, onAiCall, isSelected, onTog
             )}
           </button>
           <div>
-            <h4 className="font-bold text-white text-sm leading-snug">{lead.name || 'Lead'}</h4>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h4 className="font-bold text-white text-sm leading-snug">{lead.name || 'Lead'}</h4>
+              {lead.contactType === 'plumber' && (
+                <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">🔧 Plumber</span>
+              )}
+              {lead.contactType === 'electrician' && (
+                <span className="bg-yellow-500/20 text-yellow-300 border border-yellow-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">⚡ Electrician</span>
+              )}
+              {lead.contactType === 'contractor' && (
+                <span className="bg-purple-500/20 text-purple-300 border border-purple-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">🏗️ Contractor</span>
+              )}
+              {lead.contactType === 'udhar' && (
+                <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">💳 Udhar</span>
+              )}
+            </div>
             <p className="text-xs text-gray-400 font-mono mt-0.5">{lead.phoneNumber || lead.phone || 'No Phone'}</p>
           </div>
         </div>
@@ -405,6 +419,10 @@ export default function Calls() {
   const [parsedBills, setParsedBills] = useState([]);
   const [isImportingBills, setIsImportingBills] = useState(false);
   const [importSummary, setImportSummary] = useState(null);
+  const [activeSyncTab, setActiveSyncTab] = useState('single_link'); // 'single_link' or 'excel_file'
+  const [accountingSyncUrl, setAccountingSyncUrl] = useState(user?.accountingSyncUrl || '');
+  const [isSyncingUrl, setIsSyncingUrl] = useState(false);
+  const [urlSyncStats, setUrlSyncStats] = useState(null);
 
   // 📱 SIM Gateway & Role Brain States
   const [gatewayDevices, setGatewayDevices] = useState([]);
@@ -1099,6 +1117,35 @@ export default function Calls() {
     }
   };
 
+  // 🚀 Fetch & Categorize from ONE Single Link (Vyapar, Khatabook, Google Sheets, Tally Webhook)
+  const handleSyncFromSingleLink = async () => {
+    if (!accountingSyncUrl || !accountingSyncUrl.trim().startsWith('http')) {
+      toast.error('Kripya valid Accounting Link (URL) enter karein (e.g. Google Sheets CSV ya Webhook)!');
+      return;
+    }
+
+    setIsSyncingUrl(true);
+    try {
+      const res = await api.post('/accounting-sync/sync-url', {
+        url: accountingSyncUrl.trim(),
+        workspaceId: activeWorkspace
+      });
+
+      if (res.data.success) {
+        toast.success(res.data.message || 'Contacts synced & categorized successfully!', { duration: 5000 });
+        setUrlSyncStats(res.data.stats);
+        await fetchBuckets();
+      } else {
+        toast.error(res.data.message || 'Sync failed');
+      }
+    } catch (err) {
+      console.error('Accounting Single Link Sync Error:', err);
+      toast.error(err.response?.data?.message || 'Failed to sync from link');
+    } finally {
+      setIsSyncingUrl(false);
+    }
+  };
+
   const handleLaunchAiCampaign = async () => {
     if (selectedLeadIds.length === 0) {
       toast.error('Please select at least 1 lead to call!');
@@ -1247,13 +1294,14 @@ export default function Calls() {
 
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-between md:justify-end">
           
-          {/* Accounting Excel Import Button */}
+          {/* Accounting Single-Link & Excel Import Button */}
           <button
             onClick={() => setShowAccountingModal(true)}
-            className="px-3 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-md shadow-emerald-950/40"
-            title="Import Excel from Tally Prime, Busy, Vyapar, Marg"
+            className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-md shadow-emerald-950/40"
+            title="Sync Contacts via Single Link (Vyapar, Khatabook, Sheets, Tally)"
           >
-            <FileSpreadsheet size={15} /> <span>Import Accounting Excel</span>
+            <Link2 size={15} /> <span>🔗 Single-Link Accounting Sync</span>
+            <span className="bg-emerald-950/60 text-emerald-300 border border-emerald-400/30 text-[10px] px-1.5 py-0.2 rounded-md font-bold">Auto</span>
           </button>
 
           <div className="flex bg-[#121216] border border-gray-800 p-1 rounded-xl">
@@ -2720,93 +2768,224 @@ export default function Calls() {
 
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center">
-                <FileSpreadsheet size={24} />
+                <Link2 size={24} />
               </div>
               <div>
-                <h2 className="text-lg md:text-xl font-bold text-white">Import Accounting Dues (Excel / CSV)</h2>
-                <p className="text-xs text-gray-400">Sync pending bills from your accounting software directly into AI Calling queue.</p>
+                <h2 className="text-lg md:text-xl font-bold text-white">Accounting &amp; Contact Sync Hub</h2>
+                <p className="text-xs text-gray-400">Sync all your Plumbers, Electricians, Udhar Dues &amp; Customers from a single link or file.</p>
               </div>
             </div>
 
-            {/* Software Selection Tabs */}
-            <div>
-              <label className="block text-gray-400 text-xs font-bold mb-2">Select Your Accounting Software:</label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {[
-                  { id: 'Tally Prime', label: '🔵 Tally Prime', hint: 'Receivables Export' },
-                  { id: 'Busy Accounting', label: '🟠 Busy ERP', hint: 'Bill-by-Bill Dues' },
-                  { id: 'Vyapar', label: '🟢 Vyapar App', hint: 'Unpaid Invoices' },
-                  { id: 'Marg ERP', label: '🟣 Marg ERP', hint: 'Party Outstanding' },
-                  { id: 'Custom Excel', label: '⚪ Any Excel/CSV', hint: 'Standard Columns' },
-                ].map(sw => (
-                  <button
-                    key={sw.id}
-                    onClick={() => setAccountingSoftware(sw.id)}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
-                      accountingSoftware === sw.id
-                        ? 'bg-emerald-600/20 border-emerald-500 text-white shadow-sm'
-                        : 'bg-[#161620] border-gray-800 text-gray-400 hover:text-white'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-white">{sw.label}</p>
-                    <p className="text-[10px] text-gray-400 mt-0.5">{sw.hint}</p>
-                  </button>
-                ))}
-              </div>
+            {/* Sync Mode Switcher */}
+            <div className="flex items-center gap-2 p-1 bg-[#0b0b12] border border-gray-800 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => setActiveSyncTab('single_link')}
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                  activeSyncTab === 'single_link'
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <Link2 size={14} /> <span>🔗 Single-Link Live Sync (Recommended)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSyncTab('excel_file')}
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                  activeSyncTab === 'excel_file'
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet size={14} /> <span>📁 Upload Excel / CSV</span>
+              </button>
             </div>
 
-            {/* Smart Deduplication Explainer Banner */}
-            <div className="bg-[#141824] border border-blue-500/30 rounded-2xl p-3 text-xs text-blue-200 flex items-start gap-2.5">
-              <Shield size={16} className="text-blue-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-white">Smart Deduplication &amp; Protection Active:</p>
-                <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed">
-                  Agar aap har hafte sheet dubara upload karenge, toh <strong>purana bill duplicate nahi banega</strong> (Ramesh ka wahi pending bill update hoga). Aur jis bill ko aapne <strong>&ldquo;Paid&rdquo;</strong> mark kar diya hai, use galti se bhi dubara call nahi jayegi!
-                </p>
-              </div>
-            </div>
+            {/* TAB 1: SINGLE LINK LIVE SYNC */}
+            {activeSyncTab === 'single_link' && (
+              <div className="space-y-4">
+                <div className="bg-[#141824] border border-emerald-500/30 rounded-2xl p-3.5 text-xs text-emerald-200">
+                  <p className="font-bold text-white flex items-center gap-1.5">
+                    <Sparkles size={14} className="text-emerald-400" />
+                    Ek Single Link Se Sabhi Category Auto-Categorize Honge:
+                  </p>
+                  <p className="text-[11px] text-gray-300 mt-1 leading-relaxed">
+                    Aapke accounting sheet ya software ke ek hi link me sabhi contacts honge. DealClose AI automatically unhe detect karega:
+                    <strong className="text-cyan-300"> 🔧 Plumber</strong>,
+                    <strong className="text-yellow-300"> ⚡ Electrician</strong>,
+                    <strong className="text-amber-300"> 💳 Udhar (Due &gt; ₹0)</strong>, aur
+                    <strong className="text-emerald-300"> 👥 Normal Customers</strong>.
+                    Udhar wale contacts automatic <strong>&ldquo;Today&apos;s Active Queue&rdquo;</strong> me add ho jayenge taaki AI payment reminder call lagaye!
+                  </p>
+                </div>
 
-            {/* Agreed Payment Commitment (Credit Period) Setting */}
-            <div className="bg-[#14141e] border border-gray-800 p-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                  🤝 Default Payment Commitment (Credit Window):
-                </label>
-                <p className="text-[11px] text-gray-400 mt-0.5">
-                  Agar Excel sheet me credit terms nahi likha hai, toh kitne din ka commitment maanna hai? (Default: 7 Din)
-                </p>
-              </div>
+                <div className="space-y-2">
+                  <label className="block text-gray-300 text-xs font-bold">
+                    Paste Your Accounting / Google Sheet Single Link:
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={accountingSyncUrl}
+                      onChange={(e) => setAccountingSyncUrl(e.target.value)}
+                      placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv ya accounting API URL"
+                      className="flex-1 bg-[#0e0e14] border border-gray-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 outline-none font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSyncFromSingleLink}
+                      disabled={isSyncingUrl}
+                      className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw size={14} className={isSyncingUrl ? 'animate-spin' : ''} />
+                      <span>{isSyncingUrl ? 'Fetching & Categorizing...' : 'Sync Now ⚡'}</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-400">
+                    💡 Tip: Google Sheets me <strong>File &rarr; Share &rarr; Publish to web &rarr; CSV</strong> chunein aur link yahan paste karein.
+                  </p>
+                </div>
 
-              <div className="flex items-center gap-2">
-                {[7, 15, 30, 45].map(days => (
-                  <button
-                    key={days}
-                    type="button"
-                    onClick={() => setDefaultCommitmentDays(days)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      defaultCommitmentDays === days
-                        ? 'bg-emerald-600 text-white shadow-md'
-                        : 'bg-[#1b1b26] text-gray-400 hover:text-white border border-gray-700'
-                    }`}
-                  >
-                    {days} Days {days === 7 && '(Standard)'}
-                  </button>
-                ))}
-              </div>
-            </div>
+                {/* Live Stats Display if synced */}
+                {urlSyncStats && (
+                  <div className="bg-[#121218] border border-emerald-500/40 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-bold text-white flex items-center gap-1.5">
+                        <CheckCircle size={14} className="text-emerald-400" /> Contacts Synced &amp; Categorized:
+                      </span>
+                      <span className="text-emerald-400 font-mono font-bold">{urlSyncStats.total} Records</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                      <div className="bg-[#1a1a24] p-2 rounded-xl border border-cyan-500/30 text-center">
+                        <p className="text-[10px] text-cyan-300 font-semibold">🔧 Plumbers</p>
+                        <p className="text-base font-black text-white">{urlSyncStats.plumbers || 0}</p>
+                      </div>
+                      <div className="bg-[#1a1a24] p-2 rounded-xl border border-yellow-500/30 text-center">
+                        <p className="text-[10px] text-yellow-300 font-semibold">⚡ Electricians</p>
+                        <p className="text-base font-black text-white">{urlSyncStats.electricians || 0}</p>
+                      </div>
+                      <div className="bg-[#1a1a24] p-2 rounded-xl border border-amber-500/30 text-center">
+                        <p className="text-[10px] text-amber-300 font-semibold">💳 Udhar Dues</p>
+                        <p className="text-base font-black text-white">{urlSyncStats.udhar || 0}</p>
+                      </div>
+                      <div className="bg-[#1a1a24] p-2 rounded-xl border border-emerald-500/30 text-center">
+                        <p className="text-[10px] text-emerald-300 font-semibold">👥 Customers</p>
+                        <p className="text-base font-black text-white">{urlSyncStats.customers || 0}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-            {/* File Dropzone */}
-            <div className="border-2 border-dashed border-gray-700 hover:border-emerald-500/80 rounded-2xl p-6 text-center transition-all bg-[#0e0e14] relative">
-              <input
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                onChange={handleAccountingExcelFile}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-              <Upload size={32} className="mx-auto text-emerald-400 mb-2" />
-              <p className="text-sm font-bold text-white">Choose or Drag {accountingSoftware} Excel File Here</p>
-              <p className="text-xs text-gray-400 mt-1">Supports .XLSX, .XLS, or .CSV (Headers: Party Name, Phone, Invoice No, Amount, Overdue Days)</p>
-            </div>
+                {/* Direct Accounting Webhook Info */}
+                <div className="bg-[#0f1016] border border-gray-800 rounded-2xl p-3 text-xs space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-gray-300 flex items-center gap-1">
+                      <Zap size={13} className="text-indigo-400" />
+                      Direct Push Webhook (For Vyapar / Custom Accounting App):
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText('https://dealcloseai.in/api/webhooks/accounting-sync');
+                        toast.success('Webhook URL copied to clipboard!');
+                      }}
+                      className="text-[10px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1 bg-indigo-500/10 px-2 py-0.5 rounded-lg border border-indigo-500/30 font-bold"
+                    >
+                      <Copy size={11} /> Copy URL
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-gray-500 font-mono select-all bg-black/50 p-2 rounded-xl border border-gray-800/80">
+                    https://dealcloseai.in/api/webhooks/accounting-sync
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: EXCEL / CSV UPLOAD */}
+            {activeSyncTab === 'excel_file' && (
+              <div className="space-y-4">
+                {/* Software Selection Tabs */}
+                <div>
+                  <label className="block text-gray-400 text-xs font-bold mb-2">Select Your Accounting Software:</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {[
+                      { id: 'Tally Prime', label: '🔵 Tally Prime', hint: 'Receivables Export' },
+                      { id: 'Busy Accounting', label: '🟠 Busy ERP', hint: 'Bill-by-Bill Dues' },
+                      { id: 'Vyapar', label: '🟢 Vyapar App', hint: 'Unpaid Invoices' },
+                      { id: 'Marg ERP', label: '🟣 Marg ERP', hint: 'Party Outstanding' },
+                      { id: 'Custom Excel', label: '⚪ Any Excel/CSV', hint: 'Standard Columns' },
+                    ].map(sw => (
+                      <button
+                        key={sw.id}
+                        onClick={() => setAccountingSoftware(sw.id)}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          accountingSoftware === sw.id
+                            ? 'bg-emerald-600/20 border-emerald-500 text-white shadow-sm'
+                            : 'bg-[#161620] border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-white">{sw.label}</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5">{sw.hint}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Smart Deduplication Explainer Banner */}
+                <div className="bg-[#141824] border border-blue-500/30 rounded-2xl p-3 text-xs text-blue-200 flex items-start gap-2.5">
+                  <Shield size={16} className="text-blue-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-white">Smart Deduplication &amp; Protection Active:</p>
+                    <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed">
+                      Agar aap har hafte sheet dubara upload karenge, toh <strong>purana bill duplicate nahi banega</strong> (Ramesh ka wahi pending bill update hoga). Aur jis bill ko aapne <strong>&ldquo;Paid&rdquo;</strong> mark kar diya hai, use galti se bhi dubara call nahi jayegi!
+                    </p>
+                  </div>
+                </div>
+
+                {/* Agreed Payment Commitment (Credit Period) Setting */}
+                <div className="bg-[#14141e] border border-gray-800 p-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                      🤝 Default Payment Commitment (Credit Window):
+                    </label>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      Kitne din ka commitment maanna hai? (Default: 7 Din)
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {[7, 15, 30, 45].map(days => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setDefaultCommitmentDays(days)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                          defaultCommitmentDays === days
+                            ? 'bg-emerald-600 text-white shadow-md'
+                            : 'bg-[#1b1b26] text-gray-400 hover:text-white border border-gray-700'
+                        }`}
+                      >
+                        {days} Days {days === 7 && '(Standard)'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* File Dropzone */}
+                <div className="border-2 border-dashed border-gray-700 hover:border-emerald-500/80 rounded-2xl p-6 text-center transition-all bg-[#0e0e14] relative">
+                  <input
+                    type="file"
+                    accept=".xlsx, .xls, .csv"
+                    onChange={handleAccountingExcelFile}
+                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                  />
+                  <Upload size={32} className="mx-auto text-emerald-400 mb-2" />
+                  <p className="text-sm font-bold text-white">Choose or Drag {accountingSoftware} Excel File Here</p>
+                  <p className="text-xs text-gray-400 mt-1">Supports .XLSX, .XLS, or .CSV (Headers: Party Name, Phone, Invoice No, Amount, Overdue Days)</p>
+                </div>
+              </div>
+            )}
 
             {/* Parsed Preview Table */}
             {parsedBills.length > 0 && (
