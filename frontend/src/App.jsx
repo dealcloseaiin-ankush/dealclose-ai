@@ -43,6 +43,7 @@ const WhatsAppTemplates = lazyWithRetry(() => import('./pages/WhatsAppTemplates'
 const Chats = lazyWithRetry(() => import('./pages/Chats'));
 const Contacts = lazyWithRetry(() => import('./pages/Contacts'));
 const Calls = lazyWithRetry(() => import('./pages/Calls'));
+const CallRouting = lazyWithRetry(() => import('./pages/CallRouting'));
 const Wallet = lazyWithRetry(() => import('./pages/Wallet'));
 const Settings = lazyWithRetry(() => import('./pages/Settings'));
 const CrmPage = lazyWithRetry(() => import('./pages/CrmPage'));
@@ -318,6 +319,7 @@ export default function App() {
               <Route path="contacts" element={<Contacts />} />
               <Route path="crm" element={<CrmPage />} />
               <Route path="calls" element={<Calls />} />
+              <Route path="call-routing" element={<CallRouting />} />
               <Route path="wallet" element={<Wallet />} />
               <Route path="settings" element={<Settings />} />
               <Route path="change-password" element={<ChangePassword />} />

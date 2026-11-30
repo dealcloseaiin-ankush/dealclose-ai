@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth'; // Assuming you have this hook
 import useWorkspaceStore from '../store/workspaceStore'; // 🚀 NEW: Import useWorkspaceStore
 import { useInboxStore } from '../store/inboxStore';
-import { ChevronLeft, Menu, LayoutDashboard, MessageSquare, Users, ShoppingBag, Briefcase, Megaphone, FileText, Bot, Repeat, TrendingUp, Package, Phone, BarChart2, Settings, Wallet, UserCog, Clipboard, ScanEye, Shield, DollarSign, CreditCard, Lock, Code, Calendar, Home, Sparkles, Link2, ShieldCheck, Gift } from 'lucide-react';
+import { ChevronLeft, Menu, LayoutDashboard, MessageSquare, Users, ShoppingBag, Briefcase, Megaphone, FileText, Bot, Repeat, TrendingUp, Package, Phone, PhoneForwarded, BarChart2, Settings, Wallet, UserCog, Clipboard, ScanEye, Shield, DollarSign, CreditCard, Lock, Code, Calendar, Home, Sparkles, Link2, ShieldCheck, Gift } from 'lucide-react';
 import { FaInstagram, FaFacebookF } from 'react-icons/fa'; // For Instagram/Facebook specific icons
 
 export default function Sidebar() {
@@ -62,6 +62,7 @@ export default function Sidebar() {
         { name: 'Pixel Analytics', path: '/tracking-analytics', icon: <BarChart2 size={18} /> },
         { name: 'Order Dispatch', path: '/dispatch', icon: <Package size={18} /> },
         { name: 'Calls', path: '/calls', icon: <Phone size={18} /> },
+        { name: 'Call Routing', path: '/call-routing', icon: <PhoneForwarded size={18} /> },
         { name: 'Analytics', path: '/monthly-report', icon: <BarChart2 size={18} /> }
       ]
     },
