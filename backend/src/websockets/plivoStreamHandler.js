@@ -1,6 +1,7 @@
 const OpenAI = require('openai');
 const Call = require('../models/callModel');
 const Lead = require('../models/leadModel');
+const vyaparbookService = require('../services/vyaparbookService');
 const WebSocket = require('ws');
 
 // Global Pre-cached Audio for Plivo (8kHz mulaw)
@@ -216,9 +217,8 @@ module.exports = function (ws) {
           } else if (type === 'udhar' || due > 0) {
             dynamicGreeting = `Namaste ${leadName}! Main dukan ke accounts section se call kar raha hoon. Aapke pending balance ke bare me baat karni thi.`;
             activeSystemPrompt = `You are a polite, professional accounts assistant for the store. You are speaking with ${leadName}. They have a pending udhar balance of Rs. ${due}. Speak very politely and respectfully in Hindi/Hinglish. Inquire when they can clear the balance or make a partial UPI payment. Never be aggressive. Keep answers to 1-2 short sentences.`;
-          } else {
-            dynamicGreeting = `Namaste ${leadName}! Main dukan se AI assistant bol raha hoon. Boliye, main aapki kya madad kar sakta hoon?`;
-            activeSystemPrompt = `You are a polite AI assistant for the hardware, paints and sanitary shop in Sarangarh speaking with ${leadName}. Assist them with product availability, prices, and orders. Keep answers brief (1-2 sentences in conversational Hinglish).`;
+          if (currentLead.aiContextSummary) {
+            activeSystemPrompt = `You are a professional, polite AI voice calling assistant representing the business speaking with ${leadName}. Context: "${currentLead.aiContextSummary}". Keep your answers brief (1-2 short sentences maximum in natural conversational Hindi/Hinglish). Be respectful and courteous.`;
           }
         }
 
@@ -269,6 +269,36 @@ module.exports = function (ws) {
           transcript: formatted,
           summary: 'Plivo AI Voice Session Completed.'
         });
+
+        // 🔄 Step 3: Post-Call Webhook to VyaparBook ERP (if contact came from VyaparBook)
+        if (currentLead && (currentLead.vyaparbookPartyId || currentLead.accountingSoftware === 'VyaparBook ERP')) {
+          let callOutcome = 'promised';
+          const fullText = rawTranscript.map(t => t.text).join(' ').toLowerCase();
+
+          if (/(dnd|mat call|band karo|don't call|do not call)/i.test(fullText)) {
+            callOutcome = 'do_not_call';
+          } else if (/(galat|wrong number|nahi hai)/i.test(fullText)) {
+            callOutcome = 'wrong_number';
+          } else if (/(de diya|jama ho gaya|paid|chuka diya)/i.test(fullText)) {
+            callOutcome = 'paid';
+          } else if (/(bhej dunga|kal|parso|tarikh|somwar|shukrawar|commitment|pakka)/i.test(fullText)) {
+            callOutcome = 'promised';
+          } else if (rawTranscript.length <= 2) {
+            callOutcome = 'did_not_pick';
+          }
+
+          const notes = `AI Voice Call completed (${rawTranscript.length} dialogue turns). Outcome: ${callOutcome}.`;
+
+          await vyaparbookService.logCallResult({
+            partyId: currentLead.vyaparbookPartyId,
+            phone: activePhone,
+            callOutcome,
+            followUpDays: 4,
+            nextFollowUpDate: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString(),
+            promisedAmount: currentLead.dueAmount || 0,
+            notes
+          }).catch(vbErr => console.warn('VyaparBook Post Call log non-fatal error:', vbErr.message));
+        }
       } catch (dbErr) {
         console.error("Plivo Call DB save error:", dbErr.message);
       }

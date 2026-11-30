@@ -1,0 +1,156 @@
+/**
+ * 🤖 VyaparBook ERP (Red Accounting) Integration Service
+ * ====================================================================
+ * Connects DealCloseAI with VyaparBook ERP for automated AI voice
+ * calling campaigns (Debtor Recovery, Quotation Follow-ups, Offers, etc.)
+ */
+
+const VYAPARBOOK_BASE_URL = process.env.VYAPARBOOK_BASE_URL || 'https://monorapo-accountingapp-1.onrender.com/api/ai';
+const VYAPARBOOK_API_KEY = process.env.VYAPARBOOK_API_KEY || 'vyaparbook-ai-secret-key-2026';
+const VYAPARBOOK_COMPANY_ID = process.env.VYAPARBOOK_COMPANY_ID || '6a8314470d93e58ad0920950';
+
+class VyaparbookService {
+  constructor() {
+    this.baseUrl = VYAPARBOOK_BASE_URL;
+    this.apiKey = VYAPARBOOK_API_KEY;
+    this.companyId = VYAPARBOOK_COMPANY_ID;
+  }
+
+  getConfig() {
+    return {
+      baseUrl: this.baseUrl,
+      apiKey: this.apiKey,
+      companyId: this.companyId
+    };
+  }
+
+  /**
+   * 1. Fetch live contact queue for a campaign
+   * @param {Object} params - { type, companyId, apiKey, limit, page, minBalance }
+   */
+  async fetchContacts({
+    type = 'debtors',
+    companyId = this.companyId,
+    apiKey = this.apiKey,
+    limit = 500,
+    page = 1,
+    minBalance = 1
+  } = {}) {
+    const url = new URL(`${this.baseUrl}/contacts`);
+    url.searchParams.append('type', type);
+    url.searchParams.append('apiKey', apiKey);
+    if (companyId) url.searchParams.append('companyId', companyId);
+    if (limit) url.searchParams.append('limit', String(limit));
+    if (page) url.searchParams.append('page', String(page));
+    if (minBalance !== undefined) url.searchParams.append('minBalance', String(minBalance));
+
+    console.log(`📡 [VyaparBook] Fetching contacts from: ${url.toString()}`);
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        'x-api-key': apiKey,
+        'User-Agent': 'DealCloseAI-VyaparBook-Client/1.0'
+      }
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`VyaparBook API error (${response.status}): ${errText}`);
+    }
+
+    return await response.json();
+  }
+
+  /**
+   * 2. Pre-Call Live Eligibility Check (1s before dialing)
+   * Verifies if customer paid in last minute or has active future promise date.
+   * @param {string} phone 
+   * @param {string} apiKey 
+   */
+  async checkCallEligibility(phone, apiKey = this.apiKey) {
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+    const url = new URL(`${this.baseUrl}/customer/call-eligibility`);
+    url.searchParams.append('phone', cleanPhone);
+    url.searchParams.append('apiKey', apiKey);
+
+    console.log(`🛡️ [VyaparBook] Checking call eligibility for: ${cleanPhone}`);
+    try {
+      const response = await fetch(url.toString(), {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'x-api-key': apiKey,
+          'User-Agent': 'DealCloseAI-VyaparBook-Client/1.0'
+        }
+      });
+
+      if (!response.ok) {
+        console.warn(`[VyaparBook] Eligibility check returned HTTP ${response.status}`);
+        return { success: true, eligibleToCall: true, reason: 'FALLBACK_HTTP_ERROR' };
+      }
+
+      const data = await response.json();
+      console.log(`🛡️ [VyaparBook Eligibility]: Phone: ${cleanPhone} | Eligible: ${data.eligibleToCall} | Reason: ${data.reason || 'OK'}`);
+      return data;
+    } catch (err) {
+      console.warn(`[VyaparBook] Eligibility check non-fatal error:`, err.message);
+      // Fallback: If network check fails, don't block the caller unless strictly necessary
+      return { success: true, eligibleToCall: true, reason: 'NETWORK_FALLBACK' };
+    }
+  }
+
+  /**
+   * 3. Post-Call Webhook (Logging outcome back into VyaparBook ERP)
+   * @param {Object} logData 
+   */
+  async logCallResult({
+    partyId,
+    quotationId = null,
+    phone,
+    callOutcome = 'promised',
+    followUpDays = 0,
+    nextFollowUpDate = null,
+    promisedAmount = 0,
+    notes = '',
+    apiKey = this.apiKey
+  }) {
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+    const url = new URL(`${this.baseUrl}/calling/call-log`);
+    url.searchParams.append('apiKey', apiKey);
+
+    const payload = {
+      partyId: partyId || null,
+      quotationId: quotationId || null,
+      phone: cleanPhone,
+      callOutcome,
+      followUpDays: Number(followUpDays) || 0,
+      nextFollowUpDate: nextFollowUpDate || null,
+      promisedAmount: Number(promisedAmount) || 0,
+      notes: notes || 'DealCloseAI Voice Call Completed'
+    };
+
+    console.log(`🔄 [VyaparBook Call Log] Dispatching outcome for ${cleanPhone}:`, payload);
+    try {
+      const response = await fetch(url.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'x-api-key': apiKey,
+          'User-Agent': 'DealCloseAI-VyaparBook-Client/1.0'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const resData = await response.json();
+      console.log(`✅ [VyaparBook Call Log Response]:`, resData);
+      return resData;
+    } catch (err) {
+      console.error(`❌ [VyaparBook Call Log Failed]:`, err.message);
+      return { success: false, error: err.message };
+    }
+  }
+}
+
+module.exports = new VyaparbookService();

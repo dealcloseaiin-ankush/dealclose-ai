@@ -93,6 +93,8 @@ const leadSchema = new Schema({
   isDnc: { type: Boolean, default: false },
   dncDate: { type: Date, default: null },
   accountingSoftware: { type: String, default: '' },
+  vyaparbookPartyId: { type: String, default: null },
+  aiContextSummary: { type: String, default: '' },
   contactType: { 
     type: String, 
     enum: ['customer', 'udhar', 'plumber', 'electrician', 'contractor', 'general'], 

@@ -419,10 +419,17 @@ export default function Calls() {
   const [parsedBills, setParsedBills] = useState([]);
   const [isImportingBills, setIsImportingBills] = useState(false);
   const [importSummary, setImportSummary] = useState(null);
-  const [activeSyncTab, setActiveSyncTab] = useState('single_link'); // 'single_link' or 'excel_file'
+  const [activeSyncTab, setActiveSyncTab] = useState('vyaparbook'); // 'vyaparbook', 'single_link', or 'excel_file'
   const [accountingSyncUrl, setAccountingSyncUrl] = useState(user?.accountingSyncUrl || '');
   const [isSyncingUrl, setIsSyncingUrl] = useState(false);
   const [urlSyncStats, setUrlSyncStats] = useState(null);
+
+  // 🤖 VyaparBook ERP (Red Accounting) States
+  const [vyaparbookCampaign, setVyaparbookCampaign] = useState('debtors');
+  const [vyaparbookCompanyId, setVyaparbookCompanyId] = useState('6a8314470d93e58ad0920950');
+  const [vyaparbookMinBalance, setVyaparbookMinBalance] = useState(1);
+  const [isSyncingVyaparbook, setIsSyncingVyaparbook] = useState(false);
+  const [vyaparbookSyncStats, setVyaparbookSyncStats] = useState(null);
 
   // 📱 SIM Gateway & Role Brain States
   const [gatewayDevices, setGatewayDevices] = useState([]);
@@ -1143,6 +1150,32 @@ export default function Calls() {
       toast.error(err.response?.data?.message || 'Failed to sync from link');
     } finally {
       setIsSyncingUrl(false);
+    }
+  };
+
+  // 🤖 1-Click Sync from VyaparBook ERP (Red Accounting)
+  const handleSyncVyaparbook = async () => {
+    setIsSyncingVyaparbook(true);
+    try {
+      const res = await api.post('/vyaparbook/sync-campaign', {
+        campaignType: vyaparbookCampaign,
+        companyId: vyaparbookCompanyId,
+        minBalance: vyaparbookMinBalance,
+        workspaceId: activeWorkspace
+      });
+
+      if (res.data.success) {
+        toast.success(res.data.message || 'VyaparBook ERP campaign synced!', { duration: 5000 });
+        setVyaparbookSyncStats(res.data.stats);
+        await fetchBuckets();
+      } else {
+        toast.error(res.data.message || 'Sync failed');
+      }
+    } catch (err) {
+      console.error('VyaparBook Sync error:', err);
+      toast.error(err.response?.data?.message || err.response?.data?.error || 'Failed to sync from VyaparBook ERP');
+    } finally {
+      setIsSyncingVyaparbook(false);
     }
   };
 
@@ -2777,30 +2810,172 @@ export default function Calls() {
             </div>
 
             {/* Sync Mode Switcher */}
-            <div className="flex items-center gap-2 p-1 bg-[#0b0b12] border border-gray-800 rounded-2xl">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 bg-[#0b0b12] border border-gray-800 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => setActiveSyncTab('vyaparbook')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  activeSyncTab === 'vyaparbook'
+                    ? 'bg-gradient-to-r from-rose-600 via-red-600 to-amber-600 text-white shadow-md'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <span>🤖 VyaparBook ERP</span>
+                <span className="bg-black/40 text-amber-300 text-[10px] px-1.5 py-0.2 rounded font-mono font-bold">API</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveSyncTab('single_link')}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                   activeSyncTab === 'single_link'
                     ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <Link2 size={14} /> <span>🔗 Single-Link Live Sync (Recommended)</span>
+                <Link2 size={13} /> <span>🔗 Single-Link Sync</span>
               </button>
               <button
                 type="button"
                 onClick={() => setActiveSyncTab('excel_file')}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                   activeSyncTab === 'excel_file'
                     ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md'
                     : 'text-gray-400 hover:text-white'
                 }`}
               >
-                <FileSpreadsheet size={14} /> <span>📁 Upload Excel / CSV</span>
+                <FileSpreadsheet size={13} /> <span>📁 Excel / CSV</span>
               </button>
             </div>
+
+            {/* TAB 0: VYAPARBOOK ERP (RED ACCOUNTING) DIRECT INTEGRATION */}
+            {activeSyncTab === 'vyaparbook' && (
+              <div className="space-y-4">
+                <div className="bg-[#181014] border border-rose-500/40 rounded-2xl p-3.5 text-xs text-rose-200">
+                  <div className="flex items-center justify-between mb-1">
+                    <p className="font-bold text-white flex items-center gap-1.5">
+                      <Sparkles size={14} className="text-amber-400" />
+                      VyaparBook ERP (Red Accounting) Live Calling Engine:
+                    </p>
+                    <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                      Connected Live ✅
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-300 leading-relaxed">
+                    VyaparBook se live contacts fetch honge, dial karne se 1 second pehle <strong>Pre-Call Eligibility Check</strong> hoga (taaki payment de chuke customer ko call na jaye), aur call khatam hote hi outcome <strong>VyaparBook me auto-save</strong> hoga!
+                  </p>
+                </div>
+
+                {/* Campaign Selection */}
+                <div>
+                  <label className="block text-gray-300 text-xs font-bold mb-2">Select Campaign Type:</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {[
+                      { id: 'debtors', label: '💳 Debtor Recovery', hint: 'उधारी वसूली (Due Balance)' },
+                      { id: 'quotations', label: '📋 Quotations Follow-up', hint: 'कोटेशन लीड्स फॉलो-अप' },
+                      { id: 'offers', label: '🎁 Repeat Sales & Offers', hint: 'पुराने ग्राहक ऑफर्स' },
+                      { id: 'tradesmen', label: '🔧 Tradesmen / Mistri', hint: 'कारीगर व प्लंबर' },
+                      { id: 'suppliers', label: '🏭 Suppliers', hint: 'सप्लायर पार्टी' },
+                      { id: 'all', label: '🌐 All Contacts', hint: 'सभी एक्टिव कॉन्टैक्ट्स' },
+                    ].map(camp => (
+                      <button
+                        key={camp.id}
+                        type="button"
+                        onClick={() => setVyaparbookCampaign(camp.id)}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          vyaparbookCampaign === camp.id
+                            ? 'bg-rose-950/50 border-rose-500 text-white shadow-sm ring-1 ring-rose-500/50'
+                            : 'bg-[#14141e] border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-white">{camp.label}</p>
+                        <p className="text-[10px] text-gray-400 mt-0.5">{camp.hint}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Parameters: Company ID & Min Balance */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl">
+                  <div>
+                    <label className="block text-[11px] text-gray-400 font-bold mb-1">Company ID (Multi-tenant):</label>
+                    <input
+                      type="text"
+                      value={vyaparbookCompanyId}
+                      onChange={(e) => setVyaparbookCompanyId(e.target.value)}
+                      placeholder="6a8314470d93e58ad0920950"
+                      className="w-full bg-[#161622] border border-gray-700 focus:border-rose-500 rounded-xl px-3 py-1.5 text-xs text-white font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-gray-400 font-bold mb-1">Min Overdue Balance (₹):</label>
+                    <input
+                      type="number"
+                      value={vyaparbookMinBalance}
+                      onChange={(e) => setVyaparbookMinBalance(Number(e.target.value))}
+                      placeholder="1"
+                      className="w-full bg-[#161622] border border-gray-700 focus:border-rose-500 rounded-xl px-3 py-1.5 text-xs text-white font-mono outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Sync Action Button */}
+                <button
+                  type="button"
+                  onClick={handleSyncVyaparbook}
+                  disabled={isSyncingVyaparbook}
+                  className="w-full py-3 bg-gradient-to-r from-rose-600 via-red-600 to-amber-600 hover:opacity-95 text-white font-black text-xs md:text-sm rounded-xl shadow-lg shadow-rose-950/50 flex items-center justify-center gap-2 transition-all transform active:scale-95 disabled:opacity-50"
+                >
+                  <RefreshCw size={15} className={isSyncingVyaparbook ? 'animate-spin' : ''} />
+                  <span>{isSyncingVyaparbook ? 'Connecting to VyaparBook ERP...' : `🚀 Fetch & Sync ${vyaparbookCampaign.toUpperCase()} to Calling Queue`}</span>
+                </button>
+
+                {/* Live Stats Display if synced */}
+                {vyaparbookSyncStats && (
+                  <div className="bg-[#141216] border border-rose-500/40 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-bold text-white flex items-center gap-1.5">
+                        <CheckCircle size={14} className="text-emerald-400" /> VyaparBook ERP Contacts Loaded:
+                      </span>
+                      <span className="text-amber-400 font-mono font-bold">{vyaparbookSyncStats.total} Records</span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-amber-500/30 text-center">
+                        <p className="text-[10px] text-amber-300 font-semibold">💳 Udhar / Debtors</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.udhar || 0}</p>
+                      </div>
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-cyan-500/30 text-center">
+                        <p className="text-[10px] text-cyan-300 font-semibold">🔧 Plumbers</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.plumbers || 0}</p>
+                      </div>
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-yellow-500/30 text-center">
+                        <p className="text-[10px] text-yellow-300 font-semibold">⚡ Electricians</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.electricians || 0}</p>
+                      </div>
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-emerald-500/30 text-center">
+                        <p className="text-[10px] text-emerald-300 font-semibold">👥 Customers</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.customers || 0}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Automated Gatekeeper & Call Log Explainer */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px] text-gray-400 pt-1">
+                  <div className="p-2 bg-[#101016] border border-gray-800 rounded-xl flex items-start gap-1.5">
+                    <Shield size={13} className="text-emerald-400 shrink-0 mt-0.5" />
+                    <span><strong>1s Pre-Call Gate:</strong> Paid/promise date check 1s before dialing.</span>
+                  </div>
+                  <div className="p-2 bg-[#101016] border border-gray-800 rounded-xl flex items-start gap-1.5">
+                    <Sparkles size={13} className="text-amber-400 shrink-0 mt-0.5" />
+                    <span><strong>Hindi Context:</strong> Pre-composed snippet injected into AI voice prompt.</span>
+                  </div>
+                  <div className="p-2 bg-[#101016] border border-gray-800 rounded-xl flex items-start gap-1.5">
+                    <Zap size={13} className="text-indigo-400 shrink-0 mt-0.5" />
+                    <span><strong>Auto Call Log:</strong> Call khatam hote hi outcome VyaparBook me save.</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* TAB 1: SINGLE LINK LIVE SYNC */}
             {activeSyncTab === 'single_link' && (

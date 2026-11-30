@@ -1,5 +1,6 @@
 const Call = require('../models/callModel');
 const Lead = require('../models/leadModel');
+const vyaparbookService = require('../services/vyaparbookService');
 
 /**
  * 🚀 PLIVO VOICE WEBHOOK CONTROLLER
@@ -108,6 +109,27 @@ exports.initiatePlivoCall = async (req, res) => {
     const userId = req.user?._id || req.user?.id;
     if (!phoneNumber) {
       return res.status(400).json({ message: 'Phone number is required' });
+    }
+
+    // 🛡️ Step 2: Pre-Call Live Eligibility Check (VyaparBook ERP Integration)
+    if (leadId) {
+      try {
+        const targetLead = await Lead.findById(leadId);
+        if (targetLead && (targetLead.accountingSoftware === 'VyaparBook ERP' || targetLead.vyaparbookPartyId)) {
+          const eligibility = await vyaparbookService.checkCallEligibility(targetLead.phoneNumber);
+          if (eligibility && eligibility.eligibleToCall === false) {
+            console.log(`⛔ [VyaparBook Pre-Call Gate] Skipping call to ${targetLead.phoneNumber}. Reason: ${eligibility.reason || eligibility.message}`);
+            return res.status(200).json({
+              success: false,
+              blockedByVyaparBook: true,
+              reason: eligibility.reason,
+              message: eligibility.message || 'Call skipped: VyaparBook reports customer already paid or has active promise date.'
+            });
+          }
+        }
+      } catch (eligErr) {
+        console.warn('VyaparBook Pre-Call check warning:', eligErr.message);
+      }
     }
 
     const authId = process.env.PLIVO_AUTH_ID;
