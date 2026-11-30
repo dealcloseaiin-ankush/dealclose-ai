@@ -652,12 +652,27 @@ export default function Calls() {
     return PREBUILT_SCRIPTS.find(s => s.id === selectedScriptId) || PREBUILT_SCRIPTS[0];
   }, [selectedScriptId]);
 
-  const fetchBuckets = async () => {
+  const fetchBuckets = async (isAutoSyncAttempted = false) => {
     setLoading(true);
     try {
       const res = await api.get('/calls/buckets', { params: { workspaceId: activeWorkspace } });
       if (res.data?.buckets) {
         setBuckets(res.data.buckets);
+
+        // 🤖 Smart Auto-Sync: If queue is completely empty (0 leads),
+        // automatically trigger VyaparBook ERP sync so when you open the app, it's ready to call!
+        const totalLeads = Object.values(res.data.buckets).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
+        if (totalLeads === 0 && !isAutoSyncAttempted) {
+          console.log('⚡ [Auto-Sync] Queue is empty. Auto-fetching live Debtors from VyaparBook ERP...');
+          api.post('/vyaparbook/sync-campaign', { campaignType: 'debtors', workspaceId: activeWorkspace })
+            .then(syncRes => {
+              if (syncRes.data?.stats?.total > 0) {
+                toast.success(`⚡ Auto-loaded ${syncRes.data.stats.total} contacts from VyaparBook ERP!`, { duration: 5000 });
+                fetchBuckets(true);
+              }
+            })
+            .catch(() => {});
+        }
       }
     } catch (err) {
       console.error('Fetch Calling Buckets Error:', err);
@@ -1442,6 +1457,35 @@ export default function Calls() {
               </button>
             </div>
           </div>
+
+          {/* Quick VyaparBook Sync Alert Banner when queues are empty */}
+          {!loading && Object.values(buckets).every(b => (b || []).length === 0) && (
+            <div className="bg-gradient-to-r from-rose-950/80 via-red-950/60 to-[#141218] border border-rose-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                  <Sparkles size={20} />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    Calling Queue Ready To Load
+                    <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded-full font-mono font-bold">VyaparBook ERP Live</span>
+                  </h4>
+                  <p className="text-xs text-gray-300 mt-0.5">
+                    Abhi calling queue empty hai. VyaparBook ERP se live Debtors (उधारी) load karke instant AI calling shuru karein!
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncVyaparbook}
+                disabled={isSyncingVyaparbook}
+                className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-rose-600 to-amber-600 hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={isSyncingVyaparbook ? 'animate-spin' : ''} />
+                <span>{isSyncingVyaparbook ? 'Loading Debtors...' : '⚡ 1-Click Load VyaparBook Debtors'}</span>
+              </button>
+            </div>
+          )}
 
           {/* Filter & Search Bar */}
           <div className="bg-[#101014] border border-gray-800/80 p-3 rounded-2xl space-y-3 shadow-md">
