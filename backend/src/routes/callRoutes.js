@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const plivoController = require('../controllers/plivo.webhook.controller');
 const {
   getCalls,
   initiateCall,
@@ -16,6 +17,7 @@ const { protect } = require('../middleware/authMiddleware');
 
 router.get('/', protect, getCalls);
 router.post('/dial', protect, initiateCall);
+router.post('/plivo-dial', protect, plivoController.initiatePlivoCall);
 
 // 🎙️ AI Voice Calling Automation Routes
 router.get('/voice-scripts', protect, getVoiceScripts);

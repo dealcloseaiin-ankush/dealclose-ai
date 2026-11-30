@@ -8,9 +8,11 @@ const universalController = require('../controllers/universal.webhook.controller
 const twilioWebhookController = require('../controllers/twilio.webhook.controller');
 const plivoController = require('../controllers/plivo.webhook.controller');
 
-// Plivo (Voice AI Real-Time Streams)
+// Plivo (Voice AI Real-Time Streams & Recording Callbacks)
 router.post('/plivo/voice', plivoController.handlePlivoVoice);
 router.get('/plivo/voice', plivoController.handlePlivoVoice);
+router.post('/plivo/record-callback', plivoController.handlePlivoRecordCallback);
+router.get('/plivo/record-callback', plivoController.handlePlivoRecordCallback);
 
 // Exotel (Voice Calls)
 router.post('/voice', exotelController.handleIncomingVoice);
