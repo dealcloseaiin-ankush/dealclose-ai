@@ -154,13 +154,22 @@ app.post('/api/webhooks/data-deletion', (req, res) => {
 // 🚀 CRITICAL FIX for MIME Type Errors & SPA (React/Vue) Routing
 // -------------------------------------------------------------------
 // 1. Serve static files (JS, CSS, images) from the frontend's build folder.
-app.use(express.static(path.join(__dirname, '../../frontend/dist')));
+app.use(express.static(path.join(__dirname, '../../frontend/dist'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+  }
+}));
  
 // 2. For any other route that is NOT an API route, send the index.html file.
 //    This allows React Router to handle frontend routing (e.g., /dashboard, /settings).
-// 🚀 FIX: The `if` condition was inside the handler, causing a routing error.
-// This new structure ensures that only non-API GET requests are handled by this catch-all route.
+// 🚀 FIX: Return 404 for missing /assets/ chunks so stale bundles fail cleanly instead of MIME text/html.
 app.get(/^(?!\/api).*/, (req, res) => {
+  if (req.path.startsWith('/assets/')) {
+    return res.status(404).send('Asset not found');
+  }
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, '../../frontend/dist', 'index.html'));
 });
  

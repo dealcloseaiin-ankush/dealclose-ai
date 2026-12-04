@@ -7,21 +7,25 @@ import ProtectedRoute from './components/ProtectedRoute';
 import { useAuth } from './hooks/useAuth';
 import { useInboxStore } from './store/inboxStore';
 import { isRealMobileDevice } from './utils/deviceDetect';
+import { recoverFromStaleChunk } from './utils/chunkRecovery';
 
-// 🚀 PERFORMANCE & AUTO-RECOVERY: Automatically retry and reload when new deployment changes chunk hashes
+// 🚀 PERFORMANCE & AUTO-RECOVERY: Retry once on transient network blip, then recover cleanly from stale deploy chunks
 const lazyWithRetry = (componentImport) =>
   lazy(async () => {
     try {
       return await componentImport();
-    } catch (error) {
-      console.warn('Chunk load error detected, reloading to fetch latest version...', error);
-      const hasReloaded = sessionStorage.getItem('chunk_retry_reload');
-      if (!hasReloaded) {
-        sessionStorage.setItem('chunk_retry_reload', 'true');
-        window.location.reload();
-        return { default: () => <div className="h-screen bg-[#050505] flex items-center justify-center text-white text-sm">Loading updated version...</div> };
+    } catch (firstError) {
+      try {
+        await new Promise((r) => setTimeout(r, 350));
+        return await componentImport();
+      } catch (error) {
+        console.warn('Chunk load error detected, recovering latest version...', error);
+        const reloaded = await recoverFromStaleChunk();
+        if (reloaded) {
+          return { default: () => <div className="h-screen bg-[#050505] flex items-center justify-center text-white text-sm">Loading updated version...</div> };
+        }
+        throw error;
       }
-      throw error;
     }
   });
 
