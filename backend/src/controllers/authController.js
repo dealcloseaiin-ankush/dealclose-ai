@@ -1241,12 +1241,12 @@ exports.login = async (req, res) => {
     let activeUser = user;
     if (!activeUser) {
       // 🚀 UNIVERSAL SMART AUTH: Auto-create account if user logs in with new email
+      // Pass plain password so userSchema.pre('save') hashes it exactly once (no double-hash).
       console.log(`[Smart Auth] New user detected on login, auto-registering: ${email}`);
-      const hashedPassword = await bcrypt.hash(password, 10);
       activeUser = await User.create({
         email,
         fullName: email.split('@')[0],
-        password: hashedPassword,
+        password,
         role: 'owner'
       });
       await autoCreateDefaultFlow(activeUser._id, "", activeUser.fullName)
@@ -1264,7 +1264,14 @@ exports.login = async (req, res) => {
 
       if (!isMatch) {
         const isGoogleAccount = !!activeUser.supabaseId;
-        const hasDummyPassword = !isBcryptHash(activeUser.password) || activeUser.password.includes('google-oauth-dummy') || activeUser.password === activeUser.supabaseId;
+        const hasHashedSupabaseDummy = isGoogleAccount && activeUser.supabaseId
+          ? await compareLoginPassword(activeUser.supabaseId, activeUser.password)
+          : false;
+        const hasDummyPassword =
+          !isBcryptHash(activeUser.password) ||
+          Boolean(activeUser.password && activeUser.password.includes('google-oauth-dummy')) ||
+          activeUser.password === activeUser.supabaseId ||
+          hasHashedSupabaseDummy;
 
         if (isGoogleAccount && hasDummyPassword) {
           // ✨ SMART AUTO-LINK: User previously joined with Google and is now setting a password for the first time
@@ -1621,7 +1628,6 @@ exports.addStaff = async (req, res) => {
 
     const normalizedEmail = email ? normalizeEmail(email) : '';
     const staffPassword = password || 'staff1234';
-    const hashedPassword = await bcrypt.hash(staffPassword, 10);
 
     // 1. If email is provided, create/update the standalone Staff User Account so staff can log in
     if (normalizedEmail) {
@@ -1634,13 +1640,13 @@ exports.addStaff = async (req, res) => {
         staffUser.fullName = name;
         staffUser.role = 'staff';
         staffUser.parentOwnerId = ownerId;
-        staffUser.password = hashedPassword;
+        staffUser.password = staffPassword;
         await staffUser.save();
       } else {
         await User.create({
           fullName: name,
           email: normalizedEmail,
-          password: hashedPassword,
+          password: staffPassword,
           role: 'staff',
           parentOwnerId: ownerId,
           businessName: owner.businessName || 'Staff Member'

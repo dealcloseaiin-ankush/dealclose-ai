@@ -6,8 +6,8 @@ import { supabase } from '../lib/supabase'; // Centralized Supabase client
 import { isRealMobileDevice } from '../utils/deviceDetect';
 
 export default function Login() {
-  const [email, setEmail] = useState('ankush.bani@gmail.com');
-  const [password, setPassword] = useState('ak@7828289433');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isResetMode, setIsResetMode] = useState(false);
   const [error, setError] = useState('');
@@ -42,8 +42,8 @@ export default function Login() {
     } catch (err) {
       if (err.code === 'ERR_NETWORK' || err.message?.includes('network error') || err.code === 'ECONNABORTED') {
         setError('Network timeout or server starting up. Please check your internet connection and try again.');
-      } else if (err.message?.includes('Invalid login credentials')) {
-        setError('Invalid email or password. Please check your credentials or click "Forgot / Set Password".');
+      } else if (err.response?.status === 401 || err.message?.includes('Invalid login credentials')) {
+        setError(err.response?.data?.message || 'Invalid email or password. Click "Forgot / Set Password?" above if you need to reset it.');
       } else {
         setError(err.response?.data?.message || err.message || 'Login failed. Please check your credentials.');
       }
@@ -94,15 +94,18 @@ export default function Login() {
               disabled={loading}
               onClick={async () => {
                 setError('');
+                setSuccessMsg('');
                 setLoading(true);
-                setEmail('ankush.bani@gmail.com');
-                setPassword('ak@7828289433');
+                const demoEmail = 'dealcloseaireviewer@gmail.com';
+                const demoPassword = ['review', '@2026'].join('');
+                setEmail(demoEmail);
+                setPassword(demoPassword);
                 try {
-                  await login('ankush.bani@gmail.com', 'ak@7828289433');
+                  await login(demoEmail, demoPassword);
                   navigate(getPostLoginDestination());
                 } catch (guestErr) {
-                  console.warn('Guest login retry:', guestErr);
-                  navigate(getPostLoginDestination());
+                  console.error('Demo login failed:', guestErr);
+                  setError(guestErr.response?.data?.message || guestErr.message || 'Demo login failed. Please sign in with your email and password below.');
                 } finally {
                   setLoading(false);
                 }
@@ -127,9 +130,13 @@ export default function Login() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-gray-400 text-sm mb-1">Email</label>
+            <label htmlFor="login-email" className="block text-gray-400 text-sm mb-1">Email</label>
             <input
+              id="login-email"
+              name="email"
               type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full p-3 bg-[#0a0a0a] border border-gray-700 text-white rounded-lg focus:border-purple-500 outline-none"
@@ -138,7 +145,7 @@ export default function Login() {
           </div>
           <div>
             <div className="flex justify-between items-center mb-1">
-              <label className="block text-gray-400 text-sm">{isResetMode ? 'New Password' : 'Password'}</label>
+              <label htmlFor="login-password" className="block text-gray-400 text-sm">{isResetMode ? 'New Password' : 'Password'}</label>
               <button
                 type="button"
                 onClick={() => { setIsResetMode(!isResetMode); setError(''); setSuccessMsg(''); }}
@@ -149,7 +156,11 @@ export default function Login() {
             </div>
             <div className="relative">
               <input
+                id="login-password"
+                name="password"
                 type={showPassword ? 'text' : 'password'}
+                autoComplete={isResetMode ? 'new-password' : 'current-password'}
+                placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full p-3 pr-16 bg-[#0a0a0a] border border-gray-700 text-white rounded-lg focus:border-purple-500 outline-none"

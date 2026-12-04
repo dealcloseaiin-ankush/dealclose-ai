@@ -337,7 +337,13 @@ userSchema.pre('save', async function () {
   // It ensures that the password hashing logic ONLY runs if the password field
   // was actually modified in this 'save' operation. This prevents accidental
   // re-hashing of an already-hashed password when other fields (like 'role') are updated.
-  if (!this.isModified('password')) {
+  if (!this.isModified('password') || !this.password) {
+    return;
+  }
+
+  // Also skip if the caller already supplied a valid bcrypt hash ($2a/$2b/$2y)
+  // to prevent double-hashing via User.create() or doc.save().
+  if (/^\$2[aby]\$\d{2}\$/.test(this.password) && this.password.length >= 59) {
     return;
   }
 

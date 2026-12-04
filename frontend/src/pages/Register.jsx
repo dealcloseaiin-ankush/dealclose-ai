@@ -109,6 +109,8 @@ export default function Register() {
                 <Phone size={14} className="absolute left-3 top-3 text-emerald-400" />
                 <input
                   type="tel"
+                  name="phone"
+                  autoComplete="tel"
                   placeholder="+91 98765 43210"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
@@ -127,6 +129,8 @@ export default function Register() {
                 <Mail size={14} className="absolute left-3 top-3 text-gray-500" />
                 <input
                   type="email"
+                  name="email"
+                  autoComplete="email"
                   placeholder="rahul@mybusiness.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -142,6 +146,8 @@ export default function Register() {
                 <Lock size={14} className="absolute left-3 top-3 text-gray-500" />
                 <input
                   type="password"
+                  name="password"
+                  autoComplete="new-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -159,6 +165,8 @@ export default function Register() {
               <Building2 size={14} className="absolute left-3 top-3 text-purple-400" />
               <input
                 type="text"
+                name="organization"
+                autoComplete="organization"
                 placeholder="e.g. Royal Fashion Boutique / New City Realty"
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}

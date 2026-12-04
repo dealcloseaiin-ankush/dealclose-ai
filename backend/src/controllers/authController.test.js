@@ -135,7 +135,7 @@ describe('Auth Controller - Login', () => {
     }));
   });
 
-  it('should return 404 if user is not found', async () => {
+  it('should auto-register a new user via Smart Auth without pre-hashing password', async () => {
     const mockReq = {
       body: { email: 'nouser@example.com', password: 'password123' }
     };
@@ -143,13 +143,69 @@ describe('Auth Controller - Login', () => {
       status: jest.fn().mockReturnThis(),
       json: jest.fn()
     };
+    const createdUser = {
+      _id: 'newUserId',
+      email: 'nouser@example.com',
+      fullName: 'nouser',
+      role: 'owner'
+    };
 
-    User.findOne.mockResolvedValue(null); // User nahi mila
+    User.findOne.mockResolvedValue(null);
+    User.create.mockResolvedValue(createdUser);
+    Flow.findOne.mockResolvedValue(null);
+    Flow.create.mockResolvedValue({});
+    jwt.sign.mockReturnValue('new-user-jwt-token');
 
     await login(mockReq, mockRes);
 
-    expect(mockRes.status).toHaveBeenCalledWith(404);
-    expect(mockRes.json).toHaveBeenCalledWith({ success: false, message: 'User not found. Please register first.' });
+    expect(User.create).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'nouser@example.com',
+      password: 'password123',
+      role: 'owner'
+    }));
+    expect(mockRes.status).toHaveBeenCalledWith(200);
+    expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      token: 'new-user-jwt-token'
+    }));
+  });
+
+  it('should auto-link a password for a Google-origin user whose supabaseId was bcrypt-hashed', async () => {
+    const mockReq = {
+      body: { email: 'googleuser@example.com', password: 'myNewPassword123' }
+    };
+    const mockRes = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn()
+    };
+    const mockUser = {
+      _id: 'googleUserId',
+      email: 'googleuser@example.com',
+      supabaseId: 'supabase-uid-123',
+      password: '$2b$10$hashedSupabaseUidDummy',
+      role: 'owner'
+    };
+
+    User.findOne.mockResolvedValue(mockUser);
+    bcrypt.compare
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    bcrypt.hash.mockResolvedValue('$2b$10$newlyLinkedPasswordHash');
+    User.updateOne.mockResolvedValue({ modifiedCount: 1 });
+    Flow.findOne.mockResolvedValue(null);
+    jwt.sign.mockReturnValue('linked-jwt-token');
+
+    await login(mockReq, mockRes);
+
+    expect(User.updateOne).toHaveBeenCalledWith(
+      { _id: 'googleUserId' },
+      { $set: { password: '$2b$10$newlyLinkedPasswordHash' } }
+    );
+    expect(mockRes.status).toHaveBeenCalledWith(200);
+    expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      token: 'linked-jwt-token'
+    }));
   });
 
   it('should return 401 for an invalid password', async () => {
@@ -164,6 +220,7 @@ describe('Auth Controller - Login', () => {
       _id: 'mockUserId',
       email: 'test@example.com',
       password: '$2a$hashedPassword123', // Use a bcrypt-like prefix
+      role: 'owner',
       save: jest.fn().mockResolvedValue(this) // Mock the save function
     };
 
@@ -173,7 +230,10 @@ describe('Auth Controller - Login', () => {
     await login(mockReq, mockRes);
 
     expect(mockRes.status).toHaveBeenCalledWith(401);
-    expect(mockRes.json).toHaveBeenCalledWith({ success: false, message: 'Invalid Password. Please try again.' }); // Corrected assertion
+    expect(mockRes.json).toHaveBeenCalledWith({
+      success: false,
+      message: 'Invalid Password. Please check your credentials or click "Forgot / Set Password".'
+    });
   });
 
   it('should login a user with a legacy $2y$ bcrypt hash', async () => {
