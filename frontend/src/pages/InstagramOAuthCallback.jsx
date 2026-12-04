@@ -29,6 +29,8 @@ export default function InstagramOAuthCallback() {
     if (initialError) return;
 
     localStorage.removeItem('instagramLoginWorkspaceId');
+    const returnTo = localStorage.getItem('instagramLoginReturnTo') || '/settings';
+    localStorage.removeItem('instagramLoginReturnTo');
 
     // 🐛 FIX: The backend route for the Instagram Login (Basic Display) flow is 'instagram-basic-connect'.
     // ✅ FIX: Changed to call the correct backend route for Instagram Business Login flow.
@@ -43,7 +45,10 @@ export default function InstagramOAuthCallback() {
           if (res.data.webhookWarning) {
             setMessage(prev => prev + `\n\n⚠️ Warning: ${res.data.webhookWarning}`);
           }
-          setTimeout(() => navigate('/settings'), 3000); // Redirect to settings page
+          if (returnTo.startsWith('/mobile') || returnTo.startsWith('/app')) {
+            localStorage.setItem('dealclose_mobile_onboard_step', '3');
+          }
+          setTimeout(() => navigate(returnTo), 2000);
         } else {
           setError(res.data.message || 'Failed to connect Instagram.');
         }

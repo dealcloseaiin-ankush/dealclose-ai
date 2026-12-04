@@ -1107,6 +1107,113 @@ exports.register = async (req, res) => {
   }
 };
 
+// @desc    Get Onboarding Feature Flags (e.g., whether WhatsApp OTP gate is enabled)
+// @route   GET /api/users/onboarding-config
+exports.getOnboardingConfig = (req, res) => {
+  res.status(200).json({
+    success: true,
+    requireWhatsappOtp: process.env.REQUIRE_WHATSAPP_OTP === 'true',
+    welcomePack: {
+      freeReels: 3,
+      freeAiReplies: 100,
+      freeTrialCreditInr: Number(process.env.WELCOME_FREE_WALLET_INR || 10)
+    }
+  });
+};
+
+// @desc    Quick Business Onboarding (Creates an isolated customer account without OTP while OTP is off)
+// @route   POST /api/users/quick-onboard
+exports.quickOnboard = async (req, res) => {
+  try {
+    const {
+      fullName,
+      businessName,
+      phone,
+      city,
+      pincode,
+      businessCategory,
+      email: rawEmail
+    } = req.body;
+
+    if (!businessName || !String(businessName).trim()) {
+      return res.status(400).json({ success: false, message: 'Business / Store name is required.' });
+    }
+
+    const cleanDigits = String(phone || '').replace(/\D/g, '');
+    const cleanPhone = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits;
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return res.status(400).json({ success: false, message: 'Valid 10-digit mobile number is required.' });
+    }
+
+    if (process.env.REQUIRE_WHATSAPP_OTP === 'true' && !req.body.otpVerified) {
+      return res.status(403).json({
+        success: false,
+        requireWhatsappOtp: true,
+        message: 'Please verify your WhatsApp OTP first.'
+      });
+    }
+
+    const cleanShop = String(businessName).trim();
+    const cleanOwner = String(fullName || '').trim() || `${cleanShop} Owner`;
+    const normalizedEmail = normalizeEmail(rawEmail) || `shop_${cleanPhone}_${Date.now()}@mobile.dealcloseai.in`;
+
+    // Prevent abuse of free welcome trial wallet across duplicate phone signups
+    const existingPhoneUser = await User.findOne({
+      $or: [{ ownerPhone: cleanPhone }, { phoneNumber: cleanPhone }, { phone: cleanPhone }]
+    }).lean();
+
+    const welcomeCreditInr = existingPhoneUser ? 0 : Number(process.env.WELCOME_FREE_WALLET_INR || 10);
+    const categoryText = String(businessCategory || 'retail_fashion').trim();
+
+    const user = await User.create({
+      fullName: cleanOwner,
+      email: normalizedEmail,
+      password: `dc_quick_${cleanPhone}_${Date.now()}`,
+      businessName: cleanShop,
+      businessDescription: categoryText,
+      ownerPhone: cleanPhone,
+      phone: cleanPhone,
+      city: String(city || '').trim(),
+      pincode: String(pincode || '').trim(),
+      productCategories: [categoryText],
+      walletBalance: welcomeCreditInr,
+      aiCredits: existingPhoneUser ? 25 : 100,
+      freeAiTokens: existingPhoneUser ? 10000 : 50000,
+      isOwnerPhoneVerified: false,
+      brandKit: {
+        businessName: cleanShop,
+        phone: cleanPhone,
+        whatsapp: cleanPhone,
+        email: rawEmail ? normalizedEmail : '',
+        category: categoryText
+      },
+      digitalCardConfig: {
+        businessName: cleanShop,
+        tagline: categoryText,
+        whatsapp: cleanPhone,
+        themeColor: 'emerald',
+        customLinks: [],
+        totalViews: 0,
+        totalClicks: 0
+      }
+    });
+
+    await autoCreateDefaultFlow(user._id, categoryText, cleanShop);
+
+    const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
+    res.status(201).json({
+      success: true,
+      token,
+      user,
+      welcomeCreditInr,
+      requireWhatsappOtp: false
+    });
+  } catch (error) {
+    console.error('Quick Onboard Error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Failed to create business account.' });
+  }
+};
+
 // @desc    Login User
 // @route   POST /api/users/login
 exports.login = async (req, res) => {

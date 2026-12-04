@@ -5,7 +5,7 @@ let globalIsSdkLoaded = false;
 let globalIsSdkLoading = false;
 const globalSdkLoadCallbacks = [];
 
-const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', workspaceId = 'main', onSuccess, variant }) => {
+const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', workspaceId = 'main', onSuccess, variant, returnTo, skipConfirm = false }) => {
   const [isSdkReady, setIsSdkReady] = useState(globalIsSdkLoaded);
   const [loading, setLoading] = useState(false);
 
@@ -66,14 +66,16 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
   const handleMetaLogin = () => {
     // 🚀 FLOW 2: Instagram API with Instagram Login — Facebook SDK use nahi hota, seedha redirect
     if (platform === 'instagram' && variant === 'instagram') {
-      const proceed = window.confirm(
-        "⚠️ Important: Make sure you are currently logged into Instagram " +
-        "(app or web) with the SAME account you want to connect to this branch.\n\n" +
-        "If a different Instagram account is logged in on this device, please log out " +
-        "of Instagram first, log in with the correct account, and then click Connect again.\n\n" +
-        "Click OK to continue to Instagram, or Cancel to go log in with the correct account first."
-      );
-      if (!proceed) return;
+      if (!skipConfirm) {
+        const proceed = window.confirm(
+          "⚠️ Important: Make sure you are currently logged into Instagram " +
+          "(app or web) with the SAME account you want to connect to this branch.\n\n" +
+          "If a different Instagram account is logged in on this device, please log out " +
+          "of Instagram first, log in with the correct account, and then click Connect again.\n\n" +
+          "Click OK to continue to Instagram, or Cancel to go log in with the correct account first."
+        );
+        if (!proceed) return;
+      }
 
       if (!IG_APP_ID) {
         alert("Configuration Error: The VITE_INSTAGRAM_META_APP_ID or VITE_META_APP_ID is not set in your frontend hosting environment (e.g., Vercel). Please add it and redeploy.");
@@ -104,6 +106,7 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
       const instagramOAuthUrl = `https://www.instagram.com/oauth/authorize?client_id=${IG_APP_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scopes}`;
       localStorage.setItem('instagramLoginWorkspaceId', workspaceId);
       localStorage.setItem('instagramLoginRedirectUri', redirectUri);
+      localStorage.setItem('instagramLoginReturnTo', returnTo || window.location.pathname || '/settings');
 
       window.location.href = instagramOAuthUrl;
       return;

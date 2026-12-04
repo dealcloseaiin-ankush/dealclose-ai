@@ -836,14 +836,15 @@ exports.updateCommentAiThreadState = async (req, res) => {
   }
 };
 
-// @desc    Publish Media (Image/Reel) to Instagram
+// @desc    Publish Media (Image/Reel) to Instagram (+ Optional User-Approved Auto Comment-to-DM Rule)
 // @route   POST /api/instagram/publish-media
 exports.publishMedia = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { mediaUrl, mediaType, caption, workspaceId } = req.body;
+    const { mediaUrl, mediaType, caption, workspaceId, autoCommentRule } = req.body;
     
     const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
     
     const workspace = workspaceId && workspaceId !== 'main' ? user.workspaces?.find(w => w._id.toString() === workspaceId) : null;
     const igConfig = workspace ? workspace.instagramConfig : user.instagramConfig;
@@ -858,7 +859,50 @@ exports.publishMedia = async (req, res) => {
     }
 
     const result = await instagramService.publishInstagramMedia(igAccountId, igToken, mediaUrl, mediaType, caption, loginType);
-    res.status(200).json(result);
+
+    // 🔗 Explicit Customer Approval: Attach Auto Comment-to-DM Rule to this published Reel/Post if enabled
+    let automationSaved = false;
+    if (result?.success && result?.postId && autoCommentRule?.enabled === true) {
+      const cleanTrigger = String(autoCommentRule.triggerWord || 'PRICE').trim() || 'PRICE';
+      const cleanReply = String(autoCommentRule.replyMessage || 'Check your DM! Price & order details sent.').trim();
+      const cleanPublic = String(autoCommentRule.publicReply || 'Check your DM! 📩').trim();
+      const ruleObj = {
+        postId: String(result.postId),
+        thumbnailUrl: mediaUrl || '',
+        triggerWord: cleanTrigger,
+        replyMessage: cleanReply,
+        publicReply: cleanPublic,
+        fileUrl: '',
+        deliveryMode: 'direct',
+        commentAiReplyEnabled: true,
+        stats: { sentCount: 0, clickedCount: 0 }
+      };
+
+      const currentWorkspaceId = workspaceId || 'main';
+      if (currentWorkspaceId !== 'main' && currentWorkspaceId !== '') {
+        await User.updateOne(
+          { _id: userId, 'workspaces._id': currentWorkspaceId },
+          { $pull: { 'workspaces.$.postAutomations': { postId: ruleObj.postId } } }
+        );
+        await User.updateOne(
+          { _id: userId, 'workspaces._id': currentWorkspaceId },
+          { $push: { 'workspaces.$.postAutomations': ruleObj } }
+        );
+      } else {
+        await User.updateOne(
+          { _id: userId },
+          { $pull: { postAutomations: { postId: ruleObj.postId } } }
+        );
+        await User.updateOne(
+          { _id: userId },
+          { $push: { postAutomations: ruleObj } }
+        );
+      }
+      automationSaved = true;
+      console.log(`✅ [IG Publish + Auto-DM] Saved rule "${cleanTrigger}" for published post ${result.postId}`);
+    }
+
+    res.status(200).json({ ...result, automationSaved });
   } catch (error) {
      res.status(500).json({ success: false, message: error.message });
   }

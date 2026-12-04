@@ -219,108 +219,173 @@ exports.swapFaceInVideo = async (req, res) => {
   }
 };
 
-// 2. Real Auto Product Ad Pipeline (Script -> Voiceover -> Visual -> FFmpeg Merge)
+// 2. Real Auto Product Ad / 9:16 Reel Pipeline (Product Photo / Clip -> Voiceover -> FFmpeg Merge)
 exports.createProductAdPipeline = async (req, res) => {
   const timestamp = Date.now();
   const tempAudioPath = path.join(UPLOADS_DIR, `tts_${timestamp}.mp3`);
+  const tempImagePath = path.join(UPLOADS_DIR, `img_${timestamp}.jpg`);
   const tempVideoPath = path.join(UPLOADS_DIR, `clip_${timestamp}.mp4`);
   const finalOutputPath = path.join(UPLOADS_DIR, `final_ad_${timestamp}.mp4`);
+  let uploadedTempFile = req.file?.path || null;
 
   try {
-    const { 
-      brandName = 'DealClose Partner', 
-      productDescription = 'Premium quality products at best discount prices', 
-      offerDetails = 'Special Limited Time Offer! Call or WhatsApp today.',
-      targetLanguage = 'Hindi',
+    const {
+      brandName = 'DealClose Partner',
+      productName = '',
+      price = '',
+      productDescription = 'Premium quality products at best discount prices',
+      offerDetails = 'Special Limited Time Offer! Comment below or WhatsApp today.',
+      phone = '',
+      targetLanguage = 'Hinglish',
       sourceVideoUrl,
       sourceImageUrl
     } = req.body;
 
-    console.log(`🎬 [Video Studio Pipeline] Starting Product Ad creation for: ${brandName}`);
+    console.log(`🎬 [Video Studio Pipeline] Starting Product Reel creation for: ${brandName}`);
 
-    // --- STEP 1: Generate Punchy Ad Script in Target Language ---
-    const adScript = `${brandName} par shandar offer! ${productDescription}. ${offerDetails}`;
+    // --- STEP 1: Build Punchy Ad Script & Instagram Reel Caption ---
+    const itemLabel = productName ? `${productName}${price ? ` sirf ${price} rupaye me` : ''}` : productDescription;
+    const adScript = `${brandName} par shandar offer! ${itemLabel}. ${offerDetails}`;
+    const priceTag = price ? `\n💰 Special Offer Price: ₹${String(price).replace(/[^\d.,]/g, '') || price}` : '';
+    const phoneTag = phone ? `\n📲 WhatsApp / Call: ${phone}` : '';
+    const generatedCaption = `🔥 ${productName || 'Special Offer'} at ${brandName}!${priceTag}\n\n✨ ${productDescription}\n🎁 ${offerDetails}${phoneTag}\n\n💬 Comment "PRICE" below aur turant DM me rate & order link paayein! 👇\n\n#${String(brandName).replace(/[^a-zA-Z0-9]/g, '') || 'Business'} #reels #trending #offer #india`;
 
-    // --- STEP 2: Generate High Quality Voiceover via Deepgram TTS ---
-    console.log(`🔊 [Video Studio] Generating Hindi/Indian Voiceover via Deepgram...`);
+    // --- STEP 2: Generate Voiceover via Deepgram TTS (or clean silent fallback) ---
+    let hasVoiceover = false;
     const deepgramKey = process.env.DEEPGRAM_API_KEY;
-    if (!deepgramKey) throw new Error("DEEPGRAM_API_KEY missing in server config.");
-
-    const ttsRes = await fetch('https://api.deepgram.com/v1/speak?model=aura-asteria-en&encoding=mp3', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Token ${deepgramKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ text: adScript })
-    });
-
-    if (!ttsRes.ok) {
-      throw new Error(`Deepgram TTS failed: ${ttsRes.statusText}`);
-    }
-    const ttsBuffer = Buffer.from(await ttsRes.arrayBuffer());
-    fs.writeFileSync(tempAudioPath, ttsBuffer);
-    console.log(`✅ [Video Studio] Voiceover generated (${ttsBuffer.length} bytes)`);
-
-    // --- STEP 3: Source Video Clip ---
-    // If user provided a video, download it; otherwise if user gave an image animate via Replicate;
-    // else use a polished high-definition brand motion template.
-    let baseVideoFile = tempVideoPath;
-    const sampleClipUrl = sourceVideoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
-    
-    console.log(`🎥 [Video Studio] Downloading visual background clip...`);
-    const vidRes = await fetch(sampleClipUrl);
-    if (!vidRes.ok) throw new Error("Failed to download video clip background.");
-    const vidBuffer = Buffer.from(await vidRes.arrayBuffer());
-    fs.writeFileSync(tempVideoPath, vidBuffer);
-    console.log(`✅ [Video Studio] Visual clip ready (${vidBuffer.length} bytes)`);
-
-    // --- STEP 4: Merge Audio & Video using FFmpeg Stream Multiplexer ---
-    console.log(`⚙️ [Video Studio] Muxing video & voiceover with FFmpeg (${ffmpegPath})...`);
-    await new Promise((resolve, reject) => {
-      // Loop video to match voiceover duration, cut sharp at voiceover end (-shortest)
-      const args = [
-        '-y',
-        '-stream_loop', '-1',
-        '-i', tempVideoPath,
-        '-i', tempAudioPath,
-        '-c:v', 'libx264',
-        '-c:a', 'aac',
-        '-shortest',
-        '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart',
-        finalOutputPath
-      ];
-
-      execFile(ffmpegPath, args, { timeout: 45000 }, (error, stdout, stderr) => {
-        if (error) {
-          console.error('[FFmpeg Execution Error]:', stderr || error.message);
-          return reject(new Error(`FFmpeg error: ${error.message}`));
+    if (deepgramKey) {
+      try {
+        console.log(`🔊 [Video Studio] Generating Voiceover via Deepgram (${targetLanguage})...`);
+        const ttsRes = await fetch('https://api.deepgram.com/v1/speak?model=aura-asteria-en&encoding=mp3', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Token ${deepgramKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ text: adScript })
+        });
+        if (ttsRes.ok) {
+          const ttsBuffer = Buffer.from(await ttsRes.arrayBuffer());
+          fs.writeFileSync(tempAudioPath, ttsBuffer);
+          hasVoiceover = ttsBuffer.length > 500;
+          console.log(`✅ [Video Studio] Voiceover generated (${ttsBuffer.length} bytes)`);
         }
-        resolve();
+      } catch (ttsErr) {
+        console.warn('[Video Studio] Deepgram TTS warning, falling back to silent audio:', ttsErr.message);
+      }
+    }
+
+    if (!hasVoiceover) {
+      // Create a 7-second silent AAC/MP3 track so Reel MP4 always has valid audio stream
+      await new Promise((resolve, reject) => {
+        execFile(
+          ffmpegPath,
+          ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', '7', '-q:a', '9', '-acodec', 'libmp3lame', tempAudioPath],
+          { timeout: 15000 },
+          (err) => (err ? reject(err) : resolve())
+        );
       });
-    });
+    }
 
-    console.log(`✅ [Video Studio] FFmpeg output created at: ${finalOutputPath}`);
+    // --- STEP 3: Build 9:16 Vertical Reel (from Product Photo OR Video Clip) ---
+    let inputImageFile = null;
+    if (uploadedTempFile && fs.existsSync(uploadedTempFile)) {
+      inputImageFile = uploadedTempFile;
+    } else if (sourceImageUrl && /^https?:\/\//i.test(sourceImageUrl)) {
+      const imgRes = await fetch(sourceImageUrl);
+      if (imgRes.ok) {
+        const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+        fs.writeFileSync(tempImagePath, imgBuf);
+        inputImageFile = tempImagePath;
+      }
+    }
 
-    // --- STEP 5: Upload to Cloudinary (or fallback to local static URL) ---
+    if (inputImageFile) {
+      console.log(`🖼️ [Video Studio] Rendering 9:16 Vertical Reel from product photo with FFmpeg...`);
+      await new Promise((resolve, reject) => {
+        const args = [
+          '-y',
+          '-loop', '1',
+          '-framerate', '25',
+          '-i', inputImageFile,
+          '-i', tempAudioPath,
+          '-filter_complex',
+          '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,boxblur=18:4[bg];[0:v]scale=660:960:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]',
+          '-map', '[v]',
+          '-map', '1:a',
+          '-c:v', 'libx264',
+          '-preset', 'ultrafast',
+          '-c:a', 'aac',
+          '-shortest',
+          '-movflags', '+faststart',
+          finalOutputPath
+        ];
+        execFile(ffmpegPath, args, { timeout: 60000 }, (error, stdout, stderr) => {
+          if (error) {
+            console.error('[FFmpeg Image-to-Reel Error]:', stderr || error.message);
+            return reject(new Error(`FFmpeg error: ${error.message}`));
+          }
+          resolve();
+        });
+      });
+    } else {
+      const sampleClipUrl = sourceVideoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+      console.log(`🎥 [Video Studio] Downloading visual background clip...`);
+      const vidRes = await fetch(sampleClipUrl);
+      if (!vidRes.ok) throw new Error('Failed to download video clip background.');
+      const vidBuffer = Buffer.from(await vidRes.arrayBuffer());
+      fs.writeFileSync(tempVideoPath, vidBuffer);
+
+      await new Promise((resolve, reject) => {
+        const args = [
+          '-y',
+          '-stream_loop', '-1',
+          '-i', tempVideoPath,
+          '-i', tempAudioPath,
+          '-c:v', 'libx264',
+          '-preset', 'ultrafast',
+          '-c:a', 'aac',
+          '-shortest',
+          '-pix_fmt', 'yuv420p',
+          '-movflags', '+faststart',
+          finalOutputPath
+        ];
+        execFile(ffmpegPath, args, { timeout: 60000 }, (error, stdout, stderr) => {
+          if (error) {
+            console.error('[FFmpeg Clip Merge Error]:', stderr || error.message);
+            return reject(new Error(`FFmpeg error: ${error.message}`));
+          }
+          resolve();
+        });
+      });
+    }
+
+    console.log(`✅ [Video Studio] FFmpeg Reel created at: ${finalOutputPath}`);
+
+    // --- STEP 4: Upload to Cloudinary (if real keys set) or build absolute HTTPS URL ---
     let finalPublicUrl = '';
-    try {
-      if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY) {
+    const hasRealCloudinary =
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      !process.env.CLOUDINARY_CLOUD_NAME.includes('your_') &&
+      process.env.CLOUDINARY_API_KEY &&
+      !process.env.CLOUDINARY_API_KEY.includes('your_');
+
+    if (hasRealCloudinary) {
+      try {
         console.log(`☁️ [Video Studio] Uploading final MP4 to Cloudinary...`);
         const cloudUpload = await uploadToCloudinary(finalOutputPath, 'dealclose_videos');
         finalPublicUrl = cloudUpload.secure_url || cloudUpload.url;
+      } catch (cErr) {
+        console.warn(`[Cloudinary Warning] Upload failed, using public static URL:`, cErr.message);
       }
-    } catch (cErr) {
-      console.warn(`[Cloudinary Warning] Upload failed, using static path fallback:`, cErr.message);
     }
 
     if (!finalPublicUrl) {
-      // Static fallback relative URL served by backend
-      finalPublicUrl = `/uploads/videos/final_ad_${timestamp}.mp4`;
+      const host = req.get('host') || 'dealclose-ai.onrender.com';
+      const proto = host.includes('localhost') ? 'http' : 'https';
+      finalPublicUrl = `${proto}://${host}/uploads/videos/final_ad_${timestamp}.mp4`;
     }
 
-    // Save metadata in MediaAsset database
     await MediaAsset.create({
       type: 'product_ad_video',
       url: finalPublicUrl,
@@ -328,28 +393,31 @@ exports.createProductAdPipeline = async (req, res) => {
       isPublic: true
     }).catch(err => console.warn('[MediaAsset save skipped]:', err.message));
 
-    // Cleanup temp input files
     try {
       if (fs.existsSync(tempAudioPath)) fs.unlinkSync(tempAudioPath);
+      if (fs.existsSync(tempImagePath)) fs.unlinkSync(tempImagePath);
       if (fs.existsSync(tempVideoPath)) fs.unlinkSync(tempVideoPath);
+      if (uploadedTempFile && fs.existsSync(uploadedTempFile)) fs.unlinkSync(uploadedTempFile);
     } catch (cleanErr) {}
 
     return res.status(200).json({
       success: true,
-      message: 'AI Product Ad Video generated successfully!',
+      message: 'AI Product Reel Video generated successfully!',
       url: finalPublicUrl,
       script: adScript,
+      caption: generatedCaption,
       brandName
     });
 
   } catch (error) {
     console.error('❌ [Video Studio Pipeline Error]:', error);
 
-    // Clean up temp files on error
     try {
       if (fs.existsSync(tempAudioPath)) fs.unlinkSync(tempAudioPath);
+      if (fs.existsSync(tempImagePath)) fs.unlinkSync(tempImagePath);
       if (fs.existsSync(tempVideoPath)) fs.unlinkSync(tempVideoPath);
       if (fs.existsSync(finalOutputPath)) fs.unlinkSync(finalOutputPath);
+      if (uploadedTempFile && fs.existsSync(uploadedTempFile)) fs.unlinkSync(uploadedTempFile);
     } catch (e) {}
 
     return res.status(500).json({

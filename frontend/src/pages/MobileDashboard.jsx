@@ -79,13 +79,41 @@ export default function MobileDashboard() {
     }
   });
 
-  // 🚀 Quick Dukan Launch Onboarding State
+  // 🚀 Quick Dukan Launch Onboarding State (4-Step Customer Flow)
+  const [setupOwnerName, setSetupOwnerName] = useState('');
   const [setupShopName, setSetupShopName] = useState('');
   const [setupPhone, setSetupPhone] = useState('');
   const [setupCategory, setSetupCategory] = useState('🛒 Kirana / Retail Store');
   const [setupCity, setSetupCity] = useState('');
   const [setupPincode, setSetupPincode] = useState('');
   const [isLaunchingDukan, setIsLaunchingDukan] = useState(false);
+  const [onboardStep, setOnboardStep] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dealclose_mobile_onboard_step');
+      return saved ? Number(saved) : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const [requireWhatsappOtp, setRequireWhatsappOtp] = useState(false);
+  const [otpSentStage, setOtpSentStage] = useState(false);
+  const [otpInputCode, setOtpInputCode] = useState('');
+
+  // 🎬 Step 3 & 4: AI Product-Photo-to-Reel & Auto Comment-to-DM Approval State
+  const [reelProductName, setReelProductName] = useState('');
+  const [reelProductPrice, setReelProductPrice] = useState('');
+  const [reelOfferDetails, setReelOfferDetails] = useState('Special Limited Offer! Fast Delivery Available.');
+  const [reelProductFile, setReelProductFile] = useState(null);
+  const [reelProductPreviewUrl, setReelProductPreviewUrl] = useState('');
+  const [isGeneratingReel, setIsGeneratingReel] = useState(false);
+  const [generatedReelUrl, setGeneratedReelUrl] = useState('');
+  const [generatedReelCaption, setGeneratedReelCaption] = useState('');
+  const [enableAutoCommentDm, setEnableAutoCommentDm] = useState(true);
+  const [reelTriggerWord, setReelTriggerWord] = useState('PRICE');
+  const [reelDmReply, setReelDmReply] = useState('');
+  const [reelPublicReply, setReelPublicReply] = useState('Check your DM! 📩');
+  const [isPublishingReel, setIsPublishingReel] = useState(false);
+  const [publishedReelId, setPublishedReelId] = useState('');
 
   // ⚡ Native Haptic Trigger (Vibration Bridge to Android & Web)
   const triggerHaptic = () => {
@@ -883,6 +911,20 @@ export default function MobileDashboard() {
     } catch(e) {}
   }, [chatChannel]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('dealclose_mobile_onboard_step', String(onboardStep));
+    } catch {}
+  }, [onboardStep]);
+
+  useEffect(() => {
+    api.get('/users/onboarding-config').then((res) => {
+      if (res.data?.requireWhatsappOtp) {
+        setRequireWhatsappOtp(true);
+      }
+    }).catch(() => {});
+  }, []);
+
   // ─────────────────────────────────────────────────────────────
   // 2.5 LIVE BACKEND DATA SYNC (MongoDB + Meta Graph API)
   // ─────────────────────────────────────────────────────────────
@@ -1547,43 +1589,182 @@ export default function MobileDashboard() {
 
   const handleLaunchMyDukan = async (e) => {
     if (e) e.preventDefault();
-    if (!setupShopName.trim()) {
-      alert("Kripya apni dukan ya business ka naam dalein!");
+    if (!setupOwnerName.trim() || !setupShopName.trim()) {
+      toast.error('Kripya apna naam aur business ka naam dalein!');
       return;
     }
+    const cleanDigits = setupPhone.replace(/\D/g, '').slice(-10);
+    if (cleanDigits.length < 10) {
+      toast.error('Kripya 10-digit valid mobile number dalein!');
+      return;
+    }
+
     triggerHaptic();
     setIsLaunchingDukan(true);
     try {
-      await login('ankush.bani@gmail.com', 'ak@7828289433');
-      const cleanShop = setupShopName.trim();
-      const updatedProfile = {
-        businessName: cleanShop,
-        phone: setupPhone.trim() || '9876543210',
-        businessCategory: setupCategory,
-        city: setupCity.trim() || 'Local City',
-        pincode: setupPincode.trim() || '452001'
-      };
-
-      setProfileData(prev => ({
-        ...prev,
-        ...updatedProfile
-      }));
-
-      await api.put('/users/profile', updatedProfile).catch(() => {});
-      await fetchLiveBackendData();
-      setActiveTab('dashboard');
-
-      if (typeof window !== 'undefined' && window.AndroidBridge && typeof window.AndroidBridge.showToast === 'function') {
-        window.AndroidBridge.showToast(`🎉 Welcome to ${cleanShop}! Dukan is Live!`);
-      } else {
-        alert(`🎉 Welcome to ${cleanShop}! Aapki AI Dukan successfully live ho gayi hai!`);
+      // Phase 2 Toggle: If WhatsApp OTP is enabled on backend, send & verify OTP first
+      if (requireWhatsappOtp && !otpSentStage) {
+        await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${cleanDigits}` });
+        setOtpSentStage(true);
+        toast.success('WhatsApp par 4-digit OTP bhej diya gaya hai! 📲');
+        setIsLaunchingDukan(false);
+        return;
       }
-    } catch(err) {
-      console.error("Dukan setup error:", err);
-      setProfileData(prev => ({ ...prev, businessName: setupShopName.trim() }));
-      setActiveTab('dashboard');
+
+      if (requireWhatsappOtp && otpSentStage) {
+        if (!otpInputCode.trim()) {
+          toast.error('Kripya WhatsApp par aaya 4-digit OTP dalein!');
+          setIsLaunchingDukan(false);
+          return;
+        }
+        const otpVerifyRes = await api.post('/auth/whatsapp/verify-otp', {
+          phoneNumber: `91${cleanDigits}`,
+          otp: otpInputCode.trim()
+        });
+        if (!otpVerifyRes.data?.success) {
+          toast.error('Galat OTP! Dobara check karein.');
+          setIsLaunchingDukan(false);
+          return;
+        }
+      }
+
+      // Create customer's own isolated account (never shares admin demo login)
+      const { data } = await api.post('/users/quick-onboard', {
+        fullName: setupOwnerName.trim(),
+        businessName: setupShopName.trim(),
+        phone: cleanDigits,
+        city: setupCity.trim(),
+        pincode: setupPincode.trim(),
+        businessCategory: setupCategory,
+        otpVerified: requireWhatsappOtp ? true : false
+      });
+
+      if (data?.token && data?.user) {
+        await login(data.token, data.user);
+        setProfileData(prev => ({
+          ...prev,
+          businessName: data.user.businessName,
+          phone: cleanDigits,
+          businessCategory: setupCategory,
+          city: setupCity.trim(),
+          pincode: setupPincode.trim()
+        }));
+        setOnboardStep(2); // Move to Step 2: Instagram Approval
+        await fetchLiveBackendData();
+        const msg = `🎉 ${data.user.businessName} ready! ₹${data.welcomeCreditInr || 10} Welcome Trial & 3 Free AI Reels unlocked!`;
+        if (window.AndroidBridge?.showToast) {
+          window.AndroidBridge.showToast(msg);
+        } else {
+          toast.success(msg, { duration: 5000 });
+        }
+      }
+    } catch (err) {
+      console.error('Quick Onboard error:', err);
+      toast.error(err.response?.data?.message || 'Account setup failed. Please try again.');
     } finally {
       setIsLaunchingDukan(false);
+    }
+  };
+
+  // 🎬 Step 3 -> Step 4: Generate 9:16 AI Product Reel Video via FFmpeg + Voiceover
+  const handleGenerateProductReel = async (e) => {
+    if (e) e.preventDefault();
+    if (!reelProductName.trim()) {
+      toast.error('Kripya product ka naam dalein (e.g. Cotton Kurti, CPVC Pipe)!');
+      return;
+    }
+    triggerHaptic();
+    setIsGeneratingReel(true);
+    setPublishedReelId('');
+    try {
+      const shopName = profileData?.businessName || setupShopName || 'My Store';
+      const phone = profileData?.phone || setupPhone || '';
+      const city = setupCity.trim() || profileData?.city || '';
+      if (city) {
+        api.put('/users/profile', { city, businessName: shopName }).catch(() => {});
+      }
+
+      const formData = new FormData();
+      formData.append('brandName', shopName);
+      formData.append('productName', reelProductName.trim());
+      formData.append('price', reelProductPrice.trim());
+      formData.append('productDescription', `${reelProductName.trim()}${city ? ` available in ${city}` : ''}`);
+      formData.append('offerDetails', reelOfferDetails.trim() || 'Limited time offer! Order today.');
+      formData.append('phone', phone);
+      formData.append('targetLanguage', 'Hinglish');
+      if (reelProductFile) {
+        formData.append('productImage', reelProductFile);
+      }
+
+      const { data } = await api.post('/video/generate-product-ad', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 90000
+      });
+
+      if (data?.success && data?.url) {
+        setGeneratedReelUrl(data.url);
+        const trig = reelTriggerWord.trim() || 'PRICE';
+        const defaultCaption = data.caption || `🔥 ${reelProductName.trim()} at ${shopName}!\n${reelProductPrice ? `💰 Offer Price: ₹${reelProductPrice}\n` : ''}💬 Comment "${trig}" aur turant DM me rate & order link paayein! 👇\n\n#reels #offer #${shopName.replace(/[^a-zA-Z0-9]/g, '') || 'shop'}`;
+        setGeneratedReelCaption(defaultCaption);
+        setReelDmReply(`Namaste! 🙏 *${shopName}* ki taraf se shukriya.\n\n📦 Product: *${reelProductName.trim()}*${reelProductPrice ? `\n💰 Rate: ₹${reelProductPrice}` : ''}\n🎁 ${reelOfferDetails}\n\n📲 Order ya call karne ke liye WhatsApp karein: ${phone || 'Message us here!'}`);
+        setOnboardStep(4);
+        toast.success('🎬 Aapki 9:16 AI Reel ready hai! Ab Auto-DM check karke upload karein.');
+      } else {
+        toast.error(data?.message || 'Reel generation failed');
+      }
+    } catch (err) {
+      console.error('Reel Generation Error:', err);
+      toast.error(err.response?.data?.message || 'Video generate nahi ho paya. Dobara try karein.');
+    } finally {
+      setIsGeneratingReel(false);
+    }
+  };
+
+  // 🚀 Step 4: Publish AI Reel to Instagram + Attach User-Approved Auto Comment-to-DM Rule
+  const handlePublishReelWithAutoDm = async () => {
+    if (!generatedReelUrl) {
+      toast.error('Pehle AI Reel video generate karein!');
+      return;
+    }
+    if (!isIgConnected) {
+      toast.error('Instagram connect nahi hai! Step 2 par jaakar Instagram connect karein.');
+      setOnboardStep(2);
+      return;
+    }
+    triggerHaptic();
+    setIsPublishingReel(true);
+    try {
+      const payload = {
+        mediaUrl: generatedReelUrl,
+        mediaType: 'video',
+        caption: generatedReelCaption,
+        workspaceId: activeWorkspaceId,
+        autoCommentRule: {
+          enabled: enableAutoCommentDm,
+          triggerWord: (reelTriggerWord || 'PRICE').trim(),
+          replyMessage: reelDmReply.trim(),
+          publicReply: reelPublicReply.trim() || 'Check your DM! 📩'
+        }
+      };
+
+      const { data } = await api.post('/instagram/publish-media', payload, { timeout: 120000 });
+      if (data?.success) {
+        setPublishedReelId(data.postId || 'published');
+        toast.success(
+          data.automationSaved
+            ? `🚀 Reel Instagram par live ho gayi & "${reelTriggerWord}" Comment-to-DM active hai!`
+            : '🚀 Reel Instagram par successfully upload ho gayi!',
+          { duration: 6000 }
+        );
+        await fetchLiveBackendData();
+      } else {
+        toast.error(data?.message || 'Instagram publish failed.');
+      }
+    } catch (err) {
+      console.error('IG Reel Publish Error:', err);
+      toast.error(err.response?.data?.message || 'Instagram upload fail hua. IG token/connection check karein.');
+    } finally {
+      setIsPublishingReel(false);
     }
   };
 
@@ -2915,100 +3096,469 @@ export default function MobileDashboard() {
         {activeTab === 'dashboard' && (
           <div className="space-y-4 animate-fade-in">
             
-            {/* 🌟 Luxury Solo-Style Welcome & Dukan Launch Banner (Shown if not logged in or during setup) */}
-            {!user && (
+            {/* 🌟 Luxury 4-Step Guided Onboarding & AI Reel Launch Wizard */}
+            {(!user || onboardStep >= 2) && (
               <div className="space-y-3 pb-2">
-                <div className="relative rounded-3xl bg-gradient-to-b from-[#12121e]/90 via-[#0c0c14]/95 to-[#06060a] border border-emerald-500/30 p-5 shadow-[0_0_35px_rgba(16,185,129,0.12)] overflow-hidden">
+                <div className="relative rounded-3xl bg-gradient-to-b from-[#12121e]/95 via-[#0c0c14]/95 to-[#06060a] border border-emerald-500/35 p-4 shadow-[0_0_35px_rgba(16,185,129,0.12)] overflow-hidden">
                   <div className="absolute -top-16 -right-16 w-44 h-44 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none"></div>
                   <div className="absolute -bottom-16 -left-16 w-44 h-44 rounded-full bg-purple-600/15 blur-3xl pointer-events-none"></div>
 
                   <div className="relative z-10 space-y-3">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 text-[10px] font-extrabold tracking-wider uppercase shadow-sm">
-                      <Sparkles size={11} className="text-emerald-400 animate-pulse" />
-                      <span>India's #1 AI Business Operating System</span>
+                    {/* Top Header + Step Progress Bar */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 text-[10px] font-extrabold tracking-wider uppercase">
+                        <Sparkles size={11} className="text-emerald-400 animate-pulse" />
+                        <span>Free Welcome Pack Active 🎁</span>
+                      </div>
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => setOnboardStep(0)}
+                          className="text-[10px] text-gray-400 hover:text-white px-2 py-0.5 rounded-lg bg-gray-900 border border-gray-800"
+                        >
+                          Skip Wizard ✕
+                        </button>
+                      )}
                     </div>
 
-                    <div className="space-y-1">
-                      <h1 className="text-xl font-black text-white tracking-tight leading-snug">
-                        Apni Dukan Ko Banayein <br />
-                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400">
-                          24/7 Smart AI Business
-                        </span>
-                      </h1>
-                      <p className="text-xs text-gray-400 leading-relaxed">
-                        AI Phone Calling, Automatic WhatsApp CRM, Instant GST Bills & Udhar Khata — Sab Kuch Ek Pocket App Me.
-                      </p>
+                    <div className="grid grid-cols-4 gap-1 text-[9px] font-bold">
+                      {[
+                        { num: 1, label: '1. Account' },
+                        { num: 2, label: '2. Instagram' },
+                        { num: 3, label: '3. Product' },
+                        { num: 4, label: '4. Reel & DM' },
+                      ].map((s) => {
+                        const current = !user ? 1 : onboardStep;
+                        const done = current > s.num;
+                        const active = current === s.num;
+                        return (
+                          <button
+                            key={s.num}
+                            type="button"
+                            onClick={() => { if (user && s.num >= 2) setOnboardStep(s.num); }}
+                            className={`py-1.5 px-1 rounded-xl border text-center transition-all ${
+                              active
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                : done
+                                ? 'bg-teal-950/50 border-teal-600/40 text-teal-400'
+                                : 'bg-black/40 border-gray-800 text-gray-500'
+                            }`}
+                          >
+                            {done ? '✓ ' : ''}{s.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    <div className="pt-2">
-                      <form onSubmit={handleLaunchMyDukan} className="space-y-2.5 text-xs bg-[#0d0d14]/90 p-3.5 rounded-2xl border border-white/[0.08]">
+                    {/* STEP 1: NAME + BUSINESS NAME + MOBILE (+ OPTIONAL OTP) */}
+                    {!user && (
+                      <div className="space-y-2.5">
                         <div>
-                          <label className="text-[10px] font-black text-gray-300 block mb-1">
-                            🏪 Dukan / Business Ka Naam Dalein: <span className="text-emerald-400">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            placeholder="e.g. Sharma Supermarket, Verma Jewellers, Apex Clinic"
-                            value={setupShopName}
-                            onChange={(e) => setSetupShopName(e.target.value)}
-                            className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-600 outline-none focus:border-emerald-500 font-bold"
-                          />
+                          <h1 className="text-lg font-black text-white tracking-tight leading-snug">
+                            2 Minute me Apni <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400">AI Dukan &amp; Reel</span> Shuru Karein
+                          </h1>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Free Welcome Pack: 3 AI Reels + 100 AI Replies + ₹10 Free Trial Credit
+                          </p>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="tel"
-                            placeholder="Mobile No (10-Digit)"
-                            maxLength={10}
-                            value={setupPhone}
-                            onChange={(e) => setSetupPhone(e.target.value)}
-                            className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 font-semibold text-[11px]"
-                          />
+                        <form onSubmit={handleLaunchMyDukan} className="space-y-2 text-xs bg-[#0d0d14]/90 p-3 rounded-2xl border border-white/[0.08]">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-300 block mb-1">Aapka Naam *</label>
+                              <input
+                                type="text"
+                                required
+                                placeholder="e.g. Rahul Verma"
+                                value={setupOwnerName}
+                                onChange={(e) => setSetupOwnerName(e.target.value)}
+                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-semibold"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-300 block mb-1">Mobile No *</label>
+                              <input
+                                type="tel"
+                                required
+                                placeholder="10-Digit Number"
+                                maxLength={10}
+                                value={setupPhone}
+                                onChange={(e) => setSetupPhone(e.target.value)}
+                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-mono font-semibold"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] font-bold text-gray-300 block mb-1">Business / Dukan Ka Naam *</label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. Verma Hardware / Royal Boutique"
+                              value={setupShopName}
+                              onChange={(e) => setSetupShopName(e.target.value)}
+                              className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-600 outline-none focus:border-emerald-500 font-bold"
+                            />
+                          </div>
+
                           <select
                             value={setupCategory}
                             onChange={(e) => setSetupCategory(e.target.value)}
                             className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-emerald-300 outline-none focus:border-emerald-500 font-semibold text-[11px]"
                           >
-                            <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail</option>
-                            <option value="👕 Clothes / Boutique">👕 Clothes / Fashion</option>
-                            <option value="📱 Mobile & Electronics">📱 Mobile / Tech</option>
-                            <option value="🔧 Services & Repair">🔧 Services / Repair</option>
-                            <option value="🏥 Healthcare / Clinic">🏥 Clinic / Medical</option>
-                            <option value="🍔 Cafe / Restaurant">🍔 Cafe / Food</option>
+                            <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail Store</option>
+                            <option value="👕 Clothes / Boutique">👕 Clothes / Fashion Boutique</option>
+                            <option value="🔧 Hardware & Sanitary">🔧 Hardware, Pipes &amp; Sanitary</option>
+                            <option value="⚡ Electricals & Electronics">⚡ Electricals &amp; Mobiles</option>
+                            <option value="🏢 Real Estate & Builders">🏢 Real Estate / Property</option>
+                            <option value="🏥 Healthcare / Clinic">🏥 Clinic / Salon / Service</option>
                             <option value="🏢 Other Business">🏢 Other Business</option>
                           </select>
+
+                          {requireWhatsappOtp && otpSentStage && (
+                            <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 space-y-1">
+                              <label className="text-[10px] font-bold text-emerald-300 block">WhatsApp par aaya 4-Digit OTP Dalein:</label>
+                              <input
+                                type="text"
+                                maxLength={4}
+                                placeholder="e.g. 4821"
+                                value={otpInputCode}
+                                onChange={(e) => setOtpInputCode(e.target.value)}
+                                className="w-full bg-black border border-emerald-500/50 rounded-lg p-2 text-white text-center font-mono font-black tracking-widest"
+                              />
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={isLaunchingDukan}
+                            className="w-full py-3 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 text-black font-black rounded-xl text-xs shadow-lg hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
+                          >
+                            <Sparkles size={14} />
+                            <span>
+                              {isLaunchingDukan
+                                ? '⏳ Account Ban Raha Hai...'
+                                : requireWhatsappOtp && !otpSentStage
+                                ? '📲 Send WhatsApp OTP & Continue'
+                                : '🚀 Continue to Instagram Approval →'}
+                            </span>
+                          </button>
+                        </form>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => { try { triggerHaptic(); } catch(e){}; setShowLoginModal(true); }}
+                            className="flex-1 py-2 bg-gray-900 border border-gray-800 text-gray-200 hover:text-white font-bold rounded-xl text-[10px] transition-all flex items-center justify-center gap-1"
+                          >
+                            <LogIn size={12} />
+                            <span>🔑 Pehle se Account hai? Login Karein</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { try { triggerHaptic(); } catch(e){}; handleGuestInstantLogin(); }}
+                            className="py-2 px-3 bg-purple-950/40 border border-purple-500/30 text-purple-300 font-bold rounded-xl text-[10px]"
+                          >
+                            ⚡ Demo
+                          </button>
                         </div>
+                      </div>
+                    )}
+
+                    {/* STEP 2: INSTAGRAM APPROVAL (CONNECT) */}
+                    {user && onboardStep === 2 && (
+                      <div className="space-y-3">
+                        <div>
+                          <h2 className="text-base font-black text-white flex items-center gap-1.5">
+                            <InstagramIcon size={17} className="text-pink-400" />
+                            <span>Step 2: Apna Instagram Connect Karein</span>
+                          </h2>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Instagram allow karne se DealClose AI aapke liye sidhe Reels upload aur Comment-to-DM auto-reply kar payega.
+                          </p>
+                        </div>
+
+                        {isIgConnected ? (
+                          <div className="p-3 bg-emerald-950/30 border border-emerald-500/40 rounded-2xl space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                                <CheckCircle2 size={15} /> Connected: @{profileData.instagramUsername || profileData.businessName}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setOnboardStep(3)}
+                              className="w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black rounded-xl text-xs"
+                            >
+                              Next: Product Photo Upload Karein →
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 bg-[#0d0d14] p-3 rounded-2xl border border-gray-800">
+                            <MetaConnectButton
+                              variant="instagram"
+                              buttonText="Allow & Connect Instagram"
+                              platform="instagram"
+                              workspaceId={activeWorkspaceId}
+                              returnTo="/mobile"
+                              skipConfirm={true}
+                              onSuccess={(data) => {
+                                openInstagramPicker(data, activeWorkspaceId);
+                                setOnboardStep(3);
+                              }}
+                            />
+                            <MetaConnectButton
+                              variant="facebook"
+                              buttonText="Connect via Facebook Page"
+                              platform="instagram"
+                              workspaceId={activeWorkspaceId}
+                              onSuccess={(data) => {
+                                openInstagramPicker(data, activeWorkspaceId);
+                                setOnboardStep(3);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setOnboardStep(3)}
+                              className="w-full py-2 text-[11px] text-gray-400 hover:text-white underline"
+                            >
+                              Abhi Skip karein, pehle AI Video banayein →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* STEP 3: BUSINESS DETAILS + PRODUCT PHOTO UPLOAD */}
+                    {user && onboardStep === 3 && (
+                      <form onSubmit={handleGenerateProductReel} className="space-y-2.5 text-xs">
+                        <div>
+                          <h2 className="text-base font-black text-white">Step 3: Product Photo &amp; Details Dalein</h2>
+                          <p className="text-[11px] text-gray-400">
+                            Photo upload karein — hamara AI usse 9:16 Reel Video + Hinglish Voiceover + Caption banayega!
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            required
+                            placeholder="Product Name * (e.g. Silk Saree)"
+                            value={reelProductName}
+                            onChange={(e) => setReelProductName(e.target.value)}
+                            className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] font-semibold outline-none focus:border-pink-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Price ₹ (e.g. 999)"
+                            value={reelProductPrice}
+                            onChange={(e) => setReelProductPrice(e.target.value)}
+                            className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] font-mono outline-none focus:border-pink-500"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="City / Market Area"
+                            value={setupCity}
+                            onChange={(e) => setSetupCity(e.target.value)}
+                            className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Offer (e.g. 20% OFF Today)"
+                            value={reelOfferDetails}
+                            onChange={(e) => setReelOfferDetails(e.target.value)}
+                            className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
+                          />
+                        </div>
+
+                        <label className="flex flex-col items-center justify-center border-2 border-dashed border-pink-500/40 bg-pink-950/10 rounded-2xl p-3 cursor-pointer hover:border-pink-400 transition-all">
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                setReelProductFile(file);
+                                setReelProductPreviewUrl(URL.createObjectURL(file));
+                              }
+                            }}
+                          />
+                          {reelProductPreviewUrl ? (
+                            <div className="flex items-center gap-3 w-full">
+                              <img src={reelProductPreviewUrl} alt="Product" className="w-14 h-14 object-cover rounded-xl border border-pink-500/40" />
+                              <div className="text-left">
+                                <p className="text-xs font-bold text-emerald-300">✅ Photo Selected!</p>
+                                <p className="text-[10px] text-gray-400">Tap to change photo</p>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-center space-y-1">
+                              <Camera size={22} className="mx-auto text-pink-400" />
+                              <p className="text-xs font-bold text-white">📸 Product ki Photo Upload Karein</p>
+                              <p className="text-[10px] text-gray-400">Gallery ya Camera se select karein</p>
+                            </div>
+                          )}
+                        </label>
 
                         <button
                           type="submit"
-                          disabled={isLaunchingDukan}
-                          className="w-full py-3 bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 text-black font-black rounded-xl text-xs shadow-lg hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
+                          disabled={isGeneratingReel}
+                          className="w-full py-3 bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 text-white font-black rounded-xl text-xs shadow-lg flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
-                          <Sparkles size={14} />
-                          <span>{isLaunchingDukan ? '⏳ Dukan Launch Ho Rahi Hai...' : '🚀 Launch My AI Dukan (Free Setup)'}</span>
+                          <Sparkles size={14} className={isGeneratingReel ? 'animate-spin' : ''} />
+                          <span>{isGeneratingReel ? '⏳ AI Reel Video Ban Raha Hai...' : '🎬 Create AI Reel Video Now'}</span>
                         </button>
                       </form>
+                    )}
 
-                      <div className="flex items-center gap-2 mt-2">
-                        <button
-                          type="button"
-                          onClick={() => { try { triggerHaptic(); } catch(e){}; handleGuestInstantLogin(); }}
-                          className="flex-1 py-2 bg-purple-950/40 border border-purple-500/30 text-purple-300 hover:text-white font-bold rounded-xl text-[10px] transition-all flex items-center justify-center gap-1"
-                        >
-                          <Zap size={12} className="text-purple-400" />
-                          <span>⚡ 1-Click Instant Demo</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { try { triggerHaptic(); } catch(e){}; setShowLoginModal(true); }}
-                          className="flex-1 py-2 bg-gray-900 border border-gray-800 text-gray-300 hover:text-white font-bold rounded-xl text-[10px] transition-all flex items-center justify-center gap-1"
-                        >
-                          <LogIn size={12} />
-                          <span>🔑 Existing Login</span>
-                        </button>
+                    {/* STEP 4: REEL PREVIEW + EXPLICIT CONSENT AUTO COMMENT-TO-DM + 1-CLICK UPLOAD */}
+                    {user && onboardStep === 4 && (
+                      <div className="space-y-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-sm font-black text-white">Step 4: Video Preview &amp; IG Upload 🚀</h2>
+                          <button
+                            type="button"
+                            onClick={() => setOnboardStep(3)}
+                            className="text-[10px] text-purple-300 underline"
+                          >
+                            ← Change Photo
+                          </button>
+                        </div>
+
+                        {generatedReelUrl && (
+                          <div className="rounded-2xl overflow-hidden bg-black border border-gray-800 max-h-56 flex items-center justify-center">
+                            <video src={generatedReelUrl} controls playsInline className="max-h-56 w-auto rounded-xl" />
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-300 block mb-1">Instagram Reel Caption (Editable):</label>
+                          <textarea
+                            rows={3}
+                            value={generatedReelCaption}
+                            onChange={(e) => setGeneratedReelCaption(e.target.value)}
+                            className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
+                          />
+                        </div>
+
+                        {/* EXPLICIT CUSTOMER CONSENT BOX FOR AUTO COMMENT-TO-DM */}
+                        <div className="bg-[#12101c] border border-purple-500/40 rounded-2xl p-3 space-y-2.5">
+                          <label className="flex items-start gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={enableAutoCommentDm}
+                              onChange={(e) => setEnableAutoCommentDm(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 accent-emerald-500 rounded"
+                            />
+                            <div>
+                              <span className="text-xs font-black text-white block">
+                                💬 Auto Comment-to-DM Chalu Karein (Approval)
+                              </span>
+                              <span className="text-[10px] text-gray-400">
+                                Tick rehne par jab koi is Reel par neeche diya word comment karega, AI use automatic DM me rate/link bhej dega.
+                              </span>
+                            </div>
+                          </label>
+
+                          {enableAutoCommentDm && (
+                            <div className="space-y-2 pt-1 border-t border-gray-800">
+                              <div>
+                                <span className="text-[10px] font-bold text-gray-300 block mb-1">Trigger Word (Rate / Link / Custom Word):</span>
+                                <div className="flex flex-wrap gap-1.5 mb-1.5">
+                                  {['PRICE', 'RATE', 'LINK', 'OFFER', 'DETAILS'].map((kw) => (
+                                    <button
+                                      key={kw}
+                                      type="button"
+                                      onClick={() => setReelTriggerWord(kw)}
+                                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                                        reelTriggerWord.toUpperCase() === kw
+                                          ? 'bg-emerald-500 text-black border-emerald-400'
+                                          : 'bg-black/50 text-gray-300 border-gray-700'
+                                      }`}
+                                    >
+                                      {kw}
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={reelTriggerWord}
+                                  onChange={(e) => setReelTriggerWord(e.target.value)}
+                                  placeholder="Apna custom word likhein (e.g. BOOK)"
+                                  className="w-full bg-black border border-gray-700 rounded-xl px-2.5 py-1.5 text-white text-[11px] font-mono outline-none focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <div>
+                                <span className="text-[10px] font-bold text-gray-300 block mb-1">Customer ko DM me kya message bhejna hai:</span>
+                                <textarea
+                                  rows={2}
+                                  value={reelDmReply}
+                                  onChange={(e) => setReelDmReply(e.target.value)}
+                                  className="w-full bg-black border border-gray-700 rounded-xl p-2 text-white text-[11px] outline-none focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <div>
+                                <span className="text-[10px] font-bold text-gray-300 block mb-1">Comment par Public Reply:</span>
+                                <input
+                                  type="text"
+                                  value={reelPublicReply}
+                                  onChange={(e) => setReelPublicReply(e.target.value)}
+                                  className="w-full bg-black border border-gray-700 rounded-xl px-2.5 py-1.5 text-white text-[11px] outline-none focus:border-emerald-500"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {publishedReelId ? (
+                          <div className="p-3 bg-emerald-950/40 border border-emerald-500/50 rounded-2xl text-center space-y-2">
+                            <p className="text-xs font-black text-emerald-300">
+                              🎉 Reel Live on Instagram! {enableAutoCommentDm ? `("${reelTriggerWord}" Auto-DM Active)` : ''}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPublishedReelId('');
+                                setGeneratedReelUrl('');
+                                setOnboardStep(0);
+                              }}
+                              className="w-full py-2 bg-emerald-500 text-black font-black rounded-xl text-xs"
+                            >
+                              Done! Open Dashboard →
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={handlePublishReelWithAutoDm}
+                              disabled={isPublishingReel}
+                              className="flex-1 py-3 bg-gradient-to-r from-pink-600 via-rose-500 to-amber-500 text-white font-black rounded-xl text-xs shadow-lg flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            >
+                              <Send size={13} />
+                              <span>{isPublishingReel ? '⏳ Uploading to Instagram...' : '🚀 Upload Reel to Instagram'}</span>
+                            </button>
+                            {generatedReelUrl && (
+                              <a
+                                href={generatedReelUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-3 py-3 bg-gray-900 border border-gray-700 text-gray-200 rounded-xl flex items-center justify-center"
+                                title="Download Reel MP4"
+                              >
+                                <Download size={15} />
+                              </a>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -3534,32 +4084,44 @@ export default function MobileDashboard() {
         ════════════════════════════════════════════════════════════ */}
         {activeTab === 'posts' && (
           <div className="space-y-3 animate-fade-in pb-6">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-black text-white">Social Posts & Publisher</h2>
-                <p className="text-[10px] text-gray-400">Instagram, Facebook & WhatsApp Channel Broadcast</p>
+                <h2 className="text-sm font-black text-white">Social Posts &amp; Publisher</h2>
+                <p className="text-[10px] text-gray-400">Instagram, Facebook &amp; WhatsApp Channel Broadcast</p>
               </div>
-              <button
-                onClick={() => {
-                  try {
-                    try { triggerHaptic(); } catch (e) {}
-                    const newBatchItem = {
-                      id: 'pb_' + Date.now(),
-                      title: '⚡ 1-Click Festive Creative (AI Batch)',
-                      image: '✨',
-                      caption: `🔥 Special Promotion at ${(profileData?.businessName || 'DealClose AI')}! Flat 20% Discount. Reply or DM "OFFER" to claim.`,
-                      scheduledTime: 'Today 6:00 PM'
-                    };
-                    setCustomAiPostBatches([newBatchItem, ...(Array.isArray(customAiPostBatches) ? customAiPostBatches : [])]);
-                    alert('New AI Post Batch Generated for your store! 🤖✨');
-                  } catch (err) {
-                    console.error('Create batch error:', err);
-                  }
-                }}
-                className="px-2.5 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white text-xs font-black rounded-xl flex items-center gap-1 shadow-md"
-              >
-                <Sparkles size={12} /> + AI Create Batch
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    triggerHaptic();
+                    setOnboardStep(3);
+                    setActiveTab('dashboard');
+                  }}
+                  className="px-2.5 py-1.5 bg-gradient-to-r from-rose-600 to-amber-500 text-white text-[11px] font-black rounded-xl flex items-center gap-1 shadow-md"
+                >
+                  <Camera size={12} /> Photo→Reel
+                </button>
+                <button
+                  onClick={() => {
+                    try {
+                      try { triggerHaptic(); } catch (e) {}
+                      const newBatchItem = {
+                        id: 'pb_' + Date.now(),
+                        title: '⚡ 1-Click Festive Creative (AI Batch)',
+                        image: '✨',
+                        caption: `🔥 Special Promotion at ${(profileData?.businessName || 'DealClose AI')}! Flat 20% Discount. Reply or DM "OFFER" to claim.`,
+                        scheduledTime: 'Today 6:00 PM'
+                      };
+                      setCustomAiPostBatches([newBatchItem, ...(Array.isArray(customAiPostBatches) ? customAiPostBatches : [])]);
+                      alert('New AI Post Batch Generated for your store! 🤖✨');
+                    } catch (err) {
+                      console.error('Create batch error:', err);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white text-[11px] font-black rounded-xl flex items-center gap-1 shadow-md"
+                >
+                  <Sparkles size={12} /> + AI Batch
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-3 bg-[#0e0e14] p-1 rounded-2xl border border-gray-800 text-[11px] font-bold shadow-inner">

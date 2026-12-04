@@ -14,6 +14,8 @@ const verifyOtpLimiter = createRateLimiter(10, 15, 'Too many OTP verification at
 
 // Standard Email/Password Auth
 router.post('/register', registerLimiter, authController.register);
+router.post('/quick-onboard', registerLimiter, authController.quickOnboard);
+router.get('/onboarding-config', authController.getOnboardingConfig);
 router.post('/login', loginLimiter, authController.login);
 router.post('/reset-password', loginLimiter, authController.resetPassword);
 router.post('/change-password', protect, changePasswordLimiter, authController.changePassword);
