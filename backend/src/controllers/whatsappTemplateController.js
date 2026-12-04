@@ -57,7 +57,7 @@ exports.createTemplate = async (req, res) => {
         res.status(201).json(result);
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: 'Error submitting template to Meta API.' });
+        res.status(500).json({ message: error.message || 'Error submitting template to Meta API.' });
     }
 };
 

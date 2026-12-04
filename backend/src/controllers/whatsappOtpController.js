@@ -20,14 +20,17 @@ exports.sendWhatsAppOtp = async (req, res) => {
 
   try {
     if (process.env.SYSTEM_META_TOKEN && process.env.SYSTEM_PHONE_ID) {
-      // Send OTP via System's Default Meta Account (Requires a template named 'auth_otp')
+      // Send OTP via System's Default Meta Account (Template 'auth_otp' with COPY_CODE button)
       await whatsappService.sendTemplateMessage(
         process.env.SYSTEM_META_TOKEN,
         process.env.SYSTEM_PHONE_ID,
         phoneNumber,
         "auth_otp",
         "en_US",
-        [{ type: "body", parameters: [{ type: "text", text: otp }] }]
+        [
+          { type: "body", parameters: [{ type: "text", text: otp }] },
+          { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: otp }] }
+        ]
       );
     } else {
       console.log(`[WhatsApp OTP] System Meta Token not set. Dev OTP for ${phoneNumber}: ${otp}`);

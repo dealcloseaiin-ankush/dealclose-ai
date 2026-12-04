@@ -28,8 +28,9 @@ exports.submitTemplateToMeta = async (wabaId, accessToken, templateData) => {
     );
     return response.data;
   } catch (error) {
+    const metaErrMsg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
     console.error('Meta API Error (Submit Template):', error.response ? error.response.data : error.message);
-    throw new Error('Failed to submit template to Meta');
+    throw new Error(metaErrMsg || 'Failed to submit template to Meta');
   }
 };
 

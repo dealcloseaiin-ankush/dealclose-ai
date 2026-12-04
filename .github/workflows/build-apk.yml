@@ -1,4 +1,4 @@
-name: Build DealClose SIM Gateway APK
+name: Build & Auto-Deploy DealClose APK to Indus Appstore
 
 on:
   push:
@@ -14,32 +14,46 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build & Publish Android APK/AAB
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Auto-Increment Android Version
+        run: |
+          VER_CODE=$((18 + GITHUB_RUN_NUMBER))
+          VER_NAME="1.7.$((10 + GITHUB_RUN_NUMBER))"
+          echo "ANDROID_VERSION_CODE=$VER_CODE" >> $GITHUB_ENV
+          echo "ANDROID_VERSION_NAME=$VER_NAME" >> $GITHUB_ENV
+          echo "Auto-assigned Android version: v$VER_NAME (versionCode: $VER_CODE)"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-            java-version: '17'
-            distribution: 'temurin'
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-            gradle-version: '8.2'
+          gradle-version: '8.2'
 
-      - name: Ensure Persistent Keystore for Seamless Updates
+      - name: Setup Persistent Signing Keystore
         working-directory: ./android-sim-gateway/app
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY }}
         run: |
-          if [ ! -f release.keystore ]; then
+          if [ -n "$SIGNING_KEY_B64" ]; then
+            echo "Decoding persistent SIGNING_KEY from GitHub Secrets..."
+            echo "$SIGNING_KEY_B64" | base64 -d > release.keystore
+          elif [ ! -f release.keystore ]; then
+            echo "⚠️ No SIGNING_KEY secret found; generating temporary release.keystore"
             keytool -genkey -v -keystore release.keystore -alias dealclose -keyalg RSA -keysize 2048 -validity 10000 -storepass dealclose2026 -keypass dealclose2026 -dname "CN=DealClose AI, OU=Engineering, O=DealClose, L=Raipur, ST=Chhattisgarh, C=IN"
           fi
 
-      - name: Build Release APK and AAB with Gradle
+      - name: Build Signed Release APK and AAB
         working-directory: ./android-sim-gateway
         run: |
           set -o pipefail
@@ -50,10 +64,11 @@ jobs:
             exit 1
           fi
           mkdir -p ../dist-apk
-          cp app/build/outputs/apk/release/app-release.apk ../dist-apk/dealclose-ai-v1.7.10.apk
+          cp app/build/outputs/apk/release/app-release.apk "../dist-apk/dealclose-ai-v${ANDROID_VERSION_NAME}.apk"
           cp app/build/outputs/apk/release/app-release.apk ../dist-apk/dealclose-sim-gateway.apk
           if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
-            cp app/build/outputs/bundle/release/app-release.aab ../dist-apk/dealclose-ai-v1.7.10.aab
+            cp app/build/outputs/bundle/release/app-release.aab "../dist-apk/dealclose-ai-v${ANDROID_VERSION_NAME}.aab"
+            cp app/build/outputs/bundle/release/app-release.aab ../dist-apk/dealclose-ai.aab
           fi
           if [ -f app/release.keystore ]; then
             cp app/release.keystore ../dist-apk/dealclose.keystore
@@ -63,31 +78,35 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dealclose-ai-apk
-          path: dist-apk/dealclose-ai-v1.7.10.apk
+          path: dist-apk/dealclose-sim-gateway.apk
           retention-days: 30
 
-      - name: Create or Update GitHub Release with APK
+      - name: Auto-Upload AAB to Indus Appstore
+        if: ${{ secrets.INDUS_API_KEY != '' && secrets.SIGNING_KEY != '' }}
+        id: upload-indus-app-store
+        uses: yogeshpaliyal/upload-indus-appstore@v0.0.7
+        with:
+          type: "UPLOAD_AAB"
+          apiKey: ${{ secrets.INDUS_API_KEY }}
+          packageName: "ai.dealclose.simgateway"
+          aabFile: "./dist-apk/dealclose-ai.aab"
+          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
+          keystoreAlias: ${{ secrets.KEYSTORE_ALIAS || 'dealclose' }}
+          keystorePassword: ${{ secrets.KEYSTORE_PASSWORD || 'dealclose2026' }}
+          keyPassword: ${{ secrets.KEY_PASSWORD || 'dealclose2026' }}
+
+      - name: Create GitHub Release with APK & AAB
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.10-release
-          name: "DealClose AI v1.7.10 (Acoustic Half-Duplex, 350ms Tail Guard & Real Latency Measurement)"
+          tag_name: v${{ env.ANDROID_VERSION_NAME }}-release
+          name: "DealClose AI v${{ env.ANDROID_VERSION_NAME }} (Auto-Versioned Build #${{ env.ANDROID_VERSION_CODE }})"
           body: |
-            ### 📱 DealClose AI v1.7.10 (Acoustic Companion Calling Engine)
-            Download `dealclose-sim-gateway.apk` or `dealclose-ai-v1.7.10.apk` directly on your Android phone!
-
-            ✨ **What's New in v1.7.10:**
-            - 🛡️ **Acoustic Half-Duplex (350ms Tail Guard)**: Drops mic loop frames while AI speech is playing + 350ms tail guard to eliminate acoustic echo over loudspeaker.
-            - 🔍 **Fuzzy Echo Guard Filter**: Discards transcripts matching recent AI utterances to prevent infinite self-hearing loops.
-            - ⚡ **Sentence-Level Streaming LLM to TTS**: Deepgram Nova-2 (Hindi/Hinglish) + OpenAI streaming delivers first-byte audio before full response finishes.
-            - ⏱️ **1.5s Latency Fallback**: Automatically triggers natural filler ("Ji, ek second...") if LLM response exceeds 1500ms.
-            - 🚨 **Barge-in / Interrupt**: Instantly flushes audio buffer when customer speaks during playback.
-            - 🔊 **65% Volume Guard**: Prevents speakerphone distortion and mic saturation.
-            - 🛑 **Do-Not-Call (DNC) Auto-OptOut**: Automatically tags DNC, plays polite disclosure, and disconnects call.
-            - 🎤 **Audio Source Toggle**: Configurable `VOICE_COMMUNICATION` / `VOICE_RECOGNITION`.
+            ### 📱 DealClose AI v${{ env.ANDROID_VERSION_NAME }} (versionCode: ${{ env.ANDROID_VERSION_CODE }})
+            - Signed APK (`dealclose-sim-gateway.apk`) and Android App Bundle (`dealclose-ai.aab`) built automatically.
+            - Auto-uploads to Indus Appstore when `INDUS_API_KEY` & `SIGNING_KEY` secrets are configured.
           files: |
-            dist-apk/dealclose-ai-v1.7.10.apk
-            dist-apk/dealclose-ai-v1.7.10.aab
             dist-apk/dealclose-sim-gateway.apk
+            dist-apk/dealclose-ai.aab
             dist-apk/dealclose.keystore
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -116,26 +116,42 @@ export default function WhatsAppTemplates() {
 
       // Build Meta Components Array
       const components = [];
-      if(form.headerType === 'TEXT' && form.headerText) {
-        components.push({ type: "HEADER", format: "TEXT", text: form.headerText });
-      } else if (form.headerType === 'IMAGE' && finalMediaUrl) {
-        components.push({ type: "HEADER", format: "IMAGE", example: { header_handle: [finalMediaUrl || "https://example.com/image.jpg"] } });
-      } else if (form.headerType === 'VIDEO' && finalMediaUrl) {
-        components.push({ type: "HEADER", format: "VIDEO", example: { header_handle: [finalMediaUrl || "https://example.com/video.mp4"] } });
-      } else if (form.headerType === 'DOCUMENT' && finalMediaUrl) {
-        components.push({ type: "HEADER", format: "DOCUMENT", example: { header_handle: [finalMediaUrl || "https://example.com/document.pdf"] } });
-      }
+      if (form.category === 'AUTHENTICATION') {
+        // Meta Cloud API enforces fixed system text + security/expiry flags + OTP COPY_CODE button for AUTHENTICATION templates
+        components.push({ type: "BODY", add_security_recommendation: true });
+        components.push({ type: "FOOTER", code_expiration_minutes: 5 });
+        components.push({
+          type: "BUTTONS",
+          buttons: [{ type: "OTP", otp_type: "COPY_CODE", text: "Copy Code" }]
+        });
+      } else {
+        if(form.headerType === 'TEXT' && form.headerText) {
+          components.push({ type: "HEADER", format: "TEXT", text: form.headerText });
+        } else if (form.headerType === 'IMAGE' && finalMediaUrl) {
+          components.push({ type: "HEADER", format: "IMAGE", example: { header_handle: [finalMediaUrl || "https://example.com/image.jpg"] } });
+        } else if (form.headerType === 'VIDEO' && finalMediaUrl) {
+          components.push({ type: "HEADER", format: "VIDEO", example: { header_handle: [finalMediaUrl || "https://example.com/video.mp4"] } });
+        } else if (form.headerType === 'DOCUMENT' && finalMediaUrl) {
+          components.push({ type: "HEADER", format: "DOCUMENT", example: { header_handle: [finalMediaUrl || "https://example.com/document.pdf"] } });
+        }
 
-      components.push({ type: "BODY", text: form.body });
-      if(form.footerText) components.push({ type: "FOOTER", text: form.footerText });
-      
-      // 🚀 NEW: Add Buttons component if any exist
-      if(form.buttons && form.buttons.length > 0) {
-        components.push({ type: "BUTTONS", buttons: form.buttons.map(btn => ({ type: "QUICK_REPLY", text: btn.text })) });
+        components.push({ type: "BODY", text: form.body });
+        if(form.footerText) components.push({ type: "FOOTER", text: form.footerText });
+        
+        // 🚀 NEW: Add Buttons component if any exist
+        if(form.buttons && form.buttons.length > 0) {
+          components.push({ type: "BUTTONS", buttons: form.buttons.map(btn => ({ type: "QUICK_REPLY", text: btn.text })) });
+        }
       }
 
       const payload = {
-        templateData: { name: form.name, category: form.category, language: form.language, components },
+        templateData: {
+          name: form.name,
+          category: form.category,
+          language: form.language,
+          ...(form.category === 'AUTHENTICATION' ? { message_send_ttl_seconds: 300 } : {}),
+          components
+        },
         workspaceId: activeWorkspace
       };
 
@@ -146,7 +162,7 @@ export default function WhatsAppTemplates() {
       alert("Template submitted for Meta approval!");
     } catch (error) {
       console.error("Submission failed", error);
-      alert("Failed to create template. Check console.");
+      alert(error.response?.data?.message || "Failed to create template. Check Meta WhatsApp connection & console.");
     } finally {
       setSubmitting(false);
     }
@@ -222,8 +238,30 @@ export default function WhatsAppTemplates() {
         {/* LEFT SIDE: BUILDER FORM */}
         <div className="flex-1 bg-[#111111] border border-gray-800 rounded-2xl p-6 shadow-2xl overflow-y-auto max-h-[85vh]">
           <div className="flex justify-between items-center mb-6">
-            <h2 className="text-2xl font-bold text-white">Template Builder</h2>
-            <button onClick={() => setIsBuilding(false)} className="text-gray-400 hover:text-white">✕ Cancel</button>
+            <div>
+              <h2 className="text-2xl font-bold text-white">Template Builder</h2>
+              <p className="text-xs text-gray-400 mt-0.5">Submit templates directly to Meta from DealClose AI</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setForm({
+                  name: 'auth_otp',
+                  category: 'AUTHENTICATION',
+                  language: 'en_US',
+                  headerType: 'NONE',
+                  headerText: '',
+                  headerMediaUrl: '',
+                  body: '{{1}} is your verification code. For your security, do not share this code.',
+                  footerText: 'This code expires in 5 minutes.',
+                  buttons: []
+                })}
+                className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-lg transition-all"
+              >
+                🔐 1-Click Fill `auth_otp` (OTP)
+              </button>
+              <button onClick={() => setIsBuilding(false)} className="text-gray-400 hover:text-white">✕ Cancel</button>
+            </div>
           </div>
 
           <div className="space-y-6">
@@ -247,7 +285,16 @@ export default function WhatsAppTemplates() {
               <label className="block text-sm text-gray-400 mb-2">Category</label>
               <div className="grid grid-cols-3 gap-3">
                 {['MARKETING', 'UTILITY', 'AUTHENTICATION'].map(cat => (
-                  <div key={cat} onClick={() => setForm({...form, category: cat})} className={`p-3 rounded-xl border text-center cursor-pointer transition-all ${form.category === cat ? 'border-green-500 bg-green-500/10 text-green-400' : 'border-gray-700 hover:border-gray-500 text-gray-400'}`}>
+                  <div
+                    key={cat}
+                    onClick={() => setForm(prev => ({
+                      ...prev,
+                      category: cat,
+                      ...(cat === 'AUTHENTICATION' && !prev.name ? { name: 'auth_otp', language: 'en_US' } : {}),
+                      ...(cat === 'AUTHENTICATION' && !prev.body ? { body: '{{1}} is your verification code. For your security, do not share this code.' } : {})
+                    }))}
+                    className={`p-3 rounded-xl border text-center cursor-pointer transition-all ${form.category === cat ? 'border-green-500 bg-green-500/10 text-green-400' : 'border-gray-700 hover:border-gray-500 text-gray-400'}`}
+                  >
                     <div className="font-semibold text-sm">{cat}</div>
                   </div>
                 ))}
