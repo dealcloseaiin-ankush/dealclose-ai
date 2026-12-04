@@ -59,7 +59,7 @@ export default function Register() {
         businessName: businessName || `${fullName}'s Store`,
         categories: selectedCategories
       });
-      navigate('/dashboard');
+      navigate('/onboarding?step=2');
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please try again.');
       console.error(err);

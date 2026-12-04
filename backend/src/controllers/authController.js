@@ -1131,6 +1131,10 @@ exports.quickOnboard = async (req, res) => {
       phone,
       city,
       pincode,
+      address,
+      openingHours,
+      mapsUrl,
+      googleReviewLink,
       businessCategory,
       email: rawEmail
     } = req.body;
@@ -1185,13 +1189,20 @@ exports.quickOnboard = async (req, res) => {
         phone: cleanPhone,
         whatsapp: cleanPhone,
         email: rawEmail ? normalizedEmail : '',
+        address: String(address || city || '').trim(),
         category: categoryText
       },
       digitalCardConfig: {
         businessName: cleanShop,
+        ownerName: cleanOwner,
         tagline: categoryText,
+        address: String(address || city || '').trim(),
+        openingHours: String(openingHours || '10:00 AM - 9:00 PM (Mon - Sun)').trim(),
+        mapsUrl: String(mapsUrl || '').trim(),
+        googleReview: String(googleReviewLink || '').trim(),
         whatsapp: cleanPhone,
         themeColor: 'emerald',
+        products: [],
         customLinks: [],
         totalViews: 0,
         totalClicks: 0
@@ -1420,6 +1431,34 @@ exports.updateProfile = async (req, res) => {
     if (req.body.category !== undefined) {
       updateData.category = req.body.category;
       updateData['brandKit.category'] = req.body.category;
+      updateData['digitalCardConfig.tagline'] = req.body.category;
+    }
+    if (req.body.address !== undefined) {
+      updateData['brandKit.address'] = req.body.address;
+      updateData['digitalCardConfig.address'] = req.body.address;
+    }
+    if (req.body.openingHours !== undefined) {
+      updateData['digitalCardConfig.openingHours'] = req.body.openingHours;
+    }
+    if (req.body.mapsUrl !== undefined) {
+      updateData['digitalCardConfig.mapsUrl'] = req.body.mapsUrl;
+    }
+    if (req.body.googleReviewLink !== undefined) {
+      updateData['digitalCardConfig.googleReview'] = req.body.googleReviewLink;
+    }
+    if (req.body.addCardProduct && req.body.addCardProduct.name) {
+      const existingUserDoc = await User.findById(userId).select('digitalCardConfig.products').lean();
+      const currentProds = Array.isArray(existingUserDoc?.digitalCardConfig?.products)
+        ? existingUserDoc.digitalCardConfig.products
+        : [];
+      const newProd = {
+        name: String(req.body.addCardProduct.name).trim(),
+        price: req.body.addCardProduct.price ? `₹${String(req.body.addCardProduct.price).replace(/[^\d.,]/g, '') || req.body.addCardProduct.price}` : '',
+        description: String(req.body.addCardProduct.description || '').trim(),
+        image: String(req.body.addCardProduct.image || '').trim()
+      };
+      const filtered = currentProds.filter(p => p.name?.toLowerCase() !== newProd.name.toLowerCase());
+      updateData['digitalCardConfig.products'] = [newProd, ...filtered].slice(0, 20);
     }
 
     // 🐛 FIX for "MulterError: Field value too long"
@@ -1712,16 +1751,27 @@ exports.getPublicDigitalCard = async (req, res) => {
     const address = cardConfig.address || brandKit.address || '';
     const mapsUrl = cardConfig.mapsUrl || targetWs?.googleBusinessLink || cardConfig.googleBusiness || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
 
+    const cardProducts = Array.isArray(cardConfig.products) && cardConfig.products.length > 0
+      ? cardConfig.products
+      : (user.businessProfile?.catalog || []).map(item => ({
+          name: item.itemName,
+          price: item.price ? `₹${item.price}` : '',
+          description: item.description || item.brand || '',
+          image: item.imageUrl || ''
+        }));
+
     const publicProfile = {
       userId: user._id,
       businessName,
-      ownerName: cardConfig.ownerName || user.name || 'Business Manager',
+      businessType: brandKit.category || user.businessDescription || '',
+      ownerName: cardConfig.ownerName || user.fullName || user.name || 'Business Owner',
       designation: cardConfig.designation || (targetWs ? 'Branch Manager' : 'Business Owner'),
       tagline: cardConfig.tagline || brandKit.category || user.businessDescription || 'Welcome to our official digital profile',
       phone,
       email,
       logoUrl: brandKit.logoUrl || cardConfig.avatarUrl || '',
       address,
+      openingHours: cardConfig.openingHours || '',
       mapsUrl,
       upiId: cardConfig.upiId || targetWs?.upiId || '',
       socialLinks: {
@@ -1731,7 +1781,7 @@ exports.getPublicDigitalCard = async (req, res) => {
         googleReview: targetWs?.googleBusinessLink || cardConfig.googleReview || cardConfig.googleReviewLink || (cardConfig.googlePlaceId ? `https://search.google.com/local/writereview?placeid=${cardConfig.googlePlaceId}` : ''),
         website: cardConfig.website || targetWs?.website || targetWs?.externalApiUrl || user.externalApiUrl || ''
       },
-      products: Array.isArray(cardConfig.products) ? cardConfig.products : [],
+      products: cardProducts,
       customLinks: Array.isArray(cardConfig.customLinks) ? cardConfig.customLinks : [],
       featuredVideo: cardConfig.featuredVideo || '',
       isPremium: user.isPremium === true || user.role === 'owner' || user.role === 'superadmin'

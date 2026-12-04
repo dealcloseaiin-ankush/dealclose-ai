@@ -135,6 +135,9 @@ export default function Dashboard() {
           <p className="text-gray-400 text-lg">Welcome back. Here is how your AI Agent is performing today.</p>
         </div>
         <div className="flex flex-wrap gap-2.5">
+          <Link to="/onboarding" className="px-4 py-2 bg-gradient-to-r from-pink-600 to-amber-500 hover:opacity-95 text-white font-extrabold rounded-xl shadow-lg transition-all text-sm flex items-center gap-1.5">
+            <span>🎬 4-Step Reel &amp; QR Setup</span>
+          </Link>
           <Link to="/flow-builder" className="px-5 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95 text-black font-extrabold rounded-xl shadow-lg transition-all text-sm flex items-center gap-1.5">
             <span>⚡ Flow Builder</span>
           </Link>

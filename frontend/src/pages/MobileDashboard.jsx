@@ -84,7 +84,10 @@ export default function MobileDashboard() {
   const [setupShopName, setSetupShopName] = useState('');
   const [setupPhone, setSetupPhone] = useState('');
   const [setupCategory, setSetupCategory] = useState('🛒 Kirana / Retail Store');
+  const [customBusinessType, setCustomBusinessType] = useState('');
   const [setupCity, setSetupCity] = useState('');
+  const [setupAddress, setSetupAddress] = useState('');
+  const [setupOpeningHours, setSetupOpeningHours] = useState('10:00 AM - 9:00 PM (Mon - Sun)');
   const [setupPincode, setSetupPincode] = useState('');
   const [isLaunchingDukan, setIsLaunchingDukan] = useState(false);
   const [onboardStep, setOnboardStep] = useState(() => {
@@ -1628,14 +1631,21 @@ export default function MobileDashboard() {
         }
       }
 
+      const finalBusinessType =
+        setupCategory === '🏢 Other Business' && customBusinessType.trim()
+          ? customBusinessType.trim()
+          : setupCategory;
+
       // Create customer's own isolated account (never shares admin demo login)
       const { data } = await api.post('/users/quick-onboard', {
         fullName: setupOwnerName.trim(),
         businessName: setupShopName.trim(),
         phone: cleanDigits,
         city: setupCity.trim(),
+        address: setupAddress.trim() || setupCity.trim(),
+        openingHours: setupOpeningHours.trim(),
         pincode: setupPincode.trim(),
-        businessCategory: setupCategory,
+        businessCategory: finalBusinessType,
         otpVerified: requireWhatsappOtp ? true : false
       });
 
@@ -1680,9 +1690,21 @@ export default function MobileDashboard() {
       const shopName = profileData?.businessName || setupShopName || 'My Store';
       const phone = profileData?.phone || setupPhone || '';
       const city = setupCity.trim() || profileData?.city || '';
-      if (city) {
-        api.put('/users/profile', { city, businessName: shopName }).catch(() => {});
-      }
+      const fullAddress = setupAddress.trim() || city;
+
+      // Auto-sync Shop Address, Opening Hours & Product directly to Smart QR Digital Visiting Card
+      api.put('/users/profile', {
+        city,
+        address: fullAddress,
+        openingHours: setupOpeningHours.trim() || '10:00 AM - 9:00 PM',
+        businessName: shopName,
+        addCardProduct: {
+          name: reelProductName.trim(),
+          price: reelProductPrice.trim(),
+          description: reelOfferDetails.trim(),
+          image: ''
+        }
+      }).catch(() => {});
 
       const formData = new FormData();
       formData.append('brandName', shopName);
@@ -3201,19 +3223,34 @@ export default function MobileDashboard() {
                             />
                           </div>
 
-                          <select
-                            value={setupCategory}
-                            onChange={(e) => setSetupCategory(e.target.value)}
-                            className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-emerald-300 outline-none focus:border-emerald-500 font-semibold text-[11px]"
-                          >
-                            <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail Store</option>
-                            <option value="👕 Clothes / Boutique">👕 Clothes / Fashion Boutique</option>
-                            <option value="🔧 Hardware & Sanitary">🔧 Hardware, Pipes &amp; Sanitary</option>
-                            <option value="⚡ Electricals & Electronics">⚡ Electricals &amp; Mobiles</option>
-                            <option value="🏢 Real Estate & Builders">🏢 Real Estate / Property</option>
-                            <option value="🏥 Healthcare / Clinic">🏥 Clinic / Salon / Service</option>
-                            <option value="🏢 Other Business">🏢 Other Business</option>
-                          </select>
+                          <div>
+                            <label className="text-[10px] font-bold text-gray-300 block mb-1">Business Type / Category *</label>
+                            <select
+                              value={setupCategory}
+                              onChange={(e) => setSetupCategory(e.target.value)}
+                              className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-emerald-300 outline-none focus:border-emerald-500 font-semibold text-[11px]"
+                            >
+                              <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail Store</option>
+                              <option value="👕 Clothes / Boutique">👕 Clothes / Fashion Boutique</option>
+                              <option value="🔧 Hardware & Sanitary">🔧 Hardware, Pipes &amp; Sanitary</option>
+                              <option value="⚡ Electricals & Electronics">⚡ Electricals &amp; Mobiles</option>
+                              <option value="🏢 Real Estate & Builders">🏢 Real Estate / Property</option>
+                              <option value="🏥 Healthcare / Clinic">🏥 Clinic / Salon / Service</option>
+                              <option value="🍕 Restaurant / Cafe">🍕 Restaurant / Cafe / Bakery</option>
+                              <option value="💍 Jewellery Showroom">💍 Jewellery &amp; Gold</option>
+                              <option value="🏢 Other Business">🏢 Other Business (Custom)</option>
+                            </select>
+                            {setupCategory === '🏢 Other Business' && (
+                              <input
+                                type="text"
+                                required
+                                placeholder="Apne business ka type likhein (e.g. Furniture, Gym)"
+                                value={customBusinessType}
+                                onChange={(e) => setCustomBusinessType(e.target.value)}
+                                className="mt-1.5 w-full bg-[#12121a] border border-emerald-500/40 rounded-xl p-2 text-white placeholder-gray-500 outline-none text-[11px]"
+                              />
+                            )}
+                          </div>
 
                           {requireWhatsappOtp && otpSentStage && (
                             <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 space-y-1">
@@ -3360,19 +3397,27 @@ export default function MobileDashboard() {
                         <div className="grid grid-cols-2 gap-2">
                           <input
                             type="text"
-                            placeholder="City / Market Area"
-                            value={setupCity}
-                            onChange={(e) => setSetupCity(e.target.value)}
+                            placeholder="Shop Location / Address"
+                            value={setupAddress}
+                            onChange={(e) => setSetupAddress(e.target.value)}
                             className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
                           />
                           <input
                             type="text"
-                            placeholder="Offer (e.g. 20% OFF Today)"
-                            value={reelOfferDetails}
-                            onChange={(e) => setReelOfferDetails(e.target.value)}
+                            placeholder="Opening Time (e.g. 10AM-9PM)"
+                            value={setupOpeningHours}
+                            onChange={(e) => setSetupOpeningHours(e.target.value)}
                             className="bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
                           />
                         </div>
+
+                        <input
+                          type="text"
+                          placeholder="Offer / Details (e.g. 20% OFF Today • Home Delivery)"
+                          value={reelOfferDetails}
+                          onChange={(e) => setReelOfferDetails(e.target.value)}
+                          className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white text-[11px] outline-none focus:border-pink-500"
+                        />
 
                         <label className="flex flex-col items-center justify-center border-2 border-dashed border-pink-500/40 bg-pink-950/10 rounded-2xl p-3 cursor-pointer hover:border-pink-400 transition-all">
                           <input
@@ -3521,17 +3566,29 @@ export default function MobileDashboard() {
                             <p className="text-xs font-black text-emerald-300">
                               🎉 Reel Live on Instagram! {enableAutoCommentDm ? `("${reelTriggerWord}" Auto-DM Active)` : ''}
                             </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPublishedReelId('');
-                                setGeneratedReelUrl('');
-                                setOnboardStep(0);
-                              }}
-                              className="w-full py-2 bg-emerald-500 text-black font-black rounded-xl text-xs"
-                            >
-                              Done! Open Dashboard →
-                            </button>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSmartQrTab('qr');
+                                  setShowSmartQrModal(true);
+                                }}
+                                className="py-2 bg-amber-500 text-black font-black rounded-xl text-[11px] flex items-center justify-center gap-1"
+                              >
+                                <QrCode size={13} /> Open Smart QR
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPublishedReelId('');
+                                  setGeneratedReelUrl('');
+                                  setOnboardStep(0);
+                                }}
+                                className="py-2 bg-emerald-500 text-black font-black rounded-xl text-[11px]"
+                              >
+                                Dashboard →
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <div className="flex gap-2">

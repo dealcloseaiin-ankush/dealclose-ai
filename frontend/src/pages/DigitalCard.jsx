@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import { 
-  Globe, MessageSquare, 
+  Globe, MessageSquare, Clock,
   MapPin, Phone, CreditCard, ShoppingBag, ExternalLink, 
   Sparkles, CheckCircle2, ShieldAlert, Star, Share2, Copy,
   Download, Mail, Navigation, Play, Video, Tag, Check, ArrowRight, Zap
@@ -47,6 +47,8 @@ export default function DigitalCard() {
   const [businessPhone, setBusinessPhone] = useState('');
   const [businessEmail, setBusinessEmail] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
+  const [businessOpeningHours, setBusinessOpeningHours] = useState('');
+  const [businessTypeBadge, setBusinessTypeBadge] = useState('');
   const [businessMapsUrl, setBusinessMapsUrl] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [businessTagline, setBusinessTagline] = useState('');
@@ -152,6 +154,8 @@ export default function DigitalCard() {
           setBusinessPhone(cardData.phone || '');
           setBusinessEmail(cardData.email || '');
           setBusinessAddress(cardData.address || '');
+          setBusinessOpeningHours(cardData.openingHours || '');
+          setBusinessTypeBadge(cardData.businessType || '');
           setBusinessMapsUrl(cardData.mapsUrl || (cardData.address ? `https://maps.google.com/?q=${encodeURIComponent(cardData.address)}` : ''));
           setLogoUrl(cardData.logoUrl || '');
           setCardLinks(cardData.socialLinks || {});
@@ -398,6 +402,18 @@ export default function DigitalCard() {
             <p className="text-xs text-gray-400 mt-1 max-w-xs mx-auto leading-relaxed">
               {businessTagline}
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2">
+              {businessTypeBadge && (
+                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-300">
+                  {businessTypeBadge}
+                </span>
+              )}
+              {businessOpeningHours && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300">
+                  <Clock className="w-3 h-3" /> {businessOpeningHours}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -649,23 +665,41 @@ export default function DigitalCard() {
         )}
 
         {/* ─────────────────────────────────────────────────────────────
-            📍 GPS STORE LOCATION & DIRECTIONS
+            📍 GPS STORE LOCATION, TIMINGS & DIRECTIONS
         ───────────────────────────────────────────────────────────── */}
-        {businessAddress && (
+        {(businessAddress || businessOpeningHours) && (
           <div className="p-4 bg-gradient-to-r from-blue-950/30 to-purple-950/20 border border-blue-500/30 rounded-2xl space-y-2.5 shadow-md">
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
-                <MapPin className="w-4 h-4" />
+            {businessAddress && (
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
+                  <MapPin className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 block">
+                    Store / Office Location
+                  </span>
+                  <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
+                    {businessAddress}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 block">
-                  Store / Office Location
-                </span>
-                <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
-                  {businessAddress}
-                </p>
+            )}
+
+            {businessOpeningHours && (
+              <div className="flex items-start gap-2.5 pt-1 border-t border-blue-500/15">
+                <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
+                    Opening Hours / Timings
+                  </span>
+                  <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
+                    {businessOpeningHours}
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             {businessMapsUrl && (
               <a

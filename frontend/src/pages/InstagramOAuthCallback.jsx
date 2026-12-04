@@ -47,8 +47,12 @@ export default function InstagramOAuthCallback() {
           }
           if (returnTo.startsWith('/mobile') || returnTo.startsWith('/app')) {
             localStorage.setItem('dealclose_mobile_onboard_step', '3');
+            setTimeout(() => navigate(returnTo), 2000);
+          } else if (returnTo.startsWith('/onboarding')) {
+            setTimeout(() => navigate('/onboarding?step=3'), 2000);
+          } else {
+            setTimeout(() => navigate(returnTo), 2000);
           }
-          setTimeout(() => navigate(returnTo), 2000);
         } else {
           setError(res.data.message || 'Failed to connect Instagram.');
         }
