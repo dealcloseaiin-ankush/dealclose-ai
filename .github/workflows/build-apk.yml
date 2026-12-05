@@ -149,6 +149,39 @@ jobs:
             echo "PhonePe AAB upload (Direct Key) HTTP $CODE: $BODY"
           fi
 
+          if [ "$CODE" = "409" ]; then
+            EXISTING_ID=$(echo "$BODY" | jq -r '.data.id // empty')
+            if [ -n "$EXISTING_ID" ]; then
+              echo "Canceling existing PhonePe draft/review ID: $EXISTING_ID"
+              CANCEL_URL="https://developer-api.phonepeappstore.com/devtools/review/cancel/ai.dealclose.simgateway"
+              C_RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST "$CANCEL_URL" \
+                -H "Authorization: $CLEAN_KEY" \
+                -H "Content-Type: application/json" \
+                -d "{\"id\":\"$EXISTING_ID\"}")
+              C_CODE=$(echo "$C_RESP" | awk -F: '/HTTP_STATUS:/ {print $2}')
+              C_BODY=$(echo "$C_RESP" | sed '/HTTP_STATUS:/d')
+              echo "Cancel (Direct Key) HTTP $C_CODE: $C_BODY"
+
+              if [ "$C_CODE" = "401" ] || [ "$C_CODE" = "403" ]; then
+                C_RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST "$CANCEL_URL" \
+                  -H "Authorization: O-Bearer $CLEAN_KEY" \
+                  -H "Content-Type: application/json" \
+                  -d "{\"id\":\"$EXISTING_ID\"}")
+                C_CODE=$(echo "$C_RESP" | awk -F: '/HTTP_STATUS:/ {print $2}')
+                C_BODY=$(echo "$C_RESP" | sed '/HTTP_STATUS:/d')
+                echo "Cancel (O-Bearer) HTTP $C_CODE: $C_BODY"
+              fi
+
+              if [ "$C_CODE" -ge 200 ] && [ "$C_CODE" -lt 300 ]; then
+                sleep 2
+                RESP=$(upload_with_header "O-Bearer $CLEAN_KEY")
+                CODE=$(echo "$RESP" | awk -F: '/HTTP_STATUS:/ {print $2}')
+                BODY=$(echo "$RESP" | sed '/HTTP_STATUS:/d')
+                echo "PhonePe AAB retry upload HTTP $CODE: $BODY"
+              fi
+            fi
+          fi
+
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
             echo "::error title=PhonePe Appstore Upload Failed (HTTP $CODE)::$BODY"
             exit 1
