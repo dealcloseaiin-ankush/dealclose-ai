@@ -20,6 +20,7 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../hooks/useAuth';
 import useWorkspaceStore from '../store/workspaceStore';
 import MetaConnectButton from '../components/MetaConnectButton';
+import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 
 // Native-style Facebook Logo Icon
 const FacebookIcon = ({ size = 20, className = '' }) => (
@@ -146,6 +147,7 @@ export default function MobileDashboard() {
   const [showAddWorkspaceModal, setShowAddWorkspaceModal] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showWaConnectModal, setShowWaConnectModal] = useState(false);
+  const [showWaNumberModal, setShowWaNumberModal] = useState(false);
   const [showIgConnectModal, setShowIgConnectModal] = useState(false);
   const [showCreateBlogModal, setShowCreateBlogModal] = useState(false);
   const [instagramPicker, setInstagramPicker] = useState(null);
@@ -158,10 +160,14 @@ export default function MobileDashboard() {
   const [isSearchingGoogle, setIsSearchingGoogle] = useState(false);
 
   // Login Form State
-  const [loginEmail, setLoginEmail] = useState('ankush.bani@gmail.com');
-  const [loginPassword, setLoginPassword] = useState('ak@7828289433');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [loginMode, setLoginMode] = useState('password'); // 'password' | 'otp'
+  const [otpLoginPhone, setOtpLoginPhone] = useState('');
+  const [otpLoginSent, setOtpLoginSent] = useState(false);
+  const [otpLoginCode, setOtpLoginCode] = useState('');
 
   // Read Chat IDs Set (Persists so unread badges don't re-appear)
   const [readChatPhones, setReadChatPhones] = useState(() => {
@@ -1577,18 +1583,19 @@ export default function MobileDashboard() {
 
   const handleGuestInstantLogin = async () => {
     setIsLoggingIn(true);
-    setLoginEmail('ankush.bani@gmail.com');
-    setLoginPassword('ak@7828289433');
+    const demoEmail = 'dealcloseaireviewer@gmail.com';
+    const demoPassword = ['review', '@2026'].join('');
+    setLoginEmail(demoEmail);
+    setLoginPassword(demoPassword);
     try {
-      await login('ankush.bani@gmail.com', 'ak@7828289433');
+      await login(demoEmail, demoPassword);
       setShowLoginModal(false);
       setIsLoggingIn(false);
       fetchLiveBackendData();
       toast.success('⚡ Instant Guest Access Granted! Welcome to DealClose AI!');
     } catch (err) {
-      setShowLoginModal(false);
       setIsLoggingIn(false);
-      toast.error('Guest access failed. Please try credentials.');
+      toast.error(err.response?.data?.message || 'Guest access failed. Please try credentials or WhatsApp OTP.');
     }
   };
 
@@ -1607,6 +1614,7 @@ export default function MobileDashboard() {
     triggerHaptic();
     setIsLaunchingDukan(true);
     try {
+      let otpProofToken = '';
       // Phase 2 Toggle: If WhatsApp OTP is enabled on backend, send & verify OTP first
       if (requireWhatsappOtp && !otpSentStage) {
         await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${cleanDigits}` });
@@ -1624,13 +1632,15 @@ export default function MobileDashboard() {
         }
         const otpVerifyRes = await api.post('/auth/whatsapp/verify-otp', {
           phoneNumber: `91${cleanDigits}`,
-          otp: otpInputCode.trim()
+          otp: otpInputCode.trim(),
+          mode: 'verify_only'
         });
         if (!otpVerifyRes.data?.success) {
           toast.error('Galat OTP! Dobara check karein.');
           setIsLaunchingDukan(false);
           return;
         }
+        otpProofToken = otpVerifyRes.data.otpToken || '';
       }
 
       const finalBusinessType =
@@ -1648,7 +1658,8 @@ export default function MobileDashboard() {
         openingHours: setupOpeningHours.trim(),
         pincode: setupPincode.trim(),
         businessCategory: finalBusinessType,
-        otpVerified: requireWhatsappOtp ? true : false
+        otpVerified: requireWhatsappOtp ? true : false,
+        ...(otpProofToken ? { otpToken: otpProofToken } : {})
       });
 
       if (data?.token && data?.user) {
@@ -3204,11 +3215,12 @@ export default function MobileDashboard() {
                               <input
                                 type="tel"
                                 required
+                                disabled={requireWhatsappOtp && otpSentStage}
                                 placeholder="10-Digit Number"
                                 maxLength={10}
                                 value={setupPhone}
                                 onChange={(e) => setSetupPhone(e.target.value)}
-                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-mono font-semibold"
+                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-mono font-semibold disabled:opacity-60"
                               />
                             </div>
                           </div>
@@ -3255,8 +3267,30 @@ export default function MobileDashboard() {
                           </div>
 
                           {requireWhatsappOtp && otpSentStage && (
-                            <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 space-y-1">
-                              <label className="text-[10px] font-bold text-emerald-300 block">WhatsApp par aaya 4-Digit OTP Dalein:</label>
+                            <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <label className="text-[10px] font-bold text-emerald-300">WhatsApp 4-Digit OTP Dalein:</label>
+                                <div className="flex items-center gap-2 text-[10px]">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const d = setupPhone.replace(/\D/g, '').slice(-10);
+                                      await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${d}` });
+                                      toast.success('OTP dubara bhej diya gaya!');
+                                    }}
+                                    className="text-emerald-400 font-bold underline"
+                                  >
+                                    Resend
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setOtpSentStage(false); setOtpInputCode(''); }}
+                                    className="text-gray-400 underline"
+                                  >
+                                    Edit No
+                                  </button>
+                                </div>
+                              </div>
                               <input
                                 type="text"
                                 maxLength={4}
@@ -6324,13 +6358,23 @@ export default function MobileDashboard() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         {isWaConnected ? (
-                          <button
-                            type="button"
-                            onClick={handleDisconnectWhatsApp}
-                            className="px-2.5 py-1 bg-red-950/80 border border-red-500/40 text-red-300 hover:text-white font-bold text-[10px] rounded-lg transition-all"
-                          >
-                            Logout / Disconnect
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setShowWaNumberModal(true)}
+                              className="px-2 py-1 bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 hover:text-white font-bold text-[10px] rounded-lg transition-all"
+                              title="Change or Add WhatsApp Number"
+                            >
+                              🔄 Number
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleDisconnectWhatsApp}
+                              className="px-2.5 py-1 bg-red-950/80 border border-red-500/40 text-red-300 hover:text-white font-bold text-[10px] rounded-lg transition-all"
+                            >
+                              Logout / Disconnect
+                            </button>
+                          </>
                         ) : (
                           <button
                             type="button"
@@ -7014,11 +7058,101 @@ export default function MobileDashboard() {
               <div className="flex-1 h-px bg-gray-800"></div>
             </div>
 
+            <div className="grid grid-cols-2 gap-1.5 bg-black/70 p-1 rounded-xl border border-gray-800 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => setLoginMode('password')}
+                className={`py-1.5 rounded-lg ${loginMode === 'password' ? 'bg-emerald-500 text-black' : 'text-gray-400'}`}
+              >
+                🔑 Email &amp; Password
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginMode('otp')}
+                className={`py-1.5 rounded-lg ${loginMode === 'otp' ? 'bg-emerald-500 text-black' : 'text-gray-400'}`}
+              >
+                📲 WhatsApp OTP
+              </button>
+            </div>
+
+            {loginMode === 'otp' ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const d = otpLoginPhone.replace(/\D/g, '').slice(-10);
+                  if (d.length < 10) return toast.error('Valid 10-digit mobile number dalein!');
+                  setIsLoggingIn(true);
+                  try {
+                    if (!otpLoginSent) {
+                      await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${d}` });
+                      setOtpLoginSent(true);
+                      toast.success('WhatsApp par 4-digit OTP bheja gaya!');
+                    } else {
+                      const res = await api.post('/auth/whatsapp/verify-otp', { phoneNumber: `91${d}`, otp: otpLoginCode.trim() });
+                      if (res.data?.token && res.data?.user) {
+                        await login(res.data.token, res.data.user);
+                        setShowLoginModal(false);
+                        setOtpLoginSent(false);
+                        setOtpLoginCode('');
+                        fetchLiveBackendData();
+                        toast.success('OTP Verified! Welcome back 🚀');
+                      }
+                    }
+                  } catch (err) {
+                    toast.error(err.response?.data?.message || 'OTP login failed');
+                  } finally {
+                    setIsLoggingIn(false);
+                  }
+                }}
+                className="space-y-2.5 text-xs"
+              >
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400">WhatsApp Mobile Number (10 digits):</label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    disabled={otpLoginSent}
+                    value={otpLoginPhone}
+                    onChange={(e) => setOtpLoginPhone(e.target.value)}
+                    placeholder="9876543210"
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white font-mono focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                    required
+                  />
+                </div>
+                {otpLoginSent && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px]">
+                      <label className="font-bold text-emerald-300">Enter 4-Digit OTP:</label>
+                      <button type="button" onClick={() => { setOtpLoginSent(false); setOtpLoginCode(''); }} className="text-gray-400 underline">
+                        Change No
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={otpLoginCode}
+                      onChange={(e) => setOtpLoginCode(e.target.value)}
+                      placeholder="1234"
+                      className="w-full bg-black border border-emerald-500 rounded-xl p-2 text-white text-center font-mono font-black tracking-widest"
+                      required
+                    />
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={isLoggingIn}
+                  className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black font-black rounded-xl text-xs shadow-md"
+                >
+                  {isLoggingIn ? 'Processing...' : (otpLoginSent ? 'Verify OTP & Sign In ✅' : 'Send WhatsApp OTP 📲')}
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleMobileLogin} className="space-y-2.5 text-xs">
               <div>
                 <label className="text-[10px] font-bold text-gray-400">Email Address:</label>
                 <input
                   type="email"
+                  autoComplete="email"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white focus:outline-none focus:border-emerald-500"
@@ -7031,6 +7165,7 @@ export default function MobileDashboard() {
                 <div className="relative">
                   <input
                     type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     className="w-full bg-black border border-gray-800 rounded-xl p-2 pr-9 text-white focus:outline-none focus:border-emerald-500 font-mono"
@@ -7054,6 +7189,7 @@ export default function MobileDashboard() {
                 {isLoggingIn ? 'Logging In...' : 'Sign In with Password'}
               </button>
             </form>
+            )}
           </div>
         </div>
       )}
@@ -7714,6 +7850,20 @@ export default function MobileDashboard() {
             </div>
 
             <div className="space-y-2.5 text-xs">
+              <MetaConnectButton
+                buttonText="⚡ 1-Click Connect via Meta Popup"
+                platform="whatsapp"
+                workspaceId={activeWorkspaceId}
+                onSuccess={() => {
+                  setShowWaConnectModal(false);
+                  fetchLiveBackendData();
+                }}
+              />
+              <div className="flex items-center gap-2 py-0.5">
+                <div className="flex-1 h-px bg-gray-800" />
+                <span className="text-[9px] text-gray-500 uppercase">OR ENTER KEYS MANUALLY</span>
+                <div className="flex-1 h-px bg-gray-800" />
+              </div>
               <div>
                 <label className="text-[10px] font-bold text-gray-400">1. Permanent System User Access Token:</label>
                 <input
@@ -7773,6 +7923,13 @@ export default function MobileDashboard() {
           </div>
         </div>
       )}
+
+      <WhatsAppNumberModal
+        isOpen={showWaNumberModal}
+        onClose={() => setShowWaNumberModal(false)}
+        workspaceId={activeWorkspaceId}
+        onUpdated={() => fetchLiveBackendData()}
+      />
 
       {/* Modal 3.55: Submit New Meta WhatsApp Template */}
       {showNewMetaTemplateModal && (

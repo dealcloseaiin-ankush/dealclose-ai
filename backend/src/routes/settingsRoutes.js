@@ -18,6 +18,10 @@ router.post('/instagram-basic-connect', protect, authController.instagramBasicCo
 router.post('/meta-connect', protect, settingsController.connectMetaAccount); // For Embedded Signup
 router.post('/instagram-disconnect', protect, settingsController.instagramDisconnect);
 router.post('/whatsapp-disconnect', protect, settingsController.whatsappDisconnect);
+router.get('/whatsapp-numbers', protect, settingsController.getWhatsAppPhoneNumbers);
+router.post('/whatsapp-switch-number', protect, settingsController.switchWhatsAppPhoneNumber);
+router.post('/whatsapp-add-number', protect, settingsController.addWhatsAppPhoneNumber);
+router.post('/whatsapp-verify-number', protect, settingsController.verifyWhatsAppPhoneNumber);
 
 // --- Google Sheets Integration (Premium Only) ---
 router.get('/google/auth-url', protect, googleSheetsController.getAuthUrl);

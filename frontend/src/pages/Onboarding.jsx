@@ -85,6 +85,7 @@ export default function Onboarding() {
     }
     setSubmittingStep1(true);
     try {
+      let otpProofToken = '';
       if (requireOtp && !otpSent) {
         await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${cleanPhone}` });
         setOtpSent(true);
@@ -93,12 +94,17 @@ export default function Onboarding() {
         return;
       }
       if (requireOtp && otpSent) {
-        const vRes = await api.post('/auth/whatsapp/verify-otp', { phoneNumber: `91${cleanPhone}`, otp: otpCode.trim() });
+        const vRes = await api.post('/auth/whatsapp/verify-otp', {
+          phoneNumber: `91${cleanPhone}`,
+          otp: otpCode.trim(),
+          mode: 'verify_only'
+        });
         if (!vRes.data?.success) {
           toast.error('Galat OTP! Dobara check karein.');
           setSubmittingStep1(false);
           return;
         }
+        otpProofToken = vRes.data.otpToken || '';
       }
 
       const finalType = businessType === '🏢 Other Business' && customBusinessType.trim()
@@ -112,7 +118,8 @@ export default function Onboarding() {
         address: address.trim(),
         openingHours: openingHours.trim(),
         businessCategory: finalType,
-        otpVerified: requireOtp
+        otpVerified: requireOtp,
+        ...(otpProofToken ? { otpToken: otpProofToken } : {})
       });
 
       if (data?.token && data?.user) {
@@ -265,7 +272,7 @@ export default function Onboarding() {
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-300 mb-1">10-Digit Mobile No *</label>
-                <input type="tel" required maxLength={10} value={phone} onChange={e => setPhone(e.target.value)} placeholder="9876543210" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white font-mono outline-none focus:border-emerald-500" />
+                <input type="tel" required maxLength={10} disabled={requireOtp && otpSent} value={phone} onChange={e => setPhone(e.target.value)} placeholder="9876543210" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white font-mono outline-none focus:border-emerald-500 disabled:opacity-60" />
               </div>
             </div>
 
@@ -292,15 +299,43 @@ export default function Onboarding() {
             </div>
 
             {requireOtp && otpSent && (
-              <div>
-                <label className="block text-xs font-bold text-emerald-300 mb-1">WhatsApp 4-Digit OTP *</label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-emerald-300">WhatsApp 4-Digit OTP *</label>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+                        await api.post('/auth/whatsapp/send-otp', { phoneNumber: `91${cleanPhone}` });
+                        toast.success('OTP dubara WhatsApp par bhej diya gaya!');
+                      }}
+                      className="text-emerald-400 hover:underline font-bold"
+                    >
+                      Resend OTP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setOtpSent(false); setOtpCode(''); }}
+                      className="text-gray-400 hover:text-white underline"
+                    >
+                      Change Number
+                    </button>
+                  </div>
+                </div>
                 <input type="text" maxLength={4} value={otpCode} onChange={e => setOtpCode(e.target.value)} placeholder="1234" className="w-full bg-black border border-emerald-500 rounded-xl p-3 text-white font-mono text-center tracking-widest" />
               </div>
             )}
 
             <button type="submit" disabled={submittingStep1} className="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black rounded-xl flex items-center justify-center gap-2">
               <Sparkles size={16} />
-              <span>{submittingStep1 ? 'Creating Account...' : 'Continue to Instagram Approval →'}</span>
+              <span>
+                {submittingStep1
+                  ? 'Creating Account...'
+                  : requireOtp && !otpSent
+                  ? '📲 Send WhatsApp OTP & Continue'
+                  : 'Continue to Instagram Approval →'}
+              </span>
             </button>
           </form>
         )}

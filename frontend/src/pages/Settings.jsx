@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import api from '../services/api'; // Import our Axios instance
 import { Eye, EyeOff, Shield, Plus, Trash2, Briefcase, CheckCircle, Edit, Zap, Database, Upload, Palette, Type } from 'lucide-react';
 import MetaConnectButton from '../components/MetaConnectButton';
+import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 
 export default function Settings() {
+  const [waNumberModalWs, setWaNumberModalWs] = useState(null);
   const [config, setConfig] = useState({
     whatsappToken: '',
     phoneNumberId: '',
@@ -977,9 +979,18 @@ export default function Settings() {
                       {!(config.whatsappToken || config.phoneNumberId) ? (
                         <MetaConnectButton buttonText="Connect WhatsApp" platform="whatsapp" workspaceId="main" onSuccess={fetchSettings} />
                       ) : (
-                        <button type="button" onClick={() => disconnectWhatsApp('main')} className="px-4 py-2 bg-rose-600/20 text-rose-300 hover:bg-rose-600 hover:text-white rounded-xl border border-rose-500/20 text-sm font-semibold transition-all">
-                          Logout WhatsApp
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setWaNumberModalWs('main')}
+                            className="px-4 py-2 bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600 hover:text-white rounded-xl border border-emerald-500/30 text-sm font-semibold transition-all"
+                          >
+                            🔄 Change / Add Number
+                          </button>
+                          <button type="button" onClick={() => disconnectWhatsApp('main')} className="px-4 py-2 bg-rose-600/20 text-rose-300 hover:bg-rose-600 hover:text-white rounded-xl border border-rose-500/20 text-sm font-semibold transition-all">
+                            Logout WhatsApp
+                          </button>
+                        </>
                       )}
                       {/* 🆕 Payment Method Button */}
                       {config.ownerBusinessId && (
@@ -1448,12 +1459,21 @@ export default function Settings() {
                          {!activeWs.whatsappConfig?.accessToken ? (
                             <MetaConnectButton buttonText="Connect WhatsApp" platform="whatsapp" workspaceId={activeWs?._id} onSuccess={fetchSettings} />
                          ) : (
-                            <button type="button"
-                              onClick={() => disconnectWhatsApp(activeWs?._id)}
-                              className="px-5 py-2.5 bg-red-600/20 text-red-400 text-sm font-bold rounded-xl border border-red-500/20 hover:bg-red-600 hover:text-white transition-all shadow-md"
-                            >
-                              Logout WhatsApp
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setWaNumberModalWs(activeWs?._id)}
+                                className="px-5 py-2.5 bg-emerald-600/20 text-emerald-300 text-sm font-bold rounded-xl border border-emerald-500/30 hover:bg-emerald-600 hover:text-white transition-all shadow-md"
+                              >
+                                🔄 Change / Add Number
+                              </button>
+                              <button type="button"
+                                onClick={() => disconnectWhatsApp(activeWs?._id)}
+                                className="px-5 py-2.5 bg-red-600/20 text-red-400 text-sm font-bold rounded-xl border border-red-500/20 hover:bg-red-600 hover:text-white transition-all shadow-md"
+                              >
+                                Logout WhatsApp
+                              </button>
+                            </>
                          )}
                          
                          {/* 🚀 FIX: Correctly check for accessToken to show Disconnect button */}
@@ -1542,6 +1562,12 @@ export default function Settings() {
           </div>
         </div>
       )}
+      <WhatsAppNumberModal
+        isOpen={!!waNumberModalWs}
+        onClose={() => setWaNumberModalWs(null)}
+        workspaceId={waNumberModalWs || 'main'}
+        onUpdated={() => fetchSettings()}
+      />
     </div>
   );
 }

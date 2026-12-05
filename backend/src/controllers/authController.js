@@ -1149,7 +1149,19 @@ exports.quickOnboard = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Valid 10-digit mobile number is required.' });
     }
 
-    if (process.env.REQUIRE_WHATSAPP_OTP === 'true' && !req.body.otpVerified) {
+    let isPhoneVerifiedByOtp = false;
+    if (req.body.otpToken) {
+      try {
+        const decodedOtp = jwt.verify(req.body.otpToken, JWT_SECRET);
+        if (decodedOtp?.purpose === 'whatsapp_otp' && decodedOtp?.phone === cleanPhone) {
+          isPhoneVerifiedByOtp = true;
+        }
+      } catch (otpJwtErr) {
+        console.warn('OTP token verification failed:', otpJwtErr.message);
+      }
+    }
+
+    if (process.env.REQUIRE_WHATSAPP_OTP === 'true' && !isPhoneVerifiedByOtp && !req.body.otpVerified) {
       return res.status(403).json({
         success: false,
         requireWhatsappOtp: true,
@@ -1183,7 +1195,7 @@ exports.quickOnboard = async (req, res) => {
       walletBalance: welcomeCreditInr,
       aiCredits: existingPhoneUser ? 25 : 100,
       freeAiTokens: existingPhoneUser ? 10000 : 50000,
-      isOwnerPhoneVerified: false,
+      isOwnerPhoneVerified: isPhoneVerifiedByOtp,
       brandKit: {
         businessName: cleanShop,
         phone: cleanPhone,

@@ -337,3 +337,253 @@ exports.syncGoogleRating = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// Shared helper to resolve active WhatsApp credentials & update DB cleanly for Main vs Sub-Branch
+const getTargetWaConfig = (userDoc, workspaceId) => {
+  if (!userDoc) return {};
+  if (workspaceId && workspaceId !== 'main') {
+    const ws = userDoc.workspaces?.find(w => w._id?.toString() === String(workspaceId));
+    return ws?.whatsappConfig || {};
+  }
+  return userDoc.whatsappConfig || {};
+};
+
+const updateTargetWaPhoneFields = async (userId, workspaceId, { phoneNumberId, displayPhone }) => {
+  const prefix = workspaceId && workspaceId !== 'main' ? 'workspaces.$.whatsappConfig.' : 'whatsappConfig.';
+  const filter = workspaceId && workspaceId !== 'main'
+    ? { _id: userId, 'workspaces._id': workspaceId }
+    : { _id: userId };
+
+  const setObj = { [`${prefix}phoneNumberId`]: String(phoneNumberId) };
+  if (displayPhone) {
+    setObj[`${prefix}connectedPhone`] = displayPhone;
+    setObj[`${prefix}displayPhoneNumber`] = displayPhone;
+  }
+
+  await User.updateOne(filter, { $set: setObj }, { strict: false });
+  return User.findById(userId).lean();
+};
+
+const activatePhoneOnMeta = async ({ phoneNumberId, wabaId, accessToken }) => {
+  try {
+    await axios.post(
+      `https://graph.facebook.com/v19.0/${phoneNumberId}/register`,
+      { messaging_product: 'whatsapp', pin: '123456' },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+  } catch (regErr) {
+    console.warn('Meta Phone Register warning:', regErr.response?.data || regErr.message);
+  }
+
+  if (wabaId) {
+    try {
+      await axios.post(
+        `https://graph.facebook.com/v19.0/${wabaId}/subscribed_apps`,
+        {},
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+    } catch (subErr) {
+      console.warn('Meta WABA Subscribe warning:', subErr.response?.data || subErr.message);
+    }
+  }
+};
+
+// @desc    Fetch all WhatsApp phone numbers linked to user's WABA
+// @route   GET /api/settings/whatsapp-numbers
+exports.getWhatsAppPhoneNumbers = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query?.workspaceId || 'main';
+    const userDoc = await User.findById(userId).lean();
+    const waConfig = getTargetWaConfig(userDoc, workspaceId);
+
+    if (!waConfig?.wabaId || !waConfig?.accessToken) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pehle Connect WhatsApp se WABA & Access Token link karein.'
+      });
+    }
+
+    const metaRes = await axios.get(`https://graph.facebook.com/v19.0/${waConfig.wabaId}/phone_numbers`, {
+      params: { fields: 'id,display_phone_number,verified_name,quality_rating,code_verification_status,status' },
+      headers: { Authorization: `Bearer ${waConfig.accessToken}` }
+    });
+
+    res.status(200).json({
+      success: true,
+      numbers: metaRes.data?.data || [],
+      activePhoneNumberId: waConfig.phoneNumberId || '',
+      wabaId: waConfig.wabaId
+    });
+  } catch (error) {
+    const msg = error.response?.data?.error?.message || error.message;
+    console.error('getWhatsAppPhoneNumbers Error:', msg);
+    res.status(500).json({ success: false, message: msg || 'Failed to load Meta WhatsApp numbers.' });
+  }
+};
+
+// @desc    Switch active WhatsApp Phone Number within the connected WABA
+// @route   POST /api/settings/whatsapp-switch-number
+exports.switchWhatsAppPhoneNumber = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { phoneNumberId, displayPhone, workspaceId = 'main' } = req.body;
+    if (!phoneNumberId) {
+      return res.status(400).json({ success: false, message: 'Target phoneNumberId is required.' });
+    }
+
+    const conflictUser = await User.findOne({
+      _id: { $ne: userId },
+      $or: [
+        { 'whatsappConfig.phoneNumberId': phoneNumberId },
+        { 'workspaces.whatsappConfig.phoneNumberId': phoneNumberId }
+      ]
+    }).lean();
+    if (conflictUser) {
+      return res.status(409).json({
+        success: false,
+        message: 'Yeh Phone Number ID kisi doosre DealClose account par connected hai.'
+      });
+    }
+
+    const userDoc = await User.findById(userId).lean();
+    const waConfig = getTargetWaConfig(userDoc, workspaceId);
+    if (!waConfig?.accessToken) {
+      return res.status(400).json({ success: false, message: 'WhatsApp Access Token not found.' });
+    }
+
+    await activatePhoneOnMeta({
+      phoneNumberId,
+      wabaId: waConfig.wabaId,
+      accessToken: waConfig.accessToken
+    });
+
+    const updatedUser = await updateTargetWaPhoneFields(userId, workspaceId, {
+      phoneNumberId,
+      displayPhone
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Active WhatsApp number switched to ${displayPhone || phoneNumberId}!`,
+      user: updatedUser
+    });
+  } catch (error) {
+    const msg = error.response?.data?.error?.message || error.message;
+    console.error('switchWhatsAppPhoneNumber Error:', msg);
+    res.status(500).json({ success: false, message: msg || 'Failed to switch WhatsApp number.' });
+  }
+};
+
+// @desc    Add a new Phone Number to connected WABA & request SMS/VOICE OTP via Meta API
+// @route   POST /api/settings/whatsapp-add-number
+exports.addWhatsAppPhoneNumber = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const {
+      countryCode = '91',
+      phoneNumber,
+      verifiedName,
+      verificationMethod = 'SMS',
+      workspaceId = 'main'
+    } = req.body;
+
+    const ccDigits = String(countryCode || '91').replace(/\D/g, '') || '91';
+    const localDigits = String(phoneNumber || '').replace(/\D/g, '');
+    if (!localDigits || localDigits.length < 6 || !verifiedName?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Country code, valid phone number aur Business Display Name zaroori hain.'
+      });
+    }
+
+    const userDoc = await User.findById(userId).lean();
+    const waConfig = getTargetWaConfig(userDoc, workspaceId);
+    if (!waConfig?.wabaId || !waConfig?.accessToken) {
+      return res.status(400).json({
+        success: false,
+        message: 'Pehle Connect WhatsApp se WABA & Access Token link karein.'
+      });
+    }
+
+    const createRes = await axios.post(
+      `https://graph.facebook.com/v19.0/${waConfig.wabaId}/phone_numbers`,
+      {
+        cc: ccDigits,
+        phone_number: localDigits,
+        verified_name: verifiedName.trim()
+      },
+      { headers: { Authorization: `Bearer ${waConfig.accessToken}` } }
+    );
+
+    const newPhoneId = createRes.data?.id;
+    if (!newPhoneId) {
+      return res.status(502).json({ success: false, message: 'Meta did not return a Phone Number ID.' });
+    }
+
+    const method = verificationMethod === 'VOICE' ? 'VOICE' : 'SMS';
+    await axios.post(
+      `https://graph.facebook.com/v19.0/${newPhoneId}/request_code`,
+      { code_method: method, language: 'en_US' },
+      { headers: { Authorization: `Bearer ${waConfig.accessToken}` } }
+    );
+
+    res.status(200).json({
+      success: true,
+      phoneNumberId: newPhoneId,
+      displayPhone: `+${ccDigits} ${localDigits}`,
+      message: `${method} OTP sent to +${ccDigits} ${localDigits}!`
+    });
+  } catch (error) {
+    const msg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
+    console.error('addWhatsAppPhoneNumber Error:', msg);
+    res.status(500).json({ success: false, message: msg || 'Failed to add/request OTP for WhatsApp number.' });
+  }
+};
+
+// @desc    Verify OTP code for added WhatsApp number, register it & activate in DealClose
+// @route   POST /api/settings/whatsapp-verify-number
+exports.verifyWhatsAppPhoneNumber = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { phoneNumberId, code, displayPhone, workspaceId = 'main' } = req.body;
+    const cleanCode = String(code || '').trim();
+
+    if (!phoneNumberId || !cleanCode) {
+      return res.status(400).json({ success: false, message: 'phoneNumberId and OTP code are required.' });
+    }
+
+    const userDoc = await User.findById(userId).lean();
+    const waConfig = getTargetWaConfig(userDoc, workspaceId);
+    if (!waConfig?.accessToken) {
+      return res.status(400).json({ success: false, message: 'WhatsApp Access Token not found.' });
+    }
+
+    await axios.post(
+      `https://graph.facebook.com/v19.0/${phoneNumberId}/verify_code`,
+      { code: cleanCode },
+      { headers: { Authorization: `Bearer ${waConfig.accessToken}` } }
+    );
+
+    await activatePhoneOnMeta({
+      phoneNumberId,
+      wabaId: waConfig.wabaId,
+      accessToken: waConfig.accessToken
+    });
+
+    const updatedUser = await updateTargetWaPhoneFields(userId, workspaceId, {
+      phoneNumberId,
+      displayPhone
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Verified & activated ${displayPhone || phoneNumberId}!`,
+      user: updatedUser
+    });
+  } catch (error) {
+    const msg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
+    console.error('verifyWhatsAppPhoneNumber Error:', msg);
+    res.status(500).json({ success: false, message: msg || 'OTP verification failed on Meta.' });
+  }
+};
