@@ -81,8 +81,20 @@ jobs:
           path: dist-apk/dealclose-sim-gateway.apk
           retention-days: 30
 
+      - name: Check Indus Auto-Upload Secrets
+        id: check_indus
+        env:
+          HAS_INDUS_KEY: ${{ secrets.INDUS_API_KEY }}
+          HAS_SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$HAS_INDUS_KEY" ] && [ -n "$HAS_SIGNING_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Auto-Upload AAB to Indus Appstore
-        if: ${{ secrets.INDUS_API_KEY != '' && secrets.SIGNING_KEY != '' }}
+        if: steps.check_indus.outputs.ready == 'true'
         id: upload-indus-app-store
         uses: yogeshpaliyal/upload-indus-appstore@v0.0.7
         with:
