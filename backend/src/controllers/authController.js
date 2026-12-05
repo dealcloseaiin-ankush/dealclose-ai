@@ -375,17 +375,21 @@ exports.whatsappConnect = async (req, res) => {
     
     console.log(`🔍 3. Total Phones Extracted:`, allPhones.length);
 
-    if (requestedPhoneId) { 
-      const match = allPhones.find(p => p.id === requestedPhoneId); 
-      if (match) { 
-        targetPhone = match; targetWaba = match.wabaId; 
+    if (requestedPhoneId) {
+      // If user is re-authorizing the same connected number, match it first;
+      // otherwise allow switching to a newly authorized unused number from Meta.
+      const samePhoneMatch = allPhones.find(p => p.id === requestedPhoneId);
+      const newUnusedMatch = !samePhoneMatch ? allPhones.find(p => !usedPhoneIds.includes(p.id)) : null;
+      const match = samePhoneMatch || newUnusedMatch;
+      if (match) {
+        targetPhone = match; targetWaba = match.wabaId;
       } else {
-        return res.status(400).json({ success: false, message: `Target Phone ID (${requestedPhoneId}) not found in Meta's response! You clicked 'Got it' without selecting the new number. Please Reconnect, click 'Edit Settings' in the Meta popup, and TICK the new number.` });
+        return res.status(400).json({ success: false, message: `Target Phone ID (${requestedPhoneId}) ya koi naya unused number Meta se nahi mila! Please Reconnect karke 'Edit Settings' me apna number tick karein.` });
       }
     } else {
-      const match = allPhones.find(p => !usedPhoneIds.includes(p.id)); 
-      if (match) { 
-        targetPhone = match; targetWaba = match.wabaId; 
+      const match = allPhones.find(p => !usedPhoneIds.includes(p.id));
+      if (match) {
+        targetPhone = match; targetWaba = match.wabaId;
       } else {
         return res.status(400).json({ success: false, message: `No new WhatsApp numbers found! The numbers Meta returned are already in use by your other branches. Please click 'Edit Settings' in the Meta popup and tick your NEW number.` });
       }

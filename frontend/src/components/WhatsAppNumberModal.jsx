@@ -180,9 +180,20 @@ export default function WhatsAppNumberModal({ isOpen, onClose, workspaceId = 'ma
                         </div>
                       </div>
                       {isActive ? (
-                        <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 text-[11px] font-black rounded-lg flex items-center gap-1 shrink-0">
-                          <CheckCircle2 size={12} /> Active
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2 py-1 bg-emerald-500/20 text-emerald-300 text-[10px] font-black rounded-lg flex items-center gap-1">
+                            <CheckCircle2 size={11} /> Active
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!!switchingId}
+                            onClick={() => handleSwitch(n)}
+                            className="px-2.5 py-1 bg-blue-600/25 hover:bg-blue-600 border border-blue-500/40 text-blue-300 hover:text-white text-[10px] font-bold rounded-lg transition-all disabled:opacity-50"
+                            title="Same number par Cloud API register & webhook re-sync karein"
+                          >
+                            {switchingId === n.id ? 'Syncing...' : '🔄 Reconnect'}
+                          </button>
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -200,9 +211,11 @@ export default function WhatsAppNumberModal({ isOpen, onClose, workspaceId = 'ma
             )}
 
             <div className="pt-2 border-t border-gray-800 space-y-2">
-              <p className="text-[11px] text-gray-400">Want to link a different Meta WABA account?</p>
+              <p className="text-[11px] text-gray-400">
+                Token expire ho gaya ho ya wahi / naya WABA Meta se dubara authorize karna ho:
+              </p>
               <MetaConnectButton
-                buttonText="Reconnect / Choose Other WABA"
+                buttonText="🔄 Reconnect Same Number / Other WABA (Meta)"
                 platform="whatsapp"
                 workspaceId={workspaceId}
                 onSuccess={() => {
