@@ -7,9 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -110,19 +113,38 @@ class MainActivity : AppCompatActivity() {
         settings.allowFileAccess = true
         settings.allowContentAccess = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
 
         // User Agent Identifier
-        settings.userAgentString = "${settings.userAgentString} DealCloseApp/1.7.4 (Android Native Luxury)"
+        settings.userAgentString = "${settings.userAgentString} DealCloseApp/1.7.12 (Android Native Luxury)"
 
         // Add Native JavaScript Bridge for Haptics & System Control
         webViewApp.addJavascriptInterface(AndroidNativeBridge(this, webViewApp), "AndroidBridge")
 
+        webViewApp.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            try {
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    val request = android.app.DownloadManager.Request(Uri.parse(url))
+                    request.setMimeType(mimeType)
+                    request.addRequestHeader("User-Agent", userAgent)
+                    request.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                    dm.enqueue(request)
+                    Toast.makeText(this, "Downloading $filename...", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Throwable) {
+                Log.e("MainActivity", "Download listener error: ${e.message}")
+            }
+        }
+
         webViewApp.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                webViewApp.settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
                 loadingProgress.visibility = View.VISIBLE
             }
 
@@ -134,8 +156,24 @@ class MainActivity : AppCompatActivity() {
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 super.onReceivedError(view, request, error)
                 loadingProgress.visibility = View.GONE
-                // If main production domain fails, fallback to render domain
-                val failingUrl = request?.url?.toString() ?: ""
+                if (request?.isForMainFrame != true) return
+
+                val failingUrl = request.url?.toString() ?: ""
+                if (!isNetworkAvailable()) {
+                    webViewApp.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    val offlineHtml = """
+                        <html><body style="background:#060608;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:24px;text-align:center;">
+                          <div style="font-size:44px;margin-bottom:12px;">📡</div>
+                          <h2 style="margin:0 0 8px;">DealClose AI — Offline</h2>
+                          <p style="color:#9ca3af;font-size:13px;max-width:300px;margin:0 0 20px;">Internet band hai. Pehle se open kiye hue images aur catalog cache se load karne ya dobara try karne ke liye neeche dabayein.</p>
+                          <button onclick="window.location.href='https://dealcloseai.in/mobile'" style="background:#10b981;color:#000;border:none;padding:12px 24px;border-radius:12px;font-weight:bold;font-size:14px;">🔄 Retry / Open App</button>
+                        </body></html>
+                    """.trimIndent()
+                    webViewApp.loadDataWithBaseURL("https://dealcloseai.in/mobile", offlineHtml, "text/html", "UTF-8", null)
+                    return
+                }
+
+                // If main production domain fails while online, fallback to render domain
                 if (failingUrl.contains("dealcloseai.in") && !failingUrl.contains("dealclose-ai.onrender.com")) {
                     webViewApp.loadUrl("https://dealclose-ai.onrender.com/mobile")
                 }
@@ -188,6 +226,22 @@ class MainActivity : AppCompatActivity() {
 
         // Load the DealClose Mobile App
         webViewApp.loadUrl("https://dealcloseai.in/mobile")
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (e: Throwable) {
+            true
+        }
     }
 
     private fun setupSmartBackNavigation() {
@@ -294,7 +348,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.7.10"
+        fun getAppVersion(): String = "1.7.12"
 
         @JavascriptInterface
         fun requestDefaultDialerRole() {

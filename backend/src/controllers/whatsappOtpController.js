@@ -4,11 +4,85 @@ const whatsappService = require('../services/whatsappService');
 
 // In-memory store for OTPs (keyed by normalized E.164 digits without '+')
 const otpStore = new Map();
+const OTP_EXPIRY_MS = 5 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
 
 const normalizeWaOtpPhone = (rawPhone) => {
   const digits = String(rawPhone || '').replace(/\D/g, '');
   if (!digits) return '';
   return digits.length === 10 ? `91${digits}` : digits;
+};
+
+const resolveOtpSenderCredentials = async () => {
+  const envToken = process.env.SYSTEM_META_TOKEN || process.env.META_SYSTEM_USER_TOKEN || '';
+  const envPhoneId = process.env.SYSTEM_PHONE_ID || '';
+  if (envToken && envPhoneId) {
+    return { accessToken: envToken, phoneNumberId: envPhoneId, source: 'env' };
+  }
+
+  if (process.env.META_MASTER_TOKEN && envPhoneId) {
+    return { accessToken: process.env.META_MASTER_TOKEN, phoneNumberId: envPhoneId, source: 'env_master' };
+  }
+
+  if (process.env.ALLOW_ADMIN_WA_OTP_SENDER === 'true') {
+    const adminSender = await User.findOne({
+      role: 'admin',
+      'whatsappConfig.accessToken': { $exists: true, $ne: '' },
+      'whatsappConfig.phoneNumberId': { $exists: true, $ne: '' }
+    }).select('whatsappConfig').lean();
+    if (adminSender?.whatsappConfig?.accessToken && adminSender?.whatsappConfig?.phoneNumberId) {
+      return {
+        accessToken: adminSender.whatsappConfig.accessToken,
+        phoneNumberId: adminSender.whatsappConfig.phoneNumberId,
+        source: 'admin_db'
+      };
+    }
+  }
+
+  return null;
+};
+
+const sendAuthOtpTemplateWithFallback = async (accessToken, phoneNumberId, recipient, otp) => {
+  const templateName = process.env.WA_OTP_TEMPLATE_NAME || 'auth_otp';
+  const templateLang = process.env.WA_OTP_TEMPLATE_LANG || 'en_US';
+  const withCopyButton = [
+    { type: 'body', parameters: [{ type: 'text', text: otp }] },
+    { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }
+  ];
+  const bodyOnly = [
+    { type: 'body', parameters: [{ type: 'text', text: otp }] }
+  ];
+
+  try {
+    return await whatsappService.sendTemplateMessage(
+      accessToken,
+      phoneNumberId,
+      recipient,
+      templateName,
+      templateLang,
+      withCopyButton
+    );
+  } catch (err) {
+    const errCode = Number(err?.response?.data?.error?.code || 0);
+    const errMsg = String(err?.response?.data?.error?.message || err?.message || '').toLowerCase();
+    const isComponentMismatch =
+      errCode === 132000 ||
+      errCode === 132012 ||
+      errMsg.includes('button') ||
+      errMsg.includes('parameter') ||
+      errMsg.includes('component');
+
+    if (!isComponentMismatch) throw err;
+
+    return await whatsappService.sendTemplateMessage(
+      accessToken,
+      phoneNumberId,
+      recipient,
+      templateName,
+      templateLang,
+      bodyOnly
+    );
+  }
 };
 
 // @desc    Send OTP to WhatsApp number
@@ -21,22 +95,12 @@ exports.sendWhatsAppOtp = async (req, res) => {
 
   // Generate 4 digit OTP
   const otp = Math.floor(1000 + Math.random() * 9000).toString();
-  otpStore.set(normalizedPhone, { otp, expiresAt: Date.now() + 5 * 60 * 1000 });
+  otpStore.set(normalizedPhone, { otp, attempts: 0, expiresAt: Date.now() + OTP_EXPIRY_MS });
 
+  const sender = await resolveOtpSenderCredentials();
   try {
-    if (process.env.SYSTEM_META_TOKEN && process.env.SYSTEM_PHONE_ID) {
-      // Send OTP via System's Default Meta Account (Template 'auth_otp' with COPY_CODE button)
-      await whatsappService.sendTemplateMessage(
-        process.env.SYSTEM_META_TOKEN,
-        process.env.SYSTEM_PHONE_ID,
-        normalizedPhone,
-        'auth_otp',
-        'en_US',
-        [
-          { type: 'body', parameters: [{ type: 'text', text: otp }] },
-          { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }
-        ]
-      );
+    if (sender) {
+      await sendAuthOtpTemplateWithFallback(sender.accessToken, sender.phoneNumberId, normalizedPhone, otp);
       return res.status(200).json({
         success: true,
         message: 'OTP sent to WhatsApp'
@@ -51,7 +115,7 @@ exports.sendWhatsAppOtp = async (req, res) => {
     });
   } catch (error) {
     console.error('WhatsApp OTP Error:', error.response?.data || error.message);
-    if (process.env.NODE_ENV === 'production' && process.env.SYSTEM_META_TOKEN) {
+    if (process.env.NODE_ENV === 'production' && sender) {
       return res.status(502).json({
         success: false,
         message: error.response?.data?.error?.message || 'Meta WhatsApp OTP dispatch failed. Check auth_otp template approval & Meta payment.'
@@ -78,7 +142,17 @@ exports.verifyWhatsAppOtp = async (req, res) => {
     }
 
     const record = otpStore.get(normalizedPhone);
-    if (!record || record.expiresAt < Date.now() || record.otp !== cleanOtp) {
+    if (!record || record.expiresAt < Date.now()) {
+      otpStore.delete(normalizedPhone);
+      return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
+    }
+
+    if (record.otp !== cleanOtp) {
+      record.attempts = (record.attempts || 0) + 1;
+      if (record.attempts >= MAX_OTP_ATTEMPTS) {
+        otpStore.delete(normalizedPhone);
+        return res.status(429).json({ success: false, message: 'Too many invalid OTP attempts. Please request a new OTP.' });
+      }
       return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
     }
 

@@ -11,8 +11,8 @@ android {
         applicationId "ai.dealclose.simgateway"
         minSdk 26
         targetSdk 34
-        versionCode(System.getenv("ANDROID_VERSION_CODE")?.toInteger() ?: 19)
-        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.7.11")
+        versionCode(System.getenv("ANDROID_VERSION_CODE")?.toInteger() ?: 20)
+        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.7.12")
     }
 
     signingConfigs {

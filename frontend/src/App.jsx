@@ -197,23 +197,59 @@ const GlobalNotification = () => {
   return null;
 };
 
-// 🚀 SMART PWA APP INSTALL POPUP
+// 🚀 SMART PWA APP INSTALL POPUP + OFFLINE INDICATOR
+const OfflineStatusBanner = () => {
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  useEffect(() => {
+    const goOffline = () => setIsOffline(true);
+    const goOnline = () => setIsOffline(false);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, []);
+
+  if (!isOffline) return null;
+  return (
+    <div className="bg-amber-500/15 border-b border-amber-500/40 text-amber-200 px-3 py-1.5 text-[11px] font-bold text-center sticky top-0 z-[120] backdrop-blur-md">
+      📡 Offline Mode — Cached images, catalog &amp; studio available (WhatsApp/Instagram/AI need internet)
+    </div>
+  );
+};
+
 const PWAInstallPopup = () => {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showPopup, setShowPopup] = useState(false);
 
   useEffect(() => {
     const isDismissed = localStorage.getItem('dealclose_app_dismissed');
-    if (isDismissed) return;
 
     const handleBeforeInstall = (e) => {
       e.preventDefault();
+      window.__dealcloseDeferredInstall = e;
       setDeferredPrompt(e);
-      setShowPopup(true);
+      if (!isDismissed) {
+        setShowPopup(true);
+      }
+    };
+
+    const handleAppInstalled = () => {
+      window.__dealcloseDeferredInstall = null;
+      setDeferredPrompt(null);
+      setShowPopup(false);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
   }, []);
 
   const handleInstall = async () => {
@@ -256,6 +292,7 @@ const PWAInstallPopup = () => {
 export default function App() {
   return (
     <Router>
+      <OfflineStatusBanner />
       <Toaster position="top-center" reverseOrder={false} />
       <GlobalNotification />
       <PWAInstallPopup />

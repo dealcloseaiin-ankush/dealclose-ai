@@ -7,11 +7,15 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       workbox: {
         cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,ico,png,svg,webmanifest}'],
-        navigateFallback: null,
+        clientsClaim: true,
+        skipWaiting: true,
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,webmanifest,woff2}'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
             urlPattern: ({ request }) => request.mode === 'navigate',
@@ -20,8 +24,42 @@ export default defineConfig({
               cacheName: 'html-pages-cache',
               networkTimeoutSeconds: 4,
               expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24,
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+            },
+          },
+          {
+            urlPattern: ({ request, url }) =>
+              request.destination === 'image' ||
+              url.hostname.includes('res.cloudinary.com') ||
+              /\.(?:png|jpg|jpeg|webp|gif|svg)$/i.test(url.pathname),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'dealclose-images-cache',
+              expiration: {
+                maxEntries: 300,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: ({ request, url }) =>
+              request.method === 'GET' &&
+              /^\/api\/(catalog|leads|contacts|users\/profile|posts|whatsapp\/chats|whatsapp\/flows)/i.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'dealclose-api-read-cache',
+              networkTimeoutSeconds: 4,
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
               },
             },
           },

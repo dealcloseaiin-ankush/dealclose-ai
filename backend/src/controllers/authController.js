@@ -1117,6 +1117,10 @@ exports.getOnboardingConfig = (req, res) => {
   res.status(200).json({
     success: true,
     requireWhatsappOtp: process.env.REQUIRE_WHATSAPP_OTP === 'true',
+    otpDispatchReady: Boolean(
+      (process.env.SYSTEM_META_TOKEN || process.env.META_SYSTEM_USER_TOKEN || process.env.META_MASTER_TOKEN) &&
+      process.env.SYSTEM_PHONE_ID
+    ),
     welcomePack: {
       freeReels: 3,
       freeAiReplies: 100,

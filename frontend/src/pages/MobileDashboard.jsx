@@ -21,6 +21,11 @@ import { useAuth } from '../hooks/useAuth';
 import useWorkspaceStore from '../store/workspaceStore';
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
+import {
+  saveOfflineSnapshot,
+  loadOfflineSnapshot,
+  triggerDealCloseInstall
+} from '../utils/offlineCache';
 
 // Native-style Facebook Logo Icon
 const FacebookIcon = ({ size = 20, className = '' }) => (
@@ -1239,8 +1244,37 @@ export default function MobileDashboard() {
         setMetaTemplates([]);
       }
 
+      // Persist offline snapshot for offline reading of contacts, catalog, stats & posts
+      saveOfflineSnapshot(`ws_${currentWsId}`, {
+        stats: dashRes?.data?.stats || null,
+        contacts: Object.values(combinedMap),
+        catalogItems: (liveCatalog || []).map(p => ({
+          id: p._id || p.id,
+          name: p.name || p.title,
+          price: p.price ? (String(p.price).startsWith('₹') ? p.price : `₹${p.price}`) : '₹999',
+          image: p.imageUrl || p.image || '🛍️',
+          inStock: true
+        })),
+        scheduledPosts: (loadedPosts || []).map(p => ({
+          id: p._id || p.id,
+          title: p.caption ? (p.caption.slice(0, 35) + '...') : 'Social Post',
+          image: p.mediaUrls?.[0] || '📸',
+          caption: p.caption || '',
+          platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
+          date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
+          status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
+        }))
+      });
+
     } catch (err) {
       console.warn('Backend sync finished with partial data:', err.message);
+      const cached = await loadOfflineSnapshot(`ws_${targetWsId || activeWorkspaceId || 'main'}`);
+      if (cached?.data) {
+        if (cached.data.stats) setLiveStats(cached.data.stats);
+        if (cached.data.contacts?.length) setContacts(cached.data.contacts);
+        if (cached.data.catalogItems?.length) setCatalogItems(cached.data.catalogItems);
+        if (cached.data.scheduledPosts?.length) setScheduledPosts(cached.data.scheduledPosts);
+      }
     }
   };
 
@@ -1530,15 +1564,29 @@ export default function MobileDashboard() {
   };
 
   useEffect(() => {
+    let active = true;
+    loadOfflineSnapshot(`ws_${activeWorkspaceId || 'main'}`).then((cached) => {
+      if (!active || !cached?.data) return;
+      if (cached.data.stats) setLiveStats(prev => prev?.totalLeads ? prev : cached.data.stats);
+      if (cached.data.contacts?.length) setContacts(prev => prev.length ? prev : cached.data.contacts);
+      if (cached.data.catalogItems?.length) setCatalogItems(prev => prev.length ? prev : cached.data.catalogItems);
+      if (cached.data.scheduledPosts?.length) setScheduledPosts(prev => prev.length ? prev : cached.data.scheduledPosts);
+    }).catch(() => {});
+
     fetchLiveBackendData(activeWorkspaceId);
 
     // 🔥 Live Sync: Periodically poll chats every 4 seconds so actions on Desktop
     // (messages sent, read status, new leads) immediately reflect on Mobile
     const interval = setInterval(() => {
-      fetchChatsForWorkspace(activeWorkspaceId);
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        fetchChatsForWorkspace(activeWorkspaceId);
+      }
     }, 4000);
 
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [user, activeWorkspaceId]);
 
   // Unread Calculations: Exactly like WhatsApp, count distinct contacts/chats who have unread messages
@@ -4687,6 +4735,42 @@ export default function MobileDashboard() {
 
                 </div>
 
+                {/* Install App & Offline Storage Card */}
+                <div className="bg-gradient-to-br from-emerald-950/40 via-[#0e0e14] to-blue-950/30 border border-emerald-500/30 rounded-2xl p-4 space-y-3 mt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-black text-white flex items-center gap-1.5">
+                        <Smartphone size={14} className="text-emerald-400" />
+                        <span>Install App &amp; Offline Mode</span>
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5">
+                        Cached images, catalog, contacts &amp; Product Studio offline bhi chalte hain
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => triggerDealCloseInstall(() => {
+                        toast('Browser Menu (⋮) → "Install app" / "Add to Home Screen" par tap karein 📱', { duration: 4500 });
+                      })}
+                      className="py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl flex items-center justify-center gap-1.5 shadow"
+                    >
+                      <Smartphone size={13} />
+                      <span>Install App</span>
+                    </button>
+                    <a
+                      href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="py-2 px-3 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-xl flex items-center justify-center gap-1.5"
+                    >
+                      <Download size={13} />
+                      <span>Download APK</span>
+                    </a>
+                  </div>
+                </div>
+
                 {/* Link Page & Smart QR Card */}
                 <div className="bg-[#0e0e14] border border-gray-800 rounded-2xl p-4 flex items-center justify-between mt-2">
                   <div className="flex items-center gap-3">
@@ -7001,12 +7085,12 @@ export default function MobileDashboard() {
                 {/* 6. Full Web Calls CRM & Spare Phone Pairing Link */}
                 <div className="flex items-center justify-between pt-1">
                   <a
-                    href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/download/v1.7.9-release/dealclose-sim-gateway.apk"
+                    href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk"
                     target="_blank"
                     rel="noreferrer"
                     className="text-[11px] text-amber-400 hover:text-amber-300 font-bold underline flex items-center gap-1"
                   >
-                    <Download size={12} /> <span>Download Latest APK v1.7.9 (Earphone & Silent Room Mode)</span>
+                    <Download size={12} /> <span>Download Latest APK (Earphone &amp; Silent Room Mode)</span>
                   </a>
                   <a
                     href="/calls?tab=sim_gateway"

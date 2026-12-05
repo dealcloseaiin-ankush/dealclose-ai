@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Upload, Sparkles, Download, Save, Share2, Type, DollarSign, 
   Image as ImageIcon, RefreshCw, Layers, Check, Palette, 
@@ -10,6 +10,11 @@ import toast from 'react-hot-toast';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import useWorkspaceStore from '../store/workspaceStore';
+import {
+  saveOfflineStudioImage,
+  getOfflineStudioImages,
+  deleteOfflineStudioImage
+} from '../utils/offlineCache';
 
 // Curated Studio Backgrounds
 const STUDIO_BACKGROUNDS = [
@@ -189,6 +194,11 @@ export default function ProductStudio() {
   const [badgeColor, setBadgeColor] = useState('#ef4444');
   const [titleColor, setTitleColor] = useState('#ffffff');
   const [priceColor, setPriceColor] = useState('#10b981');
+  const [offlineImages, setOfflineImages] = useState([]);
+
+  useEffect(() => {
+    getOfflineStudioImages().then(setOfflineImages).catch(() => {});
+  }, []);
 
   const canvasContainerRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -367,14 +377,21 @@ export default function ProductStudio() {
         ctx.restore();
       }
 
-      // Convert to Download Link
+      // Convert to Download Link & also persist in IndexedDB Offline Vault
       const dataUrl = canvas.toDataURL('image/png');
+      saveOfflineStudioImage({
+        title: productTitle,
+        price: priceText,
+        dataUrl,
+        bgName: selectedBg.name
+      }).then(() => getOfflineStudioImages().then(setOfflineImages)).catch(() => {});
+
       const link = document.createElement('a');
       link.download = `${productTitle.replace(/\s+/g, '_')}_studio.png`;
       link.href = dataUrl;
       link.click();
 
-      toast.success('🎉 High-Res Studio Creative Downloaded!', { id: 'render-toast' });
+      toast.success('🎉 High-Res Studio Creative Downloaded & Saved Offline!', { id: 'render-toast' });
     } catch (err) {
       console.error(err);
       toast.error('Failed to export canvas image.', { id: 'render-toast' });
@@ -383,11 +400,24 @@ export default function ProductStudio() {
     }
   };
 
-  // Save to Catalog & AI Brain
+  // Save to Catalog & AI Brain (with Offline Vault fallback)
   const handleSaveToCatalog = async () => {
     try {
       setIsProcessing(true);
       toast.loading('Saving product & creative to Catalog...', { id: 'cat-save' });
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await saveOfflineStudioImage({
+          title: productTitle,
+          price: priceText,
+          dataUrl: productImage,
+          bgName: selectedBg.name
+        });
+        const updated = await getOfflineStudioImages();
+        setOfflineImages(updated);
+        toast.success('📡 Offline Mode: Saved locally in Studio Offline Vault!', { id: 'cat-save' });
+        return;
+      }
 
       await api.post('/catalog', {
         name: productTitle,
@@ -399,7 +429,18 @@ export default function ProductStudio() {
 
       toast.success('✅ Saved to Catalog & AI Store Brain!', { id: 'cat-save' });
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to save to catalog.', { id: 'cat-save' });
+      if (!err.response) {
+        await saveOfflineStudioImage({
+          title: productTitle,
+          price: priceText,
+          dataUrl: productImage,
+          bgName: selectedBg.name
+        }).catch(() => {});
+        getOfflineStudioImages().then(setOfflineImages).catch(() => {});
+        toast.success('📡 No Internet: Saved locally in Studio Offline Vault!', { id: 'cat-save' });
+      } else {
+        toast.error(err.response?.data?.message || 'Failed to save to catalog.', { id: 'cat-save' });
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -709,6 +750,42 @@ export default function ProductStudio() {
               <Upload size={12} />
               <span>Upload Custom Background Photo</span>
             </button>
+
+            {offlineImages.length > 0 && (
+              <div className="pt-2 border-t border-gray-800/80 space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-emerald-300">📂 Offline Saved Posters ({offlineImages.length})</span>
+                  <span className="text-gray-500">Works without internet</span>
+                </div>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {offlineImages.slice(0, 8).map(item => (
+                    <div key={item.id} className="relative flex-shrink-0 w-16 group">
+                      <img
+                        src={item.dataUrl}
+                        alt={item.title}
+                        onClick={() => {
+                          setProductImage(item.dataUrl);
+                          if (item.title) setProductTitle(item.title);
+                          toast.success('Loaded from Offline Vault! 📂');
+                        }}
+                        className="w-16 h-16 rounded-xl object-cover border border-gray-700 cursor-pointer hover:border-emerald-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteOfflineStudioImage(item.id);
+                          setOfflineImages(prev => prev.filter(x => x.id !== item.id));
+                        }}
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[9px] flex items-center justify-center opacity-80 hover:opacity-100"
+                        title="Remove"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
