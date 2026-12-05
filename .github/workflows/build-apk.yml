@@ -81,7 +81,23 @@ jobs:
           path: dist-apk/dealclose-sim-gateway.apk
           retention-days: 30
 
-      - name: Check Indus Auto-Upload Secrets
+      - name: Create GitHub Release with APK & AAB
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.ANDROID_VERSION_NAME }}-release
+          name: "DealClose AI v${{ env.ANDROID_VERSION_NAME }} (Auto-Versioned Build #${{ env.ANDROID_VERSION_CODE }})"
+          body: |
+            ### 📱 DealClose AI v${{ env.ANDROID_VERSION_NAME }} (versionCode: ${{ env.ANDROID_VERSION_CODE }})
+            - Signed APK (`dealclose-sim-gateway.apk`) and Android App Bundle (`dealclose-ai.aab`) built automatically.
+            - Auto-uploads to PhonePe / Indus Appstore when `INDUS_API_KEY` & `SIGNING_KEY` secrets are configured.
+          files: |
+            dist-apk/dealclose-sim-gateway.apk
+            dist-apk/dealclose-ai.aab
+            dist-apk/dealclose.keystore
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check PhonePe / Indus Auto-Upload Secrets
         id: check_indus
         env:
           HAS_INDUS_KEY: ${{ secrets.INDUS_API_KEY }}
@@ -93,32 +109,46 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Auto-Upload AAB to Indus Appstore
+      - name: Auto-Upload AAB to PhonePe / Indus Appstore
         if: steps.check_indus.outputs.ready == 'true'
-        id: upload-indus-app-store
-        uses: yogeshpaliyal/upload-indus-appstore@v0.0.7
-        with:
-          type: "UPLOAD_AAB"
-          apiKey: ${{ secrets.INDUS_API_KEY }}
-          packageName: "ai.dealclose.simgateway"
-          aabFile: "./dist-apk/dealclose-ai.aab"
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          keystoreAlias: ${{ secrets.KEYSTORE_ALIAS || 'dealclose' }}
-          keystorePassword: ${{ secrets.KEYSTORE_PASSWORD || 'dealclose2026' }}
-          keyPassword: ${{ secrets.KEY_PASSWORD || 'dealclose2026' }}
-
-      - name: Create GitHub Release with APK & AAB
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.ANDROID_VERSION_NAME }}-release
-          name: "DealClose AI v${{ env.ANDROID_VERSION_NAME }} (Auto-Versioned Build #${{ env.ANDROID_VERSION_CODE }})"
-          body: |
-            ### 📱 DealClose AI v${{ env.ANDROID_VERSION_NAME }} (versionCode: ${{ env.ANDROID_VERSION_CODE }})
-            - Signed APK (`dealclose-sim-gateway.apk`) and Android App Bundle (`dealclose-ai.aab`) built automatically.
-            - Auto-uploads to Indus Appstore when `INDUS_API_KEY` & `SIGNING_KEY` secrets are configured.
-          files: |
-            dist-apk/dealclose-sim-gateway.apk
-            dist-apk/dealclose-ai.aab
-            dist-apk/dealclose.keystore
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INDUS_API_KEY: ${{ secrets.INDUS_API_KEY }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          ALIAS="${KEYSTORE_ALIAS:-dealclose}"
+          KPASS="${KEYSTORE_PASSWORD:-dealclose2026}"
+          PASS="${KEY_PASSWORD:-dealclose2026}"
+          CLEAN_KEY=$(echo "$INDUS_API_KEY" | tr -d '\r\n' | sed -E 's/^(O-Bearer|Bearer)[[:space:]]+//i')
+          URL="https://developer-api.phonepeappstore.com/devtools/aab/upgrade/ai.dealclose.simgateway"
+
+          upload_with_header() {
+            local auth_val="$1"
+            curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST "$URL" \
+              -H "Authorization: $auth_val" \
+              -F "file=@dist-apk/dealclose-ai.aab" \
+              -F "file=@android-sim-gateway/app/release.keystore" \
+              -F "keyPassword=$PASS" \
+              -F "keystoreAlias=$ALIAS" \
+              -F "keystorePassword=$KPASS"
+          }
+
+          RESP=$(upload_with_header "O-Bearer $CLEAN_KEY")
+          CODE=$(echo "$RESP" | awk -F: '/HTTP_STATUS:/ {print $2}')
+          BODY=$(echo "$RESP" | sed '/HTTP_STATUS:/d')
+          echo "PhonePe AAB upload (O-Bearer) HTTP $CODE: $BODY"
+
+          if [ "$CODE" = "401" ] || [ "$CODE" = "403" ]; then
+            echo "Retrying with direct API key header..."
+            RESP=$(upload_with_header "$CLEAN_KEY")
+            CODE=$(echo "$RESP" | awk -F: '/HTTP_STATUS:/ {print $2}')
+            BODY=$(echo "$RESP" | sed '/HTTP_STATUS:/d')
+            echo "PhonePe AAB upload (Direct Key) HTTP $CODE: $BODY"
+          fi
+
+          if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            echo "::error title=PhonePe Appstore Upload Failed (HTTP $CODE)::$BODY"
+            exit 1
+          fi
