@@ -123,13 +123,14 @@ jobs:
           PASS="${KEY_PASSWORD:-dealclose2026}"
           CLEAN_KEY=$(echo "$INDUS_API_KEY" | tr -d '\r\n' | sed -E 's/^(O-Bearer|Bearer)[[:space:]]+//i')
           URL="https://developer-api.phonepeappstore.com/devtools/aab/upgrade/ai.dealclose.simgateway"
+          cp android-sim-gateway/app/release.keystore dist-apk/dealclose.jks
 
           upload_with_header() {
             local auth_val="$1"
             curl -sS -w "\nHTTP_STATUS:%{http_code}" -X POST "$URL" \
               -H "Authorization: $auth_val" \
               -F "file=@dist-apk/dealclose-ai.aab" \
-              -F "file=@android-sim-gateway/app/release.keystore" \
+              -F "file=@dist-apk/dealclose.jks" \
               -F "keyPassword=$PASS" \
               -F "keystoreAlias=$ALIAS" \
               -F "keystorePassword=$KPASS"
