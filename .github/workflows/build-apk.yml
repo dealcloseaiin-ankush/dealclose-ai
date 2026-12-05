@@ -183,6 +183,14 @@ jobs:
           fi
 
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            echo "Fetching PhonePe stored app versions to inspect expected signature..."
+            VER_RESP=$(curl -sS -H "Authorization: O-Bearer $CLEAN_KEY" \
+              "https://developer-api.phonepeappstore.com/devtools/app/versions/ai.dealclose.simgateway" || true)
+            if echo "$VER_RESP" | grep -qi "Unauthorized"; then
+              VER_RESP=$(curl -sS -H "Authorization: $CLEAN_KEY" \
+                "https://developer-api.phonepeappstore.com/devtools/app/versions/ai.dealclose.simgateway" || true)
+            fi
+            echo "PhonePe existing versions info: $VER_RESP"
             echo "::error title=PhonePe Appstore Upload Failed (HTTP $CODE)::$BODY"
             exit 1
           fi
