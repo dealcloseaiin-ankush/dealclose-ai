@@ -61,17 +61,30 @@ exports.registerDevice = async (req, res) => {
 
     const targetUserId = pending?.userId;
 
-    // 1. Check if device is already in DB by deviceId
-    let existing = await GatewayDevice.findOne({ deviceId });
+    // 1. Prefer an existing record belonging to the target user for this deviceId to prevent E11000 collisions
+    let existing = targetUserId
+      ? await GatewayDevice.findOne({ userId: targetUserId, deviceId })
+      : null;
+
+    if (!existing) {
+      existing = await GatewayDevice.findOne({ deviceId });
+    }
 
     if (existing) {
-      // If a separate pending doc was created during pairing code generation, delete it
+      const effectiveUserId = targetUserId || existing.userId;
+      // Remove any pending temp doc and any duplicate docs for the same deviceId across old/duplicate records
+      const excludeIds = [existing._id];
       if (pending && String(pending._id) !== String(existing._id)) {
         await GatewayDevice.findByIdAndDelete(pending._id).catch(() => {});
       }
-      if (targetUserId) {
-        existing.userId = targetUserId;
-      }
+      await GatewayDevice.deleteMany({
+        $or: [
+          { userId: effectiveUserId, deviceId, _id: { $nin: excludeIds } },
+          ...(targetUserId ? [{ deviceId, _id: { $nin: excludeIds } }] : [])
+        ]
+      }).catch(() => {});
+
+      existing.userId = effectiveUserId;
       existing.deviceName = deviceName || existing.deviceName || 'Android SIM Gateway';
       if (simPhoneNumber) existing.simPhoneNumber = simPhoneNumber;
       if (simCarrier) existing.simCarrier = simCarrier;
