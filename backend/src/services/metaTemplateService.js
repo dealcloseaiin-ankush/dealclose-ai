@@ -22,7 +22,7 @@ exports.getTemplatesFromMeta = async (wabaId, accessToken) => {
 exports.submitTemplateToMeta = async (wabaId, accessToken, templateData) => {
   try {
     const response = await axios.post(
-      `https://graph.facebook.com/v17.0/${wabaId}/message_templates`,
+      `https://graph.facebook.com/v19.0/${wabaId}/message_templates`,
       templateData,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
@@ -32,6 +32,39 @@ exports.submitTemplateToMeta = async (wabaId, accessToken, templateData) => {
     console.error('Meta API Error (Submit Template):', error.response ? error.response.data : error.message);
     throw new Error(metaErrMsg || 'Failed to submit template to Meta');
   }
+};
+
+/**
+ * Delete a template from Meta by name.
+ */
+exports.deleteTemplateFromMeta = async (wabaId, accessToken, templateName) => {
+  try {
+    const response = await axios.delete(
+      `https://graph.facebook.com/v19.0/${wabaId}/message_templates`,
+      {
+        params: { name: templateName },
+        headers: { Authorization: `Bearer ${accessToken}` }
+      }
+    );
+    return response.data;
+  } catch (error) {
+    const metaErrMsg = error.response?.data?.error?.error_user_msg || error.response?.data?.error?.message || error.message;
+    console.error('Meta API Error (Delete Template):', error.response ? error.response.data : error.message);
+    throw new Error(metaErrMsg || 'Failed to delete template from Meta');
+  }
+};
+
+/**
+ * Extract placeholder count ({{1}}, {{2}}, ...) from a template's BODY component.
+ */
+exports.countTemplateBodyParams = (templateObj) => {
+  if (!templateObj || !Array.isArray(templateObj.components)) return null;
+  const bodyComp = templateObj.components.find(c => String(c.type || '').toUpperCase() === 'BODY');
+  if (!bodyComp || !bodyComp.text) return 0;
+  const matches = bodyComp.text.match(/\{\{\d+\}\}/g);
+  if (!matches) return 0;
+  const uniqueIndices = new Set(matches.map(m => m.replace(/[{}]/g, '')));
+  return uniqueIndices.size;
 };
 
 /**
@@ -48,26 +81,29 @@ exports.sendTemplateMessage = async (phoneNumberId, accessToken, toPhone, templa
       });
     }
 
-    if (parameters && parameters.length > 0) {
+    if (Array.isArray(parameters) && parameters.length > 0) {
       components.push({
         type: 'body',
-        parameters: parameters.map(val => ({ type: 'text', text: String(val) }))
+        parameters: parameters.map(val => ({ type: 'text', text: String(val ?? '') }))
       });
     }
 
+    const cleanRecipient = String(toPhone || '').replace(/\D/g, '');
+    const normalizedRecipient = cleanRecipient.length === 10 ? `91${cleanRecipient}` : cleanRecipient;
+
     const payload = {
       messaging_product: 'whatsapp',
-      to: toPhone.replace(/[^0-9]/g, ''),
+      to: normalizedRecipient,
       type: 'template',
       template: {
         name: templateName,
         language: { code: languageCode },
-        components: components.length > 0 ? components : undefined
+        ...(components.length > 0 ? { components } : {})
       }
     };
 
     const response = await axios.post(
-      `https://graph.facebook.com/v17.0/${phoneNumberId}/messages`,
+      `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`,
       payload,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );

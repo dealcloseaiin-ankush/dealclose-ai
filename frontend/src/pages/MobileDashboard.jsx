@@ -738,6 +738,8 @@ export default function MobileDashboard() {
   const [selectedTemplateForPreview, setSelectedTemplateForPreview] = useState(null);
   const [showNewMetaTemplateModal, setShowNewMetaTemplateModal] = useState(false);
   const [newTemplateForm, setNewTemplateForm] = useState({ name: '', category: 'MARKETING', header: '', text: '' });
+  const [isBroadcastingTemplate, setIsBroadcastingTemplate] = useState('');
+  const [isSubmittingTemplate, setIsSubmittingTemplate] = useState(false);
 
   // 5. Post Batch Scheduler (Dynamic on-demand generation)
   const [customAiPostBatches, setCustomAiPostBatches] = useState([
@@ -2205,8 +2207,8 @@ export default function MobileDashboard() {
         platform: 'whatsapp',
         flowData: {
           nodes: [
-            { id: '1', type: 'triggerNode', data: { label: `Start: ${newFlow.trigger}` }, position: { x: 100, y: 100 } },
-            { id: '2', type: 'messageNode', data: { label: newFlow.description || `Automated reply for ${newFlow.name}` }, position: { x: 100, y: 250 } }
+            { id: '1', type: 'trigger', data: { label: 'Trigger', triggerType: 'keyword', keyword: newFlow.trigger || 'hi, hello' }, position: { x: 100, y: 100 } },
+            { id: '2', type: 'message', data: { message: newFlow.description || `Automated reply for ${newFlow.name}` }, position: { x: 100, y: 260 } }
           ],
           edges: [
             { id: 'e1-2', source: '1', target: '2' }
@@ -6530,11 +6532,32 @@ export default function MobileDashboard() {
 
                         <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
                           <span>Category: {tpl.category}</span>
-                          <button 
-                            onClick={() => alert(`1-Click WhatsApp Broadcast launched for: ${tpl.name} 🚀`)}
-                            className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-500"
+                          <button
+                            disabled={!!isBroadcastingTemplate}
+                            onClick={async () => {
+                              if (isBroadcastingTemplate) return;
+                              if (tpl.status && tpl.status !== 'APPROVED') {
+                                return toast.error(`Template "${tpl.name}" abhi ${tpl.status} hai. Meta approval ke baad bhejein.`);
+                              }
+                              if (!window.confirm(`Kya aap "${tpl.name}" template sabhi CRM leads ko WhatsApp Broadcast karna chahte hain?`)) return;
+                              setIsBroadcastingTemplate(tpl.name);
+                              try {
+                                const res = await api.post('/whatsapp/templates/broadcast', {
+                                  templateName: tpl.name,
+                                  languageCode: tpl.language || 'en_US',
+                                  targetFilter: 'all',
+                                  workspaceId: activeWorkspaceId
+                                });
+                                toast.success(res.data?.message || `Broadcast sent for ${tpl.name}!`);
+                              } catch (err) {
+                                toast.error(err.response?.data?.message || 'Broadcast failed. Check WhatsApp API settings.');
+                              } finally {
+                                setIsBroadcastingTemplate('');
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-500 disabled:opacity-50"
                           >
-                            Send Broadcast 📢
+                            {isBroadcastingTemplate === tpl.name ? 'Sending...' : 'Send Broadcast 📢'}
                           </button>
                         </div>
                       </div>
@@ -7745,6 +7768,98 @@ export default function MobileDashboard() {
                 className="w-full py-3 bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs rounded-xl shadow-lg mt-1"
               >
                 Save & Verify WhatsApp (All 3 Details) 🟢
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3.55: Submit New Meta WhatsApp Template */}
+      {showNewMetaTemplateModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0e0e14] border border-blue-500/40 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl">
+            <button onClick={() => setShowNewMetaTemplateModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white">
+              <X size={16} />
+            </button>
+            <h3 className="text-sm font-black text-white">Submit New Meta Template</h3>
+            <div className="space-y-2.5 text-xs">
+              <input
+                type="text"
+                placeholder="Template name (e.g. festive_offer)"
+                value={newTemplateForm.name}
+                onChange={(e) => setNewTemplateForm({ ...newTemplateForm, name: e.target.value.toLowerCase().replace(/\s+/g, '_') })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white font-mono outline-none focus:border-blue-500"
+              />
+              <select
+                value={newTemplateForm.category}
+                onChange={(e) => setNewTemplateForm({ ...newTemplateForm, category: e.target.value })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500"
+              >
+                <option value="MARKETING">MARKETING</option>
+                <option value="UTILITY">UTILITY</option>
+                <option value="AUTHENTICATION">AUTHENTICATION (auth_otp)</option>
+              </select>
+              {newTemplateForm.category !== 'AUTHENTICATION' && (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Header (optional)"
+                    value={newTemplateForm.header}
+                    onChange={(e) => setNewTemplateForm({ ...newTemplateForm, header: e.target.value })}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500"
+                  />
+                  <textarea
+                    rows={4}
+                    placeholder="Hi {{1}}, check out {{2}} special offer!"
+                    value={newTemplateForm.text}
+                    onChange={(e) => setNewTemplateForm({ ...newTemplateForm, text: e.target.value })}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500"
+                  />
+                </>
+              )}
+              <button
+                type="button"
+                disabled={isSubmittingTemplate}
+                onClick={async () => {
+                  if (!newTemplateForm.name.trim()) return toast.error('Template name is required');
+                  if (newTemplateForm.category !== 'AUTHENTICATION' && !newTemplateForm.text.trim()) {
+                    return toast.error('Template message text is required');
+                  }
+                  setIsSubmittingTemplate(true);
+                  try {
+                    const components = newTemplateForm.category === 'AUTHENTICATION'
+                      ? [
+                          { type: 'BODY', add_security_recommendation: true },
+                          { type: 'FOOTER', code_expiration_minutes: 5 },
+                          { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy Code' }] }
+                        ]
+                      : [
+                          ...(newTemplateForm.header.trim() ? [{ type: 'HEADER', format: 'TEXT', text: newTemplateForm.header.trim() }] : []),
+                          { type: 'BODY', text: newTemplateForm.text.trim() }
+                        ];
+                    await api.post('/whatsapp/templates', {
+                      workspaceId: activeWorkspaceId,
+                      templateData: {
+                        name: newTemplateForm.name.trim(),
+                        category: newTemplateForm.category,
+                        language: 'en_US',
+                        ...(newTemplateForm.category === 'AUTHENTICATION' ? { message_send_ttl_seconds: 300 } : {}),
+                        components
+                      }
+                    });
+                    toast.success('Template submitted to Meta for approval!');
+                    setShowNewMetaTemplateModal(false);
+                    setNewTemplateForm({ name: '', category: 'MARKETING', header: '', text: '' });
+                    fetchLiveBackendData();
+                  } catch (err) {
+                    toast.error(err.response?.data?.message || 'Failed to submit template to Meta.');
+                  } finally {
+                    setIsSubmittingTemplate(false);
+                  }
+                }}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-black rounded-xl"
+              >
+                {isSubmittingTemplate ? 'Submitting...' : 'Submit to Meta 🚀'}
               </button>
             </div>
           </div>

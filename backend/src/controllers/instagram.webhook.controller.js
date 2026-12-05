@@ -570,17 +570,107 @@ exports.handleInstagramWebhook = async (req, res) => {
                 }
               };
 
-              // 🚀 FIX: Stricter flow filtering by platform and workspace
-              let flowQuery = { userId: user._id, platform: 'instagram' };
+              // 🚀 FIX: Stricter flow filtering by platform, active flag, and workspace
+              let flowQuery = { userId: user._id, platform: 'instagram', isActive: { $ne: false } };
               if (incomingWorkspaceId !== 'main') {
-                  // Only fetch flows for this specific workspace
                   flowQuery.workspaceId = incomingWorkspaceId;
+              } else {
+                  flowQuery.$or = [{ workspaceId: 'main' }, { workspaceId: { $in: [null, ''] } }, { workspaceId: { $exists: false } }];
               }
-              const userFlows = await Flow.find(flowQuery);
+              const userFlows = await Flow.find(flowQuery).sort({ updatedAt: -1 });
+
+              const executeIgFlowSequence = async (flowDoc, startNodeId) => {
+                if (!startNodeId || !flowDoc?.flowData) return false;
+                const fNodes = flowDoc.flowData.nodes || [];
+                const fEdges = flowDoc.flowData.edges || [];
+                const currentFlowId = flowDoc._id.toString();
+                const visitedNodes = new Set();
+                let currNodeId = startNodeId;
+                let executedAny = false;
+
+                while (currNodeId && !visitedNodes.has(currNodeId) && visitedNodes.size < 25) {
+                  visitedNodes.add(currNodeId);
+                  const nextNode = fNodes.find(n => n.id === currNodeId);
+                  if (!nextNode) break;
+
+                  if (['message', 'sendMessage', 'messageNode'].includes(nextNode.type)) {
+                    const msgText = formatFlowMsg(nextNode.data?.message || nextNode.data?.label || '');
+                    if (msgText.trim()) {
+                      await sendIGFlowMessage(msgText, null, null, loginType);
+                      executedAny = true;
+                    }
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'askQuestion') {
+                    const msgText = formatFlowMsg(nextNode.data?.question || nextNode.data?.label || '');
+                    if (msgText.trim()) {
+                      await sendIGFlowMessage(msgText, nextNode.id, currentFlowId, loginType);
+                      executedAny = true;
+                    }
+                    currNodeId = null;
+                  } else if (nextNode.type === 'menu') {
+                    let msgText = formatFlowMsg(nextNode.data?.message || nextNode.data?.question || 'Please choose an option:');
+                    const options = [nextNode.data?.opt1, nextNode.data?.opt2, nextNode.data?.opt3].filter(opt => opt && opt.trim() !== '');
+                    if (options.length > 0) {
+                      msgText += '\n';
+                      options.forEach((opt, idx) => { msgText += `\n${idx + 1}️⃣ ${opt}`; });
+                      msgText += '\n\n(Type a number)';
+                      await sendIGFlowMessage(msgText, nextNode.id, currentFlowId, loginType);
+                      executedAny = true;
+                    }
+                    currNodeId = null;
+                  } else if (nextNode.type === 'delay') {
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'condition') {
+                    const condText = String(nextNode.data?.condition || '').toLowerCase();
+                    let passed = true;
+                    if (condText.includes('vip')) {
+                      passed = Boolean(currentLeadCheck?.tags?.some(t => /vip/i.test(t)));
+                    }
+                    const branchHandle = passed ? 'true' : 'false';
+                    const nextE = fEdges.find(e => e.source === nextNode.id && e.sourceHandle === branchHandle) || fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'add_tag' || nextNode.type === 'tag_lead') {
+                    if (nextNode.data?.tag && currentLeadCheck) await Lead.updateOne({ _id: currentLeadCheck._id }, { $addToSet: { tags: nextNode.data.tag } }, { strict: false });
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'crm_update') {
+                    const updateFields = {};
+                    if (nextNode.data?.status) updateFields.status = nextNode.data.status;
+                    if (nextNode.data?.leadScore) updateFields.leadScore = parseInt(nextNode.data.leadScore, 10);
+                    if (nextNode.data?.budget) updateFields.budget = nextNode.data.budget;
+                    if (Object.keys(updateFields).length > 0 && currentLeadCheck) await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: updateFields }, { strict: false });
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'human_handover' || nextNode.type === 'assign_staff') {
+                    if (currentLeadCheck) await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: true, aiPausedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) } }, { strict: false });
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'google_sheet') {
+                    if (currentLeadCheck) {
+                      const freshLead = await Lead.findById(currentLeadCheck._id);
+                      googleSheetsController.appendLeadToSheet(user._id, freshLead).catch(e => console.log('Sheets flow sync error:', e.message));
+                    }
+                    const nextE = fEdges.find(e => e.source === nextNode.id);
+                    currNodeId = nextE ? nextE.target : null;
+                  } else if (nextNode.type === 'ai_agent') {
+                    if (currentLeadCheck) await Lead.updateOne({ _id: currentLeadCheck._id }, { $unset: { activeFlowState: 1 } }, { strict: false });
+                    if (nextNode.data?.message) {
+                      await sendIGFlowMessage(formatFlowMsg(nextNode.data.message), null, null, loginType);
+                      executedAny = true;
+                    }
+                    currNodeId = null;
+                  } else {
+                    break;
+                  }
+                }
+                return executedAny;
+              };
 
               // Check if the lead is in the middle of a flow
               if (currentLeadCheck && currentLeadCheck.activeFlowState && currentLeadCheck.activeFlowState.flowId) {
-                const activeFlow = userFlows.find(f => f._id.toString() === currentLeadCheck.activeFlowState.flowId);
+                const activeFlow = userFlows.find(f => f._id.toString() === currentLeadCheck.activeFlowState.flowId) || await Flow.findOne({ _id: currentLeadCheck.activeFlowState.flowId, isActive: { $ne: false } });
                 if (activeFlow && activeFlow.flowData) {
                   const nodes = activeFlow.flowData.nodes || [];
                   const edges = activeFlow.flowData.edges || [];
@@ -590,14 +680,13 @@ exports.handleInstagramWebhook = async (req, res) => {
                      let chosenEdge = null;
                      if (activeNode.type === 'askQuestion') {
                          if (activeNode.data.replyType === 'open') {
-                             // 🚀 FIX: Defined the missing 'qLower' variable.
-                             const qLower = (activeNode.data.question || '').toLowerCase(); 
-                             const updatePayload = { $push: { notes: `Flow Answer (${activeNode.data.question}): ${incomingText}` } }; 
+                             const qLower = (activeNode.data.question || '').toLowerCase();
+                             const updatePayload = { $push: { notes: `Flow Answer (${activeNode.data.question}): ${incomingText}` } };
                              if (currentLeadCheck.status === 'visitor' && (qLower.includes('brand') || qLower.includes('budget') || qLower.includes('city') || qLower.includes('name'))) {
                                  updatePayload.$set = { status: 'new' };
                              }
                              await Lead.updateOne({ _id: currentLeadCheck._id }, updatePayload, { strict: false });
-                             chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'replied');
+                             chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'replied') || edges.find(e => e.source === activeNode.id);
                          } else {
                              if (['yes', 'y', 'ha', 'haan', 'han'].includes(incomingTextLower)) {
                                  chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'yes');
@@ -617,118 +706,52 @@ exports.handleInstagramWebhook = async (req, res) => {
                              if (num === 1) chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'opt_0');
                              else if (num === 2) chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'opt_1');
                              else if (num === 3) chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'opt_2');
-                             else chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'opt_0'); 
+                             else chosenEdge = edges.find(e => e.source === activeNode.id && e.sourceHandle === 'opt_0');
                          }
                      }
 
                      await Lead.updateOne({ _id: currentLeadCheck._id }, { $unset: { activeFlowState: 1 } }, { strict: false });
 
-                     let currNodeId = chosenEdge ? chosenEdge.target : null;
-                     while (currNodeId) {
-                       const nextNode = nodes.find(n => n.id === currNodeId);
-                       if (!nextNode) break;
-                       const currentFlowId = activeFlow._id.toString();
-                       
-                       if (nextNode.type === 'message') {
-                         const msgText = formatFlowMsg(nextNode.data.message || nextNode.data.label);
-                         await sendIGFlowMessage(msgText, null, null, loginType);
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'askQuestion') {
-                         const msgText = formatFlowMsg(nextNode.data.question || nextNode.data.label);
-                         await sendIGFlowMessage(msgText, nextNode.id, currentFlowId, loginType);
-                         currNodeId = null; 
-                       } else if (nextNode.type === 'menu') {
-                         let msgText = formatFlowMsg(nextNode.data.message || "Please choose an option:");
-                         const options = [nextNode.data.opt1, nextNode.data.opt2, nextNode.data.opt3].filter(opt => opt && opt.trim() !== '');
-                         if (options.length > 0) {
-                           msgText += "\n";
-                           options.forEach((opt, idx) => { msgText += `\n${idx+1}️⃣ ${opt}`; });
-                           msgText += "\n\n(Type a number)";
-                           await sendIGFlowMessage(msgText, nextNode.id, currentFlowId, loginType);
-                         }
-                         currNodeId = null; 
-                       } else if (nextNode.type === 'add_tag' || nextNode.type === 'tag_lead') {
-                         if (nextNode.data.tag) await Lead.updateOne({ _id: currentLeadCheck._id }, { $addToSet: { tags: nextNode.data.tag } }, { strict: false });
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'crm_update') {
-                         const updateFields = {};
-                         if (nextNode.data.status) updateFields.status = nextNode.data.status;
-                         if (nextNode.data.leadScore) updateFields.leadScore = parseInt(nextNode.data.leadScore, 10);
-                         if (nextNode.data.budget) updateFields.budget = nextNode.data.budget;
-                         if (Object.keys(updateFields).length > 0) await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: updateFields }, { strict: false });
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'human_handover' || nextNode.type === 'assign_staff') {
-                         await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: true, aiPausedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) } }, { strict: false });
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'google_sheet') {
-                         const freshLead = await Lead.findById(currentLeadCheck._id);
-                         googleSheetsController.appendLeadToSheet(user._id, freshLead).catch(e => console.log('Sheets sync error:', e.message));
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'ai_agent') {
-                         await Lead.updateOne({ _id: currentLeadCheck._id }, { $unset: { activeFlowState: 1 } }, { strict: false });
-                         if (nextNode.data.message) await sendIGFlowMessage(formatFlowMsg(nextNode.data.message), null, null, loginType);
-                         currNodeId = null; 
-                       } else { break; }
+                     if (chosenEdge?.target) {
+                       flowReplyHandled = await executeIgFlowSequence(activeFlow, chosenEdge.target);
                      }
-                     flowReplyHandled = true;
                   }
                 }
               }
 
               if (!flowReplyHandled) {
+                const words = incomingTextLower.split(/[\s,]+/).filter(Boolean);
                 for (const flow of userFlows) {
-                  if (!flow.flowData) continue;
+                  if (!flow.flowData || flow.isActive === false) continue;
                   const nodes = flow.flowData.nodes || [];
                   const edges = flow.flowData.edges || [];
-                  const triggerNodes = nodes.filter(n => n.type === 'trigger' && n.data.triggerType === 'keyword');
-                  
+                  const triggerNodes = nodes.filter(n => n.type === 'trigger' || n.type === 'triggerNode');
+
                   let matchedTrigger = null;
                   for (const trigger of triggerNodes) {
-                    const keywords = (trigger.data.keyword || "").split(',').map(k => k.trim().toLowerCase());
-                    const words = incomingTextLower.split(/[\s,]+/);
-                    if (keywords.some(k => incomingTextLower === k || words.includes(k))) {
+                    const tType = trigger.data?.triggerType || 'keyword';
+                    if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType) && !trigger.data?.keyword) continue;
+                    const kwStr = trigger.data?.keyword || trigger.data?.keywords || trigger.data?.trigger || flow.flowData?.trigger || '';
+                    if (!kwStr || !kwStr.trim()) continue;
+                    if (kwStr.includes('*') || kwStr.trim().toLowerCase() === 'any') {
+                      matchedTrigger = trigger;
+                      break;
+                    }
+                    const keywords = kwStr.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+                    if (keywords.some(k => incomingTextLower === k || (k.includes(' ') ? incomingTextLower.includes(k) : words.includes(k)))) {
                       matchedTrigger = trigger;
                       break;
                     }
                   }
 
                   if (matchedTrigger) {
-                    let nextEdge = edges.find(e => e.source === matchedTrigger.id);
-                    let currNodeId = nextEdge ? nextEdge.target : null;
-                    
-                    let circuitBreaker = 0;
-                    while (currNodeId && circuitBreaker < 20) {
-                       circuitBreaker++;
-                       const nextNode = nodes.find(n => n.id === currNodeId);
-                       if (!nextNode) break;
-                       if (nextNode.type === 'message') {
-                         const msgText = formatFlowMsg(nextNode.data.message || nextNode.data.label);
-                         await sendIGFlowMessage(msgText, null, null, loginType);
-                         let nextE = edges.find(e => e.source === nextNode.id);
-                         currNodeId = nextE ? nextE.target : null;
-                       } else if (nextNode.type === 'askQuestion') {
-                         const msgText = formatFlowMsg(nextNode.data.question || nextNode.data.label);
-                         await sendIGFlowMessage(msgText, nextNode.id, flow._id.toString(), loginType);
-                         currNodeId = null; 
-                       } else if (nextNode.type === 'menu') {
-                         let msgText = formatFlowMsg(nextNode.data.message || "Please choose an option:");
-                         const options = [nextNode.data.opt1, nextNode.data.opt2, nextNode.data.opt3].filter(opt => opt && opt.trim() !== '');
-                         if (options.length > 0) {
-                           msgText += "\n";
-                           options.forEach((opt, idx) => { msgText += `\n${idx+1}️⃣ ${opt}`; });
-                           msgText += "\n\n(Type a number)";
-                           await sendIGFlowMessage(msgText, nextNode.id, flow._id.toString(), loginType);
-                         }
-                         currNodeId = null; 
-                       } else { break; }
+                    const nextEdge = edges.find(e => e.source === matchedTrigger.id);
+                    if (!nextEdge?.target) continue;
+                    const executed = await executeIgFlowSequence(flow, nextEdge.target);
+                    if (executed) {
+                      flowReplyHandled = true;
+                      break;
                     }
-                    flowReplyHandled = true;
-                    break;
                   }
                 }
               }

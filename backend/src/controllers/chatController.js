@@ -2,6 +2,7 @@ const Message = require('../models/messageModel');
 const User = require('../models/userModel');
 const Lead = require('../models/leadModel');
 const whatsappService = require('../services/whatsappService');
+const metaTemplateService = require('../services/metaTemplateService');
 const metaAdsService = require('../services/metaAdsService');
 const axios = require('axios');
 
@@ -649,6 +650,101 @@ exports.updateLeadContext = async (req, res) => {
     }
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Send an approved Meta WhatsApp Template to a single customer from Chat inbox
+// @route   POST /api/chats/send-template
+exports.sendTemplateToChat = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { customerPhone, templateName, languageCode = 'en_US', variables = [] } = req.body;
+
+    if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized. Please login again.' });
+    if (!customerPhone || !templateName) {
+      return res.status(400).json({ success: false, message: 'Customer phone and templateName are required.' });
+    }
+
+    let formattedPhone = String(customerPhone).replace(/\D/g, '');
+    if (formattedPhone.length === 10) formattedPhone = '91' + formattedPhone;
+
+    const user = await User.findById(userId).lean();
+    const leadForWa = await Lead.findOne({ phoneNumber: formattedPhone, userId }).lean();
+    const wsIdWa = leadForWa?.lastSelectedWorkspaceId || 'main';
+
+    let waToken = user?.whatsappConfig?.accessToken;
+    let waPhoneId = user?.whatsappConfig?.phoneNumberId;
+    let waWabaId = user?.whatsappConfig?.wabaId;
+
+    if (wsIdWa !== 'main' && Array.isArray(user?.workspaces)) {
+      const ws = user.workspaces.find(w => w && w._id && w._id.toString() === wsIdWa);
+      if (ws?.whatsappConfig?.accessToken && ws?.whatsappConfig?.phoneNumberId) {
+        waToken = ws.whatsappConfig.accessToken;
+        waPhoneId = ws.whatsappConfig.phoneNumberId;
+        waWabaId = ws.whatsappConfig.wabaId || waWabaId;
+      }
+    }
+
+    if (!waToken || !waPhoneId) {
+      return res.status(400).json({ success: false, message: 'WhatsApp Cloud API credentials are not configured in Settings.' });
+    }
+
+    let resolvedLang = languageCode;
+    let expectedParams = null;
+    if (waWabaId) {
+      try {
+        const list = await metaTemplateService.getTemplatesFromMeta(waWabaId, waToken);
+        const tpl = (list || []).find(t => t.name === templateName);
+        if (tpl) {
+          if (tpl.status && tpl.status !== 'APPROVED') {
+            return res.status(400).json({ success: false, message: `Template "${templateName}" status is ${tpl.status}. Wait for Meta approval.` });
+          }
+          if (tpl.language) resolvedLang = tpl.language;
+          expectedParams = metaTemplateService.countTemplateBodyParams(tpl);
+        }
+      } catch (e) {
+        console.warn('Chat send-template metadata lookup fallback:', e.message);
+      }
+    }
+
+    const rawVars = Array.isArray(variables) ? variables : Object.values(variables || {});
+    const params = expectedParams === null ? rawVars : rawVars.slice(0, expectedParams);
+
+    const metaRes = await metaTemplateService.sendTemplateMessage(
+      waPhoneId,
+      waToken,
+      formattedPhone,
+      templateName,
+      resolvedLang,
+      params
+    );
+
+    const wamid = metaRes?.messages?.[0]?.id;
+    const savedMsg = await Message.create({
+      userId,
+      workspaceId: wsIdWa,
+      customerPhone: formattedPhone,
+      channel: 'whatsapp',
+      messageText: `[Template Sent: ${templateName}]`,
+      direction: 'outgoing',
+      status: 'sent',
+      sentBy: 'staff',
+      ...(wamid ? { wamid } : {})
+    });
+
+    const wssChat = req.app.get('wssChat');
+    if (wssChat) {
+      wssChat.clients.forEach(client => {
+        if (client.readyState === require('ws').OPEN) {
+          client.send(JSON.stringify({ type: 'NEW_MESSAGE', payload: savedMsg }));
+        }
+      });
+    }
+
+    res.status(200).json({ success: true, message: savedMsg });
+  } catch (error) {
+    console.error('sendTemplateToChat Error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Failed to send template.' });
   }
 };
 

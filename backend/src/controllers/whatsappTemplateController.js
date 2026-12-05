@@ -1,27 +1,40 @@
 const User = require('../models/userModel');
 const metaTemplateService = require('../services/metaTemplateService');
 
+// Prevent accidental double-click duplicate broadcast runs within 15 seconds
+const activeBroadcastLocks = new Map();
+
+const resolveWaConfig = (user, workspaceId) => {
+  if (!user) return {};
+  if (workspaceId && workspaceId !== 'main' && Array.isArray(user.workspaces)) {
+    const ws = user.workspaces.find(w => w._id?.toString() === String(workspaceId) || w.name === workspaceId);
+    if (ws?.whatsappConfig?.accessToken && (ws.whatsappConfig.wabaId || ws.whatsappConfig.phoneNumberId)) {
+      return ws.whatsappConfig;
+    }
+  }
+  return user.whatsappConfig || {};
+};
+
 // @desc    Get all templates from Meta for the logged-in user
 // @route   GET /api/whatsapp/templates
 exports.getTemplates = async (req, res) => {
     try {
-        // Authenticated user ID
         const userId = req.user?._id || req.user?.id;
-        
         if (!userId) {
             return res.status(401).json({ message: 'Unauthorized. Please login again.' });
         }
 
         const user = await User.findById(userId);
+        const waConfig = resolveWaConfig(user, req.query?.workspaceId);
 
-        if (!user || !user.whatsappConfig?.wabaId || !user.whatsappConfig?.accessToken) {
+        if (!user || !waConfig?.wabaId || !waConfig?.accessToken) {
             // Instead of throwing an error, return an empty array to prevent frontend crashes
             return res.status(200).json([]);
         }
 
         const templates = await metaTemplateService.getTemplatesFromMeta(
-            user.whatsappConfig.wabaId,
-            user.whatsappConfig.accessToken
+            waConfig.wabaId,
+            waConfig.accessToken
         );
 
         res.status(200).json(templates);
@@ -35,22 +48,23 @@ exports.getTemplates = async (req, res) => {
 // @route   POST /api/whatsapp/templates
 exports.createTemplate = async (req, res) => {
     try {
-        const { templateData } = req.body; // e.g., { name: 'new_offer', components: [...], ... }
-        const userId = req.user?._id || req.user?.id; 
+        const { templateData, workspaceId } = req.body;
+        const userId = req.user?._id || req.user?.id;
         
         if (!userId) {
             return res.status(401).json({ message: 'Unauthorized. Please login again.' });
         }
 
         const user = await User.findById(userId);
+        const waConfig = resolveWaConfig(user, workspaceId || req.query?.workspaceId);
 
-        if (!user || !user.whatsappConfig?.wabaId || !user.whatsappConfig?.accessToken) {
+        if (!user || !waConfig?.wabaId || !waConfig?.accessToken) {
             return res.status(400).json({ message: 'WhatsApp Business Account ID (WABA ID) and Access Token are required.' });
         }
 
         const result = await metaTemplateService.submitTemplateToMeta(
-            user.whatsappConfig.wabaId,
-            user.whatsappConfig.accessToken,
+            waConfig.wabaId,
+            waConfig.accessToken,
             templateData
         );
 
@@ -58,6 +72,33 @@ exports.createTemplate = async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: error.message || 'Error submitting template to Meta API.' });
+    }
+};
+
+// @desc    Delete a template from Meta by name
+// @route   DELETE /api/whatsapp/templates/:name
+exports.deleteTemplate = async (req, res) => {
+    try {
+        const userId = req.user?._id || req.user?.id;
+        const templateName = req.params.name;
+        if (!userId) return res.status(401).json({ message: 'Unauthorized. Please login again.' });
+        if (!templateName) return res.status(400).json({ message: 'Template name is required.' });
+
+        const user = await User.findById(userId);
+        const waConfig = resolveWaConfig(user, req.query?.workspaceId);
+        if (!user || !waConfig?.wabaId || !waConfig?.accessToken) {
+            return res.status(400).json({ message: 'WhatsApp Business Account ID (WABA ID) and Access Token are required.' });
+        }
+
+        const result = await metaTemplateService.deleteTemplateFromMeta(
+            waConfig.wabaId,
+            waConfig.accessToken,
+            templateName
+        );
+        res.json({ success: true, result });
+    } catch (error) {
+        console.error('Delete template error:', error);
+        res.status(500).json({ success: false, message: error.message || 'Failed to delete template.' });
     }
 };
 
@@ -79,13 +120,46 @@ exports.getIndustryTemplates = async (req, res) => {
 // @desc    Send Approved Meta WhatsApp Template Broadcast to Filtered CRM Leads
 // @route   POST /api/whatsapp/templates/broadcast
 exports.sendTemplateBroadcast = async (req, res) => {
+    const userId = req.user?._id || req.user?.id;
+    const { templateName, languageCode = 'en_US', targetFilter = 'all', customVariables = {}, workspaceId = 'main', headerMediaUrl = null } = req.body;
+    const lockKey = `${userId}_${workspaceId}_${templateName}`;
+
     try {
-        const userId = req.user?._id || req.user?.id;
-        const { templateName, languageCode = 'en_US', targetFilter = 'all', customVariables = {}, workspaceId = 'main' } = req.body;
+        if (!templateName) {
+            return res.status(400).json({ success: false, message: 'Template name is required.' });
+        }
+
+        const prevLockTime = activeBroadcastLocks.get(lockKey);
+        if (prevLockTime && Date.now() - prevLockTime < 15000) {
+            return res.status(429).json({ success: false, message: 'Broadcast already in progress. Duplicate send blocked.' });
+        }
+        activeBroadcastLocks.set(lockKey, Date.now());
 
         const user = await User.findById(userId);
-        if (!user || !user.whatsappConfig?.phoneNumberId || !user.whatsappConfig?.accessToken) {
+        const waConfig = resolveWaConfig(user, workspaceId);
+        if (!user || !waConfig?.phoneNumberId || !waConfig?.accessToken) {
+            activeBroadcastLocks.delete(lockKey);
             return res.status(400).json({ success: false, message: 'WhatsApp Meta Cloud API is not connected. Please connect from Settings.' });
+        }
+
+        // Look up exact template metadata from Meta so language & {{N}} variable count match 100%
+        let resolvedLanguage = languageCode;
+        let expectedParamCount = null;
+        if (waConfig.wabaId) {
+            try {
+                const allTemplates = await metaTemplateService.getTemplatesFromMeta(waConfig.wabaId, waConfig.accessToken);
+                const matchedTpl = (allTemplates || []).find(t => t.name === templateName);
+                if (matchedTpl) {
+                    if (matchedTpl.status && matchedTpl.status !== 'APPROVED') {
+                        activeBroadcastLocks.delete(lockKey);
+                        return res.status(400).json({ success: false, message: `Template "${templateName}" abhi ${matchedTpl.status} hai. Meta se APPROVED hone ke baad hi bhej sakte hain.` });
+                    }
+                    if (matchedTpl.language) resolvedLanguage = matchedTpl.language;
+                    expectedParamCount = metaTemplateService.countTemplateBodyParams(matchedTpl);
+                }
+            } catch (tplLookupErr) {
+                console.warn('Template metadata lookup fallback:', tplLookupErr.message);
+            }
         }
 
         const Lead = require('../models/leadModel');
@@ -103,37 +177,49 @@ exports.sendTemplateBroadcast = async (req, res) => {
         const targetLeads = await Lead.find(leadQuery).limit(500);
 
         if (!targetLeads || targetLeads.length === 0) {
+            activeBroadcastLocks.delete(lockKey);
             return res.status(404).json({ success: false, message: `No leads found matching filter "${targetFilter}".` });
         }
 
         let sentCount = 0;
         let failCount = 0;
+        let lastError = null;
+        const seenPhones = new Set(); // Prevent sending twice to duplicate CRM rows for the same number
 
-        // 🎯 2. Dispatch Bulk Messages with Dynamic Variable Replacements
+        // 🎯 2. Dispatch Bulk Messages with Exact Variable Count Matching
         for (const lead of targetLeads) {
+            const normalizedPhone = String(lead.phoneNumber || '').replace(/\D/g, '').slice(-10);
+            if (!normalizedPhone || normalizedPhone.length < 10 || seenPhones.has(normalizedPhone)) {
+                continue;
+            }
+            seenPhones.add(normalizedPhone);
+
             try {
                 const customerName = lead.name ? lead.name.split(' (')[0] : 'Customer';
                 const businessName = user.businessName || 'DealClose AI';
 
-                // Map variables in order: {{1}} = Name, {{2}} = Business, {{3}} = Price / Custom
-                const params = [
+                const defaultVarPool = [
                     customerName,
                     businessName,
                     customVariables.price || customVariables.discount || 'Special Offer'
                 ];
+                const params = expectedParamCount === null
+                    ? defaultVarPool
+                    : defaultVarPool.slice(0, expectedParamCount);
 
-                await metaTemplateService.sendTemplateMessage(
-                    user.whatsappConfig.phoneNumberId,
-                    user.whatsappConfig.accessToken,
+                const sendRes = await metaTemplateService.sendTemplateMessage(
+                    waConfig.phoneNumberId,
+                    waConfig.accessToken,
                     lead.phoneNumber,
                     templateName,
-                    languageCode,
-                    params
+                    resolvedLanguage,
+                    params,
+                    headerMediaUrl
                 );
 
                 sentCount++;
+                const wamid = sendRes?.messages?.[0]?.id;
 
-                // Record outgoing message in chat history
                 await Message.create({
                     userId,
                     workspaceId,
@@ -142,27 +228,32 @@ exports.sendTemplateBroadcast = async (req, res) => {
                     messageText: `[Broadcast Template: ${templateName}] -> Sent to ${customerName}`,
                     direction: 'outgoing',
                     status: 'sent',
-                    sentBy: 'broadcast'
+                    sentBy: 'broadcast',
+                    ...(wamid ? { wamid } : {})
                 });
 
-                // Update lead timeline
                 await Lead.updateOne(
                     { _id: lead._id },
                     { $push: { timeline: { eventType: 'Template Broadcast Sent', description: `Received Meta Template: ${templateName}`, timestamp: new Date() } } }
                 );
             } catch (err) {
                 failCount++;
+                lastError = err.message;
                 console.warn(`[Broadcast Failed for ${lead.phoneNumber}]:`, err.message);
             }
         }
 
         res.json({
-            success: true,
-            message: `Broadcast completed! Sent to ${sentCount} leads (${failCount} failed).`,
-            stats: { target: targetLeads.length, sent: sentCount, failed: failCount }
+            success: sentCount > 0,
+            message: sentCount > 0
+                ? `Broadcast completed! Sent to ${sentCount} leads (${failCount} failed).`
+                : `Broadcast failed for all recipients: ${lastError || 'Check Meta template status & parameters.'}`,
+            stats: { target: seenPhones.size, sent: sentCount, failed: failCount }
         });
     } catch (error) {
         console.error('Broadcast Execution Error:', error);
         res.status(500).json({ success: false, message: error.message });
+    } finally {
+        setTimeout(() => activeBroadcastLocks.delete(lockKey), 3000);
     }
 };

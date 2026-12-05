@@ -45,7 +45,7 @@ export const TriggerNode = ({ id, data }) => {
             <input 
               type="text" 
               placeholder="e.g. offer, price, support" 
-              defaultValue={data?.keyword || ""} 
+              value={data?.keyword ?? ""} 
               onChange={(e) => setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, keyword: e.target.value } } : n)))} 
               className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl p-2.5 text-xs outline-none text-white focus:border-emerald-500 placeholder-gray-600" 
             />
@@ -85,9 +85,28 @@ export const MessageNode = ({ id, data, templates = [], ...props }) => {
         {!isInstagram && (
           <div>
             <p className="text-[11px] text-gray-400 mb-1">Select Meta Template</p>
-            <select defaultValue={data?.template || ""} onChange={(e) => setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, template: e.target.value } } : n)))} className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl p-2.5 text-xs outline-none text-white focus:border-blue-500">
+            <select
+              value={data?.template ?? ""}
+              onChange={(e) => {
+                const tplName = e.target.value;
+                const matchedTpl = templates.find(t => t.name === tplName);
+                setNodes((nds) => nds.map((n) => (
+                  n.id === id
+                    ? {
+                        ...n,
+                        data: {
+                          ...n.data,
+                          template: tplName,
+                          templateLanguage: matchedTpl?.language || n.data?.templateLanguage || 'en_US'
+                        }
+                      }
+                    : n
+                )));
+              }}
+              className="w-full bg-[#1a1a1a] border border-gray-700 rounded-xl p-2.5 text-xs outline-none text-white focus:border-blue-500"
+            >
               <option value="">-- Choose Template --</option>
-              {templates.map(t => <option key={t.id} value={t.name}>{t.name}</option>)}
+              {templates.map(t => <option key={t.id || t.name} value={t.name}>{t.name} ({t.status || 'APPROVED'})</option>)}
               <option value="custom">Create Custom Reply...</option>
             </select>
           </div>
@@ -95,7 +114,7 @@ export const MessageNode = ({ id, data, templates = [], ...props }) => {
         <div>
           <p className="text-[11px] text-gray-400 mb-1">{isInstagram ? 'Message Text' : 'Or Type Custom Text'}</p>
           <textarea 
-            defaultValue={data?.message || data?.label || ""} 
+            value={data?.message ?? data?.label ?? ""} 
             onChange={(e) => setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, message: e.target.value } } : n)))} 
             className={`w-full bg-[#1a1a1a] border border-gray-700 rounded-xl p-2.5 text-xs outline-none text-white placeholder-gray-600 ${isInstagram ? 'focus:border-pink-500' : 'focus:border-blue-500'}`} 
             rows="2" 

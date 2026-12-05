@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { saveFlow, getFlows, deleteFlow, renameFlow, reassignFlow, getIndustryStarterFlows } = require('../controllers/flowController');
+const { saveFlow, getFlows, deleteFlow, renameFlow, reassignFlow, toggleFlow, getIndustryStarterFlows } = require('../controllers/flowController');
 const { protect } = require('../middleware/authMiddleware');
 
 // Industry Flow Blueprints
@@ -36,5 +36,8 @@ router.route('/flows/:flowId/rename')
 
 router.route('/flows/:flowId/reassign')
   .patch(protect, reassignFlow);
+
+router.route('/flows/:flowId/toggle')
+  .patch(protect, toggleFlow);
 
 module.exports = router;

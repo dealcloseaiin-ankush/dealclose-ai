@@ -48,6 +48,7 @@ export default function Chats() {
   const [templates, setTemplates] = useState([]);
   const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [templateVars, setTemplateVars] = useState({});
+  const [isSendingTemplate, setIsSendingTemplate] = useState(false);
   
   const [replyingTo, setReplyingTo] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -764,10 +765,13 @@ export default function Chats() {
 
   const handleSendTemplate = async () => {
     if (!selectedTemplate) return toast.error("Please select a template.");
+    if (isSendingTemplate) return;
+    setIsSendingTemplate(true);
     try {
       const payload = {
         customerPhone: activeCustomer,
         templateName: selectedTemplate.name,
+        languageCode: selectedTemplate.language || 'en_US',
         variables: Object.values(templateVars)
       };
       await api.post('/chats/send-template', payload);
@@ -777,6 +781,8 @@ export default function Chats() {
       setTemplateVars({});
     } catch (error) {
       toast.error(error.response?.data?.message || "Failed to send template.");
+    } finally {
+      setIsSendingTemplate(false);
     }
   };
 
@@ -926,7 +932,9 @@ export default function Chats() {
                 </div>
               ))}
 
-              <button onClick={handleSendTemplate} className="w-full py-3 bg-green-600 hover:bg-green-500 text-white font-bold rounded-xl transition-colors">Send Template</button>
+              <button onClick={handleSendTemplate} disabled={isSendingTemplate} className="w-full py-3 bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-bold rounded-xl transition-colors">
+                {isSendingTemplate ? 'Sending Template...' : 'Send Template'}
+              </button>
             </div>
           </section>
         </div>

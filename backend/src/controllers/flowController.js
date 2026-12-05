@@ -220,9 +220,24 @@ async function saveFlow(req, res) {
     const targetWorkspaceId = isMainWorkspace ? 'main' : workspaceId;
     const targetPlatform = platform || 'whatsapp';
 
+    // Normalize legacy/mobile node types so webhook execution & FlowBuilder always stay consistent
+    const normalizedFlowData = {
+      ...flowData,
+      nodes: Array.isArray(flowData.nodes)
+        ? flowData.nodes.map((node) => {
+            let normalizedType = node.type;
+            if (normalizedType === 'triggerNode') normalizedType = 'trigger';
+            else if (normalizedType === 'messageNode' || normalizedType === 'sendMessage') normalizedType = 'message';
+            else if (normalizedType === 'ask_question') normalizedType = 'askQuestion';
+            return { ...node, type: normalizedType };
+          })
+        : [],
+      edges: Array.isArray(flowData.edges) ? flowData.edges : []
+    };
+
     const updatePayload = { 
       name, 
-      flowData, 
+      flowData: normalizedFlowData, 
       platform: targetPlatform,
       workspaceId: targetWorkspaceId,
       isActive: true 
@@ -395,6 +410,28 @@ async function reassignFlow(req, res) {
   }
 }
 
+// @desc    Toggle a Flow's active status (ON / OFF)
+// @route   PATCH /api/whatsapp/flows/:flowId/toggle
+async function toggleFlow(req, res) {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { flowId } = req.params;
+
+    const flow = await Flow.findOne({ _id: flowId, userId });
+    if (!flow) {
+      return res.status(404).json({ success: false, message: 'Flow not found.' });
+    }
+
+    flow.isActive = flow.isActive === false;
+    await flow.save();
+
+    res.status(200).json({ success: true, isActive: flow.isActive, flow });
+  } catch (error) {
+    console.error('❌ [DEBUG] Toggle Flow Error:', error);
+    res.status(500).json({ success: false, message: `DB Error: ${error.message}` });
+  }
+}
+
 // @desc    Get Industry Reusable Starter Automation Flows
 // @route   GET /api/whatsapp/flows/industry-templates
 async function getIndustryStarterFlows(req, res) {
@@ -416,6 +453,7 @@ module.exports = {
   deleteFlow,
   renameFlow,
   reassignFlow,
+  toggleFlow,
   getIndustryStarterFlows,
   buildFlowSaveQuery,
   buildFlowListQuery

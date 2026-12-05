@@ -328,14 +328,14 @@ function FlowBuilder() {
   }, [selectedWorkspace, platform]);
 
   useEffect(() => {
-    api.get('/whatsapp/templates')
+    api.get('/whatsapp/templates', { params: { workspaceId: selectedWorkspace } })
       .then(res => {
         if (Array.isArray(res.data)) {
           setTemplates(res.data);
         }
       })
       .catch((e) => console.error('Template fetch error:', e));
-  }, []);
+  }, [selectedWorkspace]);
 
   useEffect(() => {
     if (!reactFlowInstance) return;
@@ -761,17 +761,18 @@ Please generate the customized flow for "${biz}" now.`;
     // 3. Empty Message / Question Content Check
     let emptyContentCount = 0;
     currentNodes.forEach(node => {
-      if (node.type === 'message') {
+      if (node.type === 'message' || node.type === 'sendMessage') {
         const msgText = node.data?.message || node.data?.label || '';
-        if (!msgText.trim()) {
+        const tplName = node.data?.template && node.data.template !== 'custom' ? node.data.template : '';
+        if (!msgText.trim() && !tplName) {
           emptyContentCount++;
           score -= 10;
           issues.push({
             severity: 'warning',
             type: 'empty_content',
             title: 'Message Block Khali Hai ⚠️',
-            desc: 'Send Message block me koi text nahi likha hai. Customer ko khali message jayega.',
-            fix: 'Message block par click karke apna reply text likhein.'
+            desc: 'Send Message block me na koi Meta Template select hai aur na hi reply text likha hai.',
+            fix: 'Message block par click karke Meta Template chunein ya reply text likhein.'
           });
         }
       }
@@ -847,7 +848,13 @@ Please generate the customized flow for "${biz}" now.`;
     try {
       const flowData = reactFlowInstance.toObject();
       const finalName = flowName.trim() === '' ? `Flow-${Math.floor(Math.random() * 1000)}` : flowName;
-      const saveRes = await api.post('/whatsapp/flows', { name: finalName, flowData, workspaceId: selectedWorkspace, platform });
+      const saveRes = await api.post('/whatsapp/flows', {
+        ...(loadedFlowId ? { flowId: loadedFlowId } : {}),
+        name: finalName,
+        flowData,
+        workspaceId: selectedWorkspace,
+        platform
+      });
       if (saveRes.data?.flow?._id) {
         setLoadedFlowId(saveRes.data.flow._id);
       }
