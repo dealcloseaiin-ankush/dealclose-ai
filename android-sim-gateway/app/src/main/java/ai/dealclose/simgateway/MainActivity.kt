@@ -348,7 +348,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.7.12"
+        fun getAppVersion(): String = "1.8.1"
 
         @JavascriptInterface
         fun requestDefaultDialerRole() {

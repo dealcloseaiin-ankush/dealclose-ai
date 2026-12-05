@@ -8,11 +8,11 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "ai.dealclose.simgateway"
+        applicationId "in.dealcloseai.app"
         minSdk 26
         targetSdk 34
-        versionCode(System.getenv("ANDROID_VERSION_CODE")?.toInteger() ?: 20)
-        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.7.12")
+        versionCode(System.getenv("ANDROID_VERSION_CODE")?.toInteger() ?: 25)
+        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.8.1")
     }
 
     signingConfigs {
