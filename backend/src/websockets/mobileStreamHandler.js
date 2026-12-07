@@ -3,6 +3,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const Call = require('../models/callModel');
 const WebSocket = require('ws'); // RAW STT Connection
 const Lead = require('../models/leadModel');
+const CallingRole = require('../models/callingRoleModel');
 
 // ============================================================================
 // 🚀 GLOBAL CACHE: Pre-cached Ethical AI Greeting & Latency Filler Audio
@@ -120,6 +121,8 @@ module.exports = function (ws) {
   let activeUserId = null;
   let activeWorkspaceId = 'main';
   let activeCallGoal = null;
+  let activeRoleId = null;
+  let activeRoleContext = '';
   let currentLead = null;
 
   // Latency & Half-duplex tracking
@@ -330,14 +333,18 @@ module.exports = function (ws) {
         }
       }
 
-      const systemPromptText = `You are a professional, polite AI calling assistant for our business.
-Keep your answers brief (1-2 short sentences maximum). Speak in natural, everyday conversational Hinglish.
-${customerContext}
+      const goalInstructionBlock = activeCallGoal
+        ? `\n🎯 PRIORITY CALL TARGET / USER INSTRUCTION (Follow this strictly, whether business or personal):\n"${activeCallGoal}"\n`
+        : (activeRoleContext ? `\n🎯 ROLE OBJECTIVE:\n${activeRoleContext}\n` : '');
 
-🇮🇳 RURAL & SMALL-TOWN GROUND RULES:
-1. IDENTITY: You are an AI assistant. Be respectful, warm and concise.
-2. CHHATTISGARHI & RURAL DIALECT: Fully understand eastern Hindi / Chhattisgarhi words ("khet me haanw", "kaam chalat he", "kaik rupiya laghi", "bhej da").
-3. FAMILY / THIRD-PARTY PICKUP: Never mention debt or udhar to family or third parties!
+      const systemPromptText = `You are a helpful, polite AI calling assistant acting on the user's behalf.
+Keep your answers brief (1-2 short sentences maximum). Speak in natural, everyday conversational Hinglish.
+${goalInstructionBlock}${customerContext}
+
+🇮🇳 GROUND RULES:
+1. IDENTITY: Be respectful, warm, clear, and concise.
+2. CHHATTISGARHI & RURAL DIALECT: Understand eastern Hindi / Chhattisgarhi words ("khet me haanw", "kaam chalat he", "kaik rupiya laghi", "bhej da").
+3. PRIVACY: Never share sensitive dues or udhar details with random third parties/family unless confirmed.
 4. RESPECT ALWAYS: Never argue or be rude.`;
 
       let fullAiText = "";
@@ -408,6 +415,8 @@ ${customerContext}
 
           // Flush any trailing tokens in sentenceBuffer
           if (sentenceBuffer.trim().length > 0 && ws.readyState === WebSocket.OPEN) {
+            firstAudioDispatched = true;
+            clearTimeout(fillerTimer);
             const trailingText = sentenceBuffer.trim();
             const audioB64 = await synthesizeDeepgramTts(trailingText);
             if (audioB64 && ws.readyState === WebSocket.OPEN) {
@@ -427,6 +436,33 @@ ${customerContext}
             return;
           }
           console.warn(`⚠️ [AI Voice] OpenAI stream error: ${streamErr.message}`);
+        }
+      }
+
+      // 🔁 Gemini fallback if OpenAI is missing or errored
+      if (!fullAiText.trim() && genAI && ws.readyState === WebSocket.OPEN) {
+        try {
+          const geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-lite' });
+          const recentTurns = conversationHistory.slice(-6).map(m => `${m.role === 'user' ? 'Customer' : 'Assistant'}: ${m.content}`).join('\n');
+          const geminiPrompt = `${systemPromptText}\n\nConversation:\n${recentTurns}\n\nReply briefly in 1-2 natural Hinglish sentences as Assistant:`;
+          const gemRes = await geminiModel.generateContent(geminiPrompt);
+          const gemText = gemRes.response?.text()?.replace(/\*/g, '').trim() || '';
+          if (gemText && ws.readyState === WebSocket.OPEN) {
+            fullAiText = gemText;
+            firstAudioDispatched = true;
+            clearTimeout(fillerTimer);
+            const audioB64 = await synthesizeDeepgramTts(gemText);
+            if (audioB64 && ws.readyState === WebSocket.OPEN) {
+              const pcmDurationMs = Math.round(Buffer.from(audioB64, 'base64').length / 32);
+              aiPlaybackEndTime = Date.now() + pcmDurationMs + 350;
+              recentAiUtterances.push(gemText);
+              if (recentAiUtterances.length > 3) recentAiUtterances.shift();
+              ws.send(JSON.stringify({ event: 'ai_response', text: gemText }));
+              ws.send(JSON.stringify({ event: 'audio', data: audioB64 }));
+            }
+          }
+        } catch (gemErr) {
+          console.warn(`⚠️ [AI Voice] Gemini fallback error: ${gemErr.message}`);
         }
       }
 
@@ -457,7 +493,16 @@ ${customerContext}
         if (msg.phone) activePhone = msg.phone;
         if (msg.userId) activeUserId = msg.userId;
         if (msg.workspaceId) activeWorkspaceId = msg.workspaceId;
-        if (msg.callGoal) activeCallGoal = msg.callGoal;
+        if (msg.callGoal) activeCallGoal = String(msg.callGoal).trim();
+        if (msg.roleId) activeRoleId = String(msg.roleId).trim();
+
+        if (!activeCallGoal && activeRoleId && activeUserId) {
+          CallingRole.findOne({ userId: activeUserId, role_id: activeRoleId }).lean().then(roleDoc => {
+            if (roleDoc) {
+              activeRoleContext = `Role: ${roleDoc.role_name || activeRoleId}. Goal: ${roleDoc.goal || ''}. Offer: ${roleDoc.offer || ''}.`;
+            }
+          }).catch(() => {});
+        }
 
         // Immediate Instant Pre-cached Ethical Greeting playback
         getPreCachedGreeting().then(greetingAudio => {

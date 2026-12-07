@@ -81,13 +81,19 @@ export default function AIVideoDashboard() {
     }
   };
 
-  // Handle Custom Image Upload
+  // Handle Custom Image Upload as Data URI (Replicate cloud cannot access local blob: URLs)
   const handleCustomImageUpload = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
-    const imageUrl = URL.createObjectURL(file);
-    setGeneratedAsset({ type: 'image', url: imageUrl });
-    toast.success("Custom image uploaded! You can now animate it.");
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setGeneratedAsset({ type: 'image', url: reader.result });
+        toast.success("Custom image uploaded! You can now animate it.");
+      }
+    };
+    reader.onerror = () => toast.error("Failed to read image file.");
+    reader.readAsDataURL(file);
   };
 
   // Real API Call for Image to Video Animation
@@ -102,16 +108,23 @@ export default function AIVideoDashboard() {
     toast.loading("Sending image to animation engine...", { id: 'anim-toast' });
 
     try {
-      // Backend returns a jobId
-      const { data } = await api.post('/video/animate-image', { imageUrl: generatedAsset.url, prompt });
-      
+      const isDataUri = String(generatedAsset.url || '').startsWith('data:');
+      const { data } = await api.post('/video/animate-image', {
+        imageUrl: isDataUri ? undefined : generatedAsset.url,
+        imageData: isDataUri ? generatedAsset.url : undefined,
+        prompt
+      });
+
       if (data.jobId) {
         toast.loading("AI is animating your video... This can take 2-3 minutes.", { id: 'anim-toast' });
         pollJobStatus(data.jobId, 'video');
       } else {
-        // Fallback for old API behavior
         setGeneratedAsset({ type: 'video', url: data.url });
-        toast.success("Video animated successfully!", { id: 'anim-toast' });
+        if (data.isMock) {
+          toast.error("Replicate API Token missing ya limit khatam! Sample video dikhaya ja raha hai.", { id: 'anim-toast', duration: 5000 });
+        } else {
+          toast.success("Video animated successfully!", { id: 'anim-toast' });
+        }
         setLoading(false);
       }
     } catch (error) {

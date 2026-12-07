@@ -3,13 +3,13 @@ const aiService = require('./aiService');
 const aiDesignService = require('./aiDesignService'); // ✅ NEW: Import the from-scratch design service
 const templateProvider = require('../providers/templateProvider'); // ✅ FIX: Correct path to the new providers directory
 const aiValidationService = require('./aiValidationService'); // ✅ NEW: Import the validation service
-const Replicate = require('replicate');
+const { getReplicateClient, extractReplicateUrl } = require('../utils/replicateHelper');
 
 const IMAGE_MODEL = 'bytedance/sdxl-lightning-4step:5599ed30703defd1d160a25a63321b4dec97101d98b4674bcc56e41f62f35637';
 
 const generateDesignImages = async (design) => {
-  if (!process.env.REPLICATE_API_TOKEN || !Array.isArray(design.layers)) return design;
-  const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
+  const replicate = getReplicateClient();
+  if (!replicate || !Array.isArray(design.layers)) return design;
 
   await Promise.all(design.layers.map(async layer => {
     if (layer.type !== 'image' || typeof layer.src !== 'string' || !layer.src.startsWith('AI_IMAGE_PROMPT:')) return;
@@ -18,7 +18,7 @@ const generateDesignImages = async (design) => {
         // ✅ NEW: Add more context to the image prompt for better results
         input: { prompt: `${layer.src.replace('AI_IMAGE_PROMPT:', '').trim()}, professional social-media design, high quality` }
       });
-      const imageUrl = Array.isArray(output) ? output[0] : output;
+      const imageUrl = extractReplicateUrl(output);
       if (imageUrl) {
         layer.src = imageUrl;
         layer.crossOrigin = 'anonymous';

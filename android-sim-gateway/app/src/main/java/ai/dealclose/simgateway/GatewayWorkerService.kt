@@ -1,5 +1,6 @@
 package ai.dealclose.simgateway
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,14 +8,18 @@ import android.app.Service
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,8 +39,45 @@ import java.util.concurrent.TimeUnit
 class GatewayWorkerService : Service() {
 
     private val CHANNEL_ID = "DealCloseSIMChannel"
-    private val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
     private var heartbeatTimer: Timer? = null
+    @Volatile
+    private var lastHandledCallId: String = ""
+
+    companion object {
+        private val ackClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).build()
+
+        fun notifyCallEndedAsync(context: Context) {
+            Thread {
+                try {
+                    val prefs = context.getSharedPreferences("DealClosePrefs", Context.MODE_PRIVATE)
+                    val host = prefs.getString("active_server_url", "https://dealcloseai.in") ?: "https://dealcloseai.in"
+                    val activeCallId = prefs.getString("active_remote_call_id", "") ?: ""
+                    if (activeCallId.isBlank()) return@Thread
+
+                    val deviceId = android.os.Build.MODEL + "_" + (
+                        android.provider.Settings.Secure.getString(
+                            context.contentResolver,
+                            android.provider.Settings.Secure.ANDROID_ID
+                        ) ?: "UNKNOWN_ID"
+                    )
+                    val body = JSONObject().apply {
+                        put("deviceId", deviceId)
+                        put("callId", activeCallId)
+                        put("status", "idle")
+                    }
+                    val req = Request.Builder()
+                        .url("$host/api/gateway/call-ack")
+                        .post(body.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    ackClient.newCall(req).execute().close()
+                    prefs.edit().remove("active_remote_call_id").apply()
+                } catch (e: Throwable) {
+                    Log.w("GatewayWorker", "notifyCallEndedAsync warning: ${e.message}")
+                }
+            }.start()
+        }
+    }
 
     // Multiple Candidate Server URLs for automatic network discovery
     private val candidateHosts = listOf(
@@ -158,11 +200,124 @@ class GatewayWorkerService : Service() {
                     val resp = client.newCall(req).execute()
                     val respStr = resp.body?.string() ?: ""
                     Log.d("GatewayWorker", "Heartbeat ACK: $respStr")
+
+                    if (resp.isSuccessful && respStr.isNotBlank()) {
+                        val json = JSONObject(respStr)
+                        val pendingCall = json.optJSONObject("pendingCall")
+                        if (pendingCall != null) {
+                            handlePendingRemoteCall(host, prefs, pendingCall)
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.w("GatewayWorker", "Heartbeat Ping Failed: ${e.message}")
                 }
             }
-        }, 8000, 45000) // Every 45 seconds
+        }, 3000, 5000) // Poll every 5 seconds for fast Remote SIM Dial dispatch
+    }
+
+    private fun handlePendingRemoteCall(
+        host: String,
+        prefs: android.content.SharedPreferences,
+        pendingCall: JSONObject
+    ) {
+        val callId = pendingCall.optString("callId", "")
+        val phoneNumber = pendingCall.optString("phoneNumber", "").trim()
+        val simSlot = pendingCall.optInt("simSlot", 1)
+        val roleId = pendingCall.optString("roleId", "")
+        val customGoal = pendingCall.optString("customGoal", "")
+        val userId = pendingCall.optString("userId", "")
+
+        if (phoneNumber.isEmpty()) return
+        if (callId.isNotEmpty() && callId == lastHandledCallId) return
+        lastHandledCallId = callId
+
+        // 1. Acknowledge immediately so next heartbeat never double-dials
+        try {
+            val deviceId = Build.MODEL + "_" + SettingsSecureId(this@GatewayWorkerService)
+            val ackBody = JSONObject().apply {
+                put("deviceId", deviceId)
+                put("callId", callId)
+                put("status", "connected")
+            }
+            val ackReq = Request.Builder()
+                .url("$host/api/gateway/call-ack")
+                .post(ackBody.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(ackReq).execute().close()
+        } catch (ackErr: Throwable) {
+            Log.w("GatewayWorker", "Call ACK error: ${ackErr.message}")
+        }
+
+        // 2. Store target context for AudioBridgeManager & DealCloseInCallService
+        prefs.edit()
+            .putString("active_remote_call_id", callId)
+            .putString("pending_call_phone", phoneNumber)
+            .putString("pending_call_role_id", roleId)
+            .putString("pending_call_goal", customGoal)
+            .putString("pending_call_user_id", userId)
+            .putLong("pending_call_ts", System.currentTimeMillis())
+            .apply()
+
+        // 3. Place cellular call on selected SIM slot
+        placeRemoteSimCall(phoneNumber, simSlot - 1)
+    }
+
+    private fun placeRemoteSimCall(phoneNumber: String, simSlotIndex: Int) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            Log.e("GatewayWorker", "❌ CALL_PHONE permission not granted. Cannot place remote call.")
+            return
+        }
+        val uri = Uri.fromParts("tel", phoneNumber, null)
+        try {
+            val telecomManager = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            if (telecomManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val extras = Bundle()
+                val accounts = telecomManager.callCapablePhoneAccounts
+                if (accounts.isNotEmpty()) {
+                    val chosenAccount = findPhoneAccountForSlot(telecomManager, accounts, simSlotIndex)
+                    if (chosenAccount != null) {
+                        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, chosenAccount)
+                    }
+                }
+                telecomManager.placeCall(uri, extras)
+                Log.d("GatewayWorker", "📞 Placed remote SIM call via TelecomManager to $phoneNumber (slot=$simSlotIndex)")
+                return
+            }
+        } catch (tErr: Throwable) {
+            Log.w("GatewayWorker", "TelecomManager.placeCall fallback to ACTION_CALL: ${tErr.message}")
+        }
+
+        try {
+            val callIntent = Intent(Intent.ACTION_CALL, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(callIntent)
+            Log.d("GatewayWorker", "📞 Placed remote SIM call via ACTION_CALL to $phoneNumber")
+        } catch (e: Throwable) {
+            Log.e("GatewayWorker", "❌ Failed to place ACTION_CALL: ${e.message}")
+        }
+    }
+
+    private fun findPhoneAccountForSlot(
+        telecomManager: TelecomManager,
+        accounts: List<android.telecom.PhoneAccountHandle>,
+        slotIndex: Int
+    ): android.telecom.PhoneAccountHandle? {
+        if (slotIndex < 0 || accounts.isEmpty()) return accounts.firstOrNull()
+        try {
+            val subManager = getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            val subList = subManager?.activeSubscriptionInfoList
+            val targetSub = subList?.firstOrNull { it.simSlotIndex == slotIndex }
+            if (targetSub != null) {
+                val subIdStr = targetSub.subscriptionId.toString()
+                val iccId = targetSub.iccId ?: ""
+                val matched = accounts.firstOrNull { acc ->
+                    acc.id.contains(subIdStr) || (iccId.isNotEmpty() && acc.id.contains(iccId))
+                }
+                if (matched != null) return matched
+            }
+        } catch (ignored: Throwable) {}
+        return accounts.getOrNull(slotIndex) ?: accounts.firstOrNull()
     }
 
     private fun isDefaultDialer(): Boolean {

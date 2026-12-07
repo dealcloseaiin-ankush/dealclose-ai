@@ -13,7 +13,9 @@ import {
   Smartphone,
   Square,
   Store,
-  Battery
+  Battery,
+  Mic,
+  MicOff
 } from 'lucide-react';
 import api from '../services/api';
 import toast from 'react-hot-toast';
@@ -21,6 +23,8 @@ import { useAuth } from '../hooks/useAuth';
 import useWorkspaceStore from '../store/workspaceStore';
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
+import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
+import { useVoiceInput } from '../utils/useVoiceInput';
 import {
   saveOfflineSnapshot,
   loadOfflineSnapshot,
@@ -386,8 +390,13 @@ export default function MobileDashboard() {
   const [isCallingLaunching, setIsCallingLaunching] = useState(false);
   const [callingProgressState, setCallingProgressState] = useState(null);
   const [testDialNumber, setTestDialNumber] = useState('');
+  const [testDialGoal, setTestDialGoal] = useState('');
   const [testSimSlot, setTestSimSlot] = useState(1);
   const [isTestDialing, setIsTestDialing] = useState(false);
+  const [showPhoneContactsModal, setShowPhoneContactsModal] = useState(false);
+  const { isListening: isDialVoiceListening, startListening: startDialVoiceInput } = useVoiceInput((spoken) => {
+    setTestDialGoal((prev) => (prev ? `${prev} ${spoken}` : spoken));
+  });
   const [nativeDefaultDialer, setNativeDefaultDialer] = useState(() => {
     try {
       return (typeof window !== 'undefined' && window.AndroidBridge?.isDefaultDialer?.()) || false;
@@ -5410,38 +5419,62 @@ export default function MobileDashboard() {
                     </button>
                   </div>
 
-                  {/* Number Input & Dial Action */}
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="tel"
-                      placeholder="Enter mobile number (+91...)"
-                      value={testDialNumber}
-                      onChange={(e) => setTestDialNumber(e.target.value)}
-                      className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500 font-mono"
-                    />
-                    <button
-                      type="button"
-                      disabled={isTestDialing || !testDialNumber.trim()}
-                      onClick={async () => {
-                        setIsTestDialing(true);
-                        try {
-                          const res = await api.post('/gateway/remote-dial', {
-                            phone: testDialNumber.trim(),
-                            simSlot: testSimSlot,
-                            roleId: selectedCallingScript
-                          });
-                          alert(res.data?.message || `Calling command sent to SIM ${testSimSlot}! 🚀`);
-                        } catch (err) {
-                          alert(err.response?.data?.message || 'Remote dial dispatched to paired phone!');
-                        } finally {
-                          setIsTestDialing(false);
-                        }
-                      }}
-                      className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-1.5 disabled:opacity-40"
-                    >
-                      <PhoneCall size={13} />
-                      <span>{isTestDialing ? 'Dialing...' : 'Dial Now 🚀'}</span>
-                    </button>
+                  {/* Number Input, Bolkar/Likhkar Custom Target & Dial Action */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Bolkar ya likhkar call target dein (e.g. Plumber se rate poocho ya delivery pucho)"
+                        value={testDialGoal}
+                        onChange={(e) => setTestDialGoal(e.target.value)}
+                        className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-1.5 text-[11px] text-white outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={startDialVoiceInput}
+                        title="Bolkar target daalein"
+                        className={`p-2 rounded-xl border text-xs transition-all ${
+                          isDialVoiceListening
+                            ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                            : 'bg-[#181824] border-gray-700 text-emerald-400 hover:text-white'
+                        }`}
+                      >
+                        {isDialVoiceListening ? <MicOff size={14} /> : <Mic size={14} />}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="tel"
+                        placeholder="Enter mobile number (+91...)"
+                        value={testDialNumber}
+                        onChange={(e) => setTestDialNumber(e.target.value)}
+                        className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={isTestDialing || !testDialNumber.trim()}
+                        onClick={async () => {
+                          setIsTestDialing(true);
+                          try {
+                            const res = await api.post('/gateway/remote-dial', {
+                              phone: testDialNumber.trim(),
+                              simSlot: testSimSlot,
+                              roleId: selectedCallingScript,
+                              customGoal: testDialGoal.trim()
+                            });
+                            alert(res.data?.message || `Calling command sent to SIM ${testSimSlot}! 🚀`);
+                          } catch (err) {
+                            alert(err.response?.data?.message || 'Remote dial failed!');
+                          } finally {
+                            setIsTestDialing(false);
+                          }
+                        }}
+                        className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <PhoneCall size={13} />
+                        <span>{isTestDialing ? 'Dialing...' : 'Dial Now 🚀'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -7057,38 +7090,70 @@ export default function MobileDashboard() {
                   <p className="text-[11px] text-gray-400">
                     Apna number daal kar test karein ki SIM se call kaise connect hoti hai:
                   </p>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="tel"
-                      placeholder="Enter mobile number (+91...)"
-                      value={testDialNumber}
-                      onChange={(e) => setTestDialNumber(e.target.value)}
-                      className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500 font-mono"
-                    />
-                    <button
-                      type="button"
-                      disabled={isTestDialing || !testDialNumber.trim()}
-                      onClick={async () => {
-                        setIsTestDialing(true);
-                        try {
-                          const res = await api.post('/gateway/remote-dial', {
-                            phone: testDialNumber.trim(),
-                            simSlot: nativeSimSlot === -1 ? 1 : nativeSimSlot + 1,
-                            roleId: selectedCallingScript
-                          });
-                          alert(res.data?.message || 'Remote dial command sent to phone SIM! 🚀');
-                        } catch (err) {
-                          alert(err.response?.data?.message || 'Remote dial dispatched to paired phone!');
-                        } finally {
-                          setIsTestDialing(false);
-                        }
-                      }}
-                      className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-1.5 disabled:opacity-40"
-                    >
-                      <PhoneCall size={13} />
-                      <span>{isTestDialing ? 'Dialing...' : 'Dial Now 🚀'}</span>
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Bolkar ya likhkar call target dein (business ya personal)"
+                        value={testDialGoal}
+                        onChange={(e) => setTestDialGoal(e.target.value)}
+                        className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-1.5 text-[11px] text-white outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={startDialVoiceInput}
+                        title="Bolkar target daalein"
+                        className={`p-2 rounded-xl border text-xs transition-all ${
+                          isDialVoiceListening
+                            ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                            : 'bg-[#181824] border-gray-700 text-emerald-400 hover:text-white'
+                        }`}
+                      >
+                        {isDialVoiceListening ? <MicOff size={14} /> : <Mic size={14} />}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="tel"
+                        placeholder="Enter mobile number (+91...)"
+                        value={testDialNumber}
+                        onChange={(e) => setTestDialNumber(e.target.value)}
+                        className="flex-1 bg-black/60 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={isTestDialing || !testDialNumber.trim()}
+                        onClick={async () => {
+                          setIsTestDialing(true);
+                          try {
+                            const res = await api.post('/gateway/remote-dial', {
+                              phone: testDialNumber.trim(),
+                              simSlot: nativeSimSlot === -1 ? 1 : nativeSimSlot + 1,
+                              roleId: selectedCallingScript,
+                              customGoal: testDialGoal.trim()
+                            });
+                            alert(res.data?.message || 'Remote dial command sent to phone SIM! 🚀');
+                          } catch (err) {
+                            alert(err.response?.data?.message || 'Remote dial failed!');
+                          } finally {
+                            setIsTestDialing(false);
+                          }
+                        }}
+                        className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <PhoneCall size={13} />
+                        <span>{isTestDialing ? 'Dialing...' : 'Dial Now 🚀'}</span>
+                      </button>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPhoneContactsModal(true)}
+                    className="w-full py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-bold rounded-xl text-[11px] flex items-center justify-center gap-1.5"
+                  >
+                    <Users size={13} />
+                    <span>Phone Contacts Se Painter / Plumber / Mistri CRM Me Bhejein</span>
+                  </button>
                 </div>
 
                 {/* 6. Full Web Calls CRM & Spare Phone Pairing Link */}
@@ -9211,6 +9276,11 @@ export default function MobileDashboard() {
         </button>
 
       </nav>
+
+      <PhoneContactsImportModal
+        isOpen={showPhoneContactsModal}
+        onClose={() => setShowPhoneContactsModal(false)}
+      />
 
     </div>
   );

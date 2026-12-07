@@ -3,8 +3,8 @@ const GeneratedPost = require('../models/GeneratedPostModel.js');
 const User = require('../models/userModel');
 const instagramService = require('../services/instagramService');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const Replicate = require('replicate'); // 🚀 NEW: For AI Image Generation
 const OpenAI = require('openai');
+const { getReplicateClient, extractReplicateUrl } = require('../utils/replicateHelper');
 
 // 🌊 DEALCLOSE AI ULTRA COST-EFFECTIVE MODELS FOR AUTOMARKETER
 const MODELS = {
@@ -13,10 +13,8 @@ const MODELS = {
   GEMINI_2_0_FLASH: 'gemini-2.0-flash',      // Priority 3: Google Gemini 2.0 Flash
 };
 
-// 🚀 NEW: Replicate client for image generation
-const replicate = new Replicate({
-  auth: process.env.REPLICATE_API_TOKEN,
-});
+// Helper getter avoids crashing or calling Replicate with placeholder token
+const getReplicate = () => getReplicateClient();
 
 // @desc    Get all pending & approved posts
 // @route   GET /api/automarketer/posts
@@ -116,14 +114,22 @@ exports.generatePost = async (req, res) => {
     const postContent = JSON.parse(rawAiResponse.replace(/```json|```/g, '').trim());
 
     // 🚀 NEW: Generate images for each page using Replicate
+    const replicate = getReplicate();
     const mediaPromises = postContent.pages.map(page => {
+      if (!replicate) {
+        return Promise.resolve({
+          type: 'image',
+          url: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=800&q=80',
+          textOverlay: page.textOverlay || ''
+        });
+      }
       console.log(`[Auto-Marketer] 🖼️ Generating image for prompt: "${page.imagePrompt}"`);
       return replicate.run(
         "bytedance/sdxl-lightning-4step:5599ed30703defd1d160a25a63321b4dec97101d98b4674bcc56e41f62f35637",
         { input: { prompt: page.imagePrompt } }
       ).then(output => ({
         type: 'image',
-        url: Array.isArray(output) ? output[0] : output,
+        url: extractReplicateUrl(output) || 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=800&q=80',
         textOverlay: page.textOverlay || ''
       })).catch(err => {
         console.error(`[Auto-Marketer] Image generation failed for a page:`, err.message);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
-  Phone, PhoneOff, Mic, PlayCircle, History, Bot, Volume2, Database,
+  Phone, PhoneOff, Mic, MicOff, PlayCircle, History, Bot, Volume2, Database,
   FileText, Clock, Radio, Smartphone, Zap, Calendar, User, CheckCircle2,
   AlertTriangle, RefreshCw, X, ArrowRight, ArrowLeft, MessageSquare, ChevronRight,
   Plus, Check, Sparkles, Filter, Layers, PhoneCall, Shield, Search,
@@ -18,6 +18,8 @@ import useWorkspaceStore from '../store/workspaceStore';
 import { DndContext, closestCorners, PointerSensor, KeyboardSensor, useSensor, useSensors, useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
+import { useVoiceInput } from '../utils/useVoiceInput';
 
 const BUCKET_DEFINITIONS = [
   { id: 'fresh_pool', title: '🟢 Fresh Pool (Uncalled)', color: 'border-emerald-500', desc: 'Raw untouched leads waiting to be called' },
@@ -251,6 +253,11 @@ function SortableLeadCard({ lead, onCall, onLogCall, onAiCall, isSelected, onTog
           <FileText size={13} />
         </button>
       </div>
+      <PhoneContactsImportModal
+        isOpen={showPhoneContactsModal}
+        onClose={() => setShowPhoneContactsModal(false)}
+        onImported={fetchGatewayData}
+      />
     </div>
   );
 }
@@ -297,6 +304,11 @@ function CallingBucketColumn({ bucketDef, leads, onCall, onLogCall, onAiCall, se
           )}
         </SortableContext>
       </div>
+      <PhoneContactsImportModal
+        isOpen={showPhoneContactsModal}
+        onClose={() => setShowPhoneContactsModal(false)}
+        onImported={fetchGatewayData}
+      />
     </div>
   );
 }
@@ -440,7 +452,15 @@ export default function Calls() {
   const [showPairingModal, setShowPairingModal] = useState(false);
   const [testDialPhone, setTestDialPhone] = useState('');
   const [testDialRole, setTestDialRole] = useState('plumber');
+  const [testDialGoal, setTestDialGoal] = useState('');
+  const [showPhoneContactsModal, setShowPhoneContactsModal] = useState(false);
   const [dispatchingCall, setDispatchingCall] = useState(false);
+  const { isListening: isDialVoiceListening, startListening: startDialVoiceInput } = useVoiceInput((spoken) => {
+    setTestDialGoal((prev) => (prev ? `${prev} ${spoken}` : spoken));
+  });
+  const { isListening: isRoleVoiceListening, startListening: startRoleVoiceInput } = useVoiceInput((spoken) => {
+    setRoleFormData((prev) => ({ ...prev, goal: prev.goal ? `${prev.goal} ${spoken}` : spoken }));
+  });
   const [nativeDefaultDialer, setNativeDefaultDialer] = useState(() => {
     try {
       return (typeof window !== 'undefined' && window.AndroidBridge?.isDefaultDialer?.()) || false;
@@ -908,7 +928,8 @@ export default function Calls() {
     try {
       const res = await api.post('/gateway/remote-dial', {
         phone,
-        roleId: roleId || testDialRole
+        roleId: roleId || testDialRole,
+        customGoal: testDialGoal.trim()
       });
       toast.success(res.data.message || 'Remote SIM call triggered at home!');
       fetchGatewayData();
@@ -1850,6 +1871,12 @@ export default function Calls() {
 
             <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
               <button
+                onClick={() => setShowPhoneContactsModal(true)}
+                className="px-3 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+              >
+                <Users size={14} /> <span>📱 Phone Contacts (AI Filter)</span>
+              </button>
+              <button
                 onClick={() => setShowDiaryModal(true)}
                 className="px-3 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
               >
@@ -2106,8 +2133,29 @@ export default function Calls() {
               <PhoneCall size={15} className="text-emerald-400" /> Remote SIM Calling Tester (Office to Home)
             </h3>
             <p className="text-xs text-gray-400">
-              Yahan se koi bhi number daal kar test karein. Command turant ghar ke phone par jayegi aur aapke Jio SIM se call connect hogi.
+              Yahan number daalein aur zaroori ho to bolkar ya likhkar koi bhi target (business ya personal) dein — ghar ke SIM se live AI call jayegi.
             </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                placeholder="Bolkar ya likhkar target dein (e.g. Painter se kal site par aane ka confirm karo)"
+                value={testDialGoal}
+                onChange={(e) => setTestDialGoal(e.target.value)}
+                className="flex-1 bg-[#181822] border border-gray-700 text-white rounded-xl px-3 py-2 text-xs outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={startDialVoiceInput}
+                title="Bolkar target daalein"
+                className={`p-2 rounded-xl border text-xs transition-all ${
+                  isDialVoiceListening
+                    ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                    : 'bg-[#181822] border-gray-700 text-emerald-400 hover:text-white'
+                }`}
+              >
+                {isDialVoiceListening ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+            </div>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
                 type="text"
@@ -2408,9 +2456,22 @@ export default function Calls() {
               </div>
 
               <div>
-                <label className="block text-gray-300 font-bold mb-1">
-                  🎯 Goal / AI ka Maksaad (Call me kya poochna hai):
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-gray-300 font-bold">
+                    🎯 Goal / AI ka Maksaad (Call me kya poochna hai):
+                  </label>
+                  <button
+                    type="button"
+                    onClick={startRoleVoiceInput}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 border ${
+                      isRoleVoiceListening
+                        ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                        : 'bg-[#181824] border-gray-700 text-emerald-400 hover:text-white'
+                    }`}
+                  >
+                    {isRoleVoiceListening ? <MicOff size={11} /> : <Mic size={11} />} Bolkar Likhein
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   required
@@ -3554,6 +3615,11 @@ export default function Calls() {
           </div>
         </div>
       )}
+      <PhoneContactsImportModal
+        isOpen={showPhoneContactsModal}
+        onClose={() => setShowPhoneContactsModal(false)}
+        onImported={fetchGatewayData}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ const {
   generatePairingCode,
   registerDevice,
   deviceHeartbeat,
+  acknowledgeCallStatus,
   getUserDevices,
   dispatchRemoteCall,
   toggleDeviceActive,
@@ -13,6 +14,7 @@ const {
   deleteCallingRole,
   getCallingContacts,
   importCallingContacts,
+  aiFilterPhoneContacts,
   updateCallingContact,
   recordContactPurchase,
   getCallingAnalytics,
@@ -26,7 +28,8 @@ const { protect } = require('../middleware/authMiddleware');
 // 📱 Android SIM Gateway Device Pairing & Heartbeat
 router.post('/generate-code', protect, generatePairingCode);
 router.post('/register', registerDevice); // Called by phone APK with pairing code
-router.post('/heartbeat', deviceHeartbeat); // Called by phone APK every 30s
+router.post('/heartbeat', deviceHeartbeat); // Called by phone APK to ping & fetch pending dial commands
+router.post('/call-ack', acknowledgeCallStatus); // Called by phone APK when call starts/ends
 router.get('/devices', protect, getUserDevices);
 router.post('/remote-dial', protect, dispatchRemoteCall);
 router.post('/devices/:deviceId/toggle', protect, toggleDeviceActive); // Pause/Resume remote calling
@@ -40,6 +43,7 @@ router.delete('/roles/:roleId', protect, deleteCallingRole);
 // 👥 Contacts, Notes & Purchase Billing
 router.get('/contacts', protect, getCallingContacts);
 router.post('/contacts/import', protect, importCallingContacts);
+router.post('/ai-filter-contacts', protect, aiFilterPhoneContacts);
 router.put('/contacts/:contactId', protect, updateCallingContact); // Update Nature Note, Tatkal Note, Balance
 router.post('/contacts/:contactId/purchase', protect, recordContactPurchase); // Record Material Billing after call
 router.get('/analytics', protect, getCallingAnalytics); // ROI & Business Growth Stats

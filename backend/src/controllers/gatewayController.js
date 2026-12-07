@@ -151,7 +151,67 @@ exports.deviceHeartbeat = async (req, res) => {
     device.lastPingAt = new Date();
     await device.save();
 
-    res.status(200).json({ success: true, message: 'Heartbeat acknowledged', status: device.currentCall?.status || 'idle' });
+    const hasPendingDial =
+      device.isActive !== false &&
+      device.currentCall &&
+      device.currentCall.status === 'dialing' &&
+      Boolean(device.currentCall.phoneNumber);
+
+    const pendingCall = hasPendingDial
+      ? {
+          callId: device.currentCall.callId || `CALL_${Date.now()}`,
+          contactId: device.currentCall.contactId || 'MANUAL_TEST',
+          phoneNumber: device.currentCall.phoneNumber,
+          roleId: device.currentCall.roleId || 'general',
+          customGoal: device.currentCall.customGoal || '',
+          simSlot: device.currentCall.simSlot || 1,
+          userId: String(device.userId)
+        }
+      : null;
+
+    res.status(200).json({
+      success: true,
+      message: 'Heartbeat acknowledged',
+      status: device.currentCall?.status || 'idle',
+      pendingCall
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// 📞 3B. CALL ACKNOWLEDGEMENT FROM PHONE APK (Prevents double-dialing & resets idle state)
+exports.acknowledgeCallStatus = async (req, res) => {
+  try {
+    const { deviceId, callId, status } = req.body;
+    if (!deviceId) return res.status(400).json({ success: false, message: 'deviceId is required' });
+
+    const device = await GatewayDevice.findOne({ deviceId });
+    if (!device) return res.status(404).json({ success: false, message: 'Device not found' });
+
+    const nextStatus = ['idle', 'dialing', 'connected', 'ended'].includes(status) ? status : 'connected';
+    if (!callId || !device.currentCall?.callId || device.currentCall.callId === callId) {
+      if (nextStatus === 'idle' || nextStatus === 'ended') {
+        device.currentCall = {
+          callId: '',
+          contactId: '',
+          phoneNumber: '',
+          roleId: '',
+          customGoal: '',
+          simSlot: 1,
+          startedAt: null,
+          status: 'idle'
+        };
+      } else {
+        device.currentCall = device.currentCall || {};
+        device.currentCall.status = nextStatus;
+      }
+      device.lastPingAt = new Date();
+      device.isOnline = true;
+      await device.save();
+    }
+
+    res.status(200).json({ success: true, status: device.currentCall?.status || 'idle' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -185,7 +245,7 @@ exports.getUserDevices = async (req, res) => {
 exports.dispatchRemoteCall = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { contactId, phone, roleId } = req.body;
+    const { contactId, phone, roleId, customGoal } = req.body;
 
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
 
@@ -208,14 +268,21 @@ exports.dispatchRemoteCall = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
-    const activeRole = await CallingRole.findOne({ userId, role_id: roleId || contact?.role_id || 'plumber' });
+    const activeRole = roleId || contact?.role_id
+      ? await CallingRole.findOne({ userId, role_id: roleId || contact?.role_id })
+      : null;
 
-    // Mark device busy
+    const cleanGoal = String(customGoal || '').trim();
+    const callId = `CALL_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+    // Mark device busy with dial payload for APK heartbeat pickup
     device.currentCall = {
+      callId,
       contactId: contactId || 'MANUAL_TEST',
-      phoneNumber: targetPhone,
-      roleId: activeRole?.role_id || 'general',
-      simSlot: req.body.simSlot ? parseInt(req.body.simSlot) : 1,
+      phoneNumber: String(targetPhone).trim(),
+      roleId: activeRole?.role_id || roleId || 'general',
+      customGoal: cleanGoal,
+      simSlot: req.body.simSlot ? parseInt(req.body.simSlot, 10) : 1,
       startedAt: new Date(),
       status: 'dialing'
     };
@@ -223,9 +290,11 @@ exports.dispatchRemoteCall = async (req, res) => {
 
     res.status(200).json({
       success: true,
+      callId,
       message: `Remote command dispatched to ${device.deviceName}! SIM call starting on ${targetPhone}...`,
       targetPhone,
-      role: activeRole?.role_name || 'General Wholesale',
+      role: cleanGoal ? 'Custom Ad-Hoc Target' : (activeRole?.role_name || 'General Call'),
+      customGoal: cleanGoal,
       device: device.deviceName
     });
   } catch (err) {
@@ -466,6 +535,101 @@ exports.importCallingContacts = async (req, res) => {
       summary: { created, updated }
     });
   } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// 🤖 8B. AI SMART PHONEBOOK FILTER (Finds Painters, Plumbers, Nal Mistris, Thekedars, Electricians, etc.)
+exports.aiFilterPhoneContacts = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+
+    const { contacts = [], customKeywords = '' } = req.body;
+    if (!Array.isArray(contacts) || contacts.length === 0) {
+      return res.status(400).json({ success: false, message: 'Contacts array is required' });
+    }
+
+    const TRADE_RULES = [
+      { role_id: 'plumber', label: 'Plumber / Nal Mistri', regex: /\b(plumber|nal|mistri|mishtri|pipe|sanitary|boring|motor|tank|fit+er|plumb)\b/i },
+      { role_id: 'painter', label: 'Painter / Putty', regex: /\b(painter|paint|rang|putty|patti|polish|pop|distemper|asian)\b/i },
+      { role_id: 'thekedar', label: 'Thekedar / Contractor', regex: /\b(thekedar|theka|contractor|builder|site|civil|rajmistri|mason|cont)\b/i },
+      { role_id: 'electrician', label: 'Electrician / Bijli', regex: /\b(electrician|electric|bijli|wire|light|switch|ac\b|wiring)\b/i },
+      { role_id: 'carpenter', label: 'Carpenter / Wood', regex: /\b(carpenter|badhai|furniture|ply|wood|khat|darwaja)\b/i },
+      { role_id: 'wholesale', label: 'Shop / Wholesale / Dealer', regex: /\b(hardware|traders|store|dukaan|shop|mart|agency|enterprise|tiles|marble)\b/i }
+    ];
+
+    const extraKeywords = String(customKeywords || '')
+      .split(',')
+      .map(k => k.trim().toLowerCase())
+      .filter(Boolean);
+
+    // Deduplicate and classify deterministically first (fast & offline-safe)
+    const seenPhones = new Set();
+    const normalized = [];
+
+    for (const raw of contacts.slice(0, 1500)) {
+      const name = String(raw.name || '').trim();
+      const digits = String(raw.phone || raw.phoneNumber || '').replace(/\D/g, '');
+      const cleanPhone = digits.length >= 10 ? digits.slice(-10) : '';
+      if (!cleanPhone || seenPhones.has(cleanPhone)) continue;
+      seenPhones.add(cleanPhone);
+
+      const lowerName = name.toLowerCase();
+      let matchedRule = TRADE_RULES.find(r => r.regex.test(name));
+      const matchedExtra = extraKeywords.find(kw => lowerName.includes(kw));
+
+      normalized.push({
+        name: name || `Contact ${cleanPhone.slice(-4)}`,
+        phone: cleanPhone,
+        role_id: matchedRule ? matchedRule.role_id : (matchedExtra ? 'customer' : 'customer'),
+        roleLabel: matchedRule ? matchedRule.label : (matchedExtra ? `Custom: ${matchedExtra}` : 'Other Contact'),
+        isTradeMatch: Boolean(matchedRule || matchedExtra)
+      });
+    }
+
+    // Optional AI enrichment for remaining unmatched contacts when Gemini key is available (top 80 ambiguous names)
+    const unmatchedSample = normalized.filter(c => !c.isTradeMatch && c.name && !/^Contact \d+$/.test(c.name)).slice(0, 80);
+    if (process.env.GEMINI_API_KEY && unmatchedSample.length > 0) {
+      try {
+        const { GoogleGenerativeAI } = require('@google/generative-ai');
+        const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+        const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
+        const prompt = `Classify these Indian phonebook contact names. Identify ONLY contacts whose name suggests a trade/service worker or business lead (plumber, painter, thekedar, electrician, carpenter, wholesale${extraKeywords.length ? ', ' + extraKeywords.join(', ') : ''}).
+Return ONLY a JSON array of matching objects: [{"phone":"...","role_id":"plumber|painter|thekedar|electrician|carpenter|wholesale","label":"..."}]. If none match, return [].
+Names:
+${unmatchedSample.map(c => `${c.phone}: ${c.name}`).join('\n')}`;
+
+        const aiResult = await model.generateContent(prompt);
+        const rawText = aiResult.response.text().replace(/```json|```/gi, '').trim();
+        const aiMatches = JSON.parse(rawText);
+        if (Array.isArray(aiMatches)) {
+          const matchMap = new Map(aiMatches.map(m => [String(m.phone || '').slice(-10), m]));
+          normalized.forEach(item => {
+            const aiHit = matchMap.get(item.phone);
+            if (aiHit && aiHit.role_id) {
+              item.role_id = String(aiHit.role_id).toLowerCase();
+              item.roleLabel = aiHit.label || item.role_id;
+              item.isTradeMatch = true;
+            }
+          });
+        }
+      } catch (aiErr) {
+        console.warn('[AI Contact Filter] AI pass skipped, keyword matches returned:', aiErr.message);
+      }
+    }
+
+    // Trade matches first, then alphabetical
+    normalized.sort((a, b) => Number(b.isTradeMatch) - Number(a.isTradeMatch) || a.name.localeCompare(b.name));
+
+    res.status(200).json({
+      success: true,
+      totalScanned: normalized.length,
+      matchedCount: normalized.filter(c => c.isTradeMatch).length,
+      contacts: normalized
+    });
+  } catch (err) {
+    console.error('AI Filter Phone Contacts Error:', err);
     res.status(500).json({ success: false, message: err.message });
   }
 };

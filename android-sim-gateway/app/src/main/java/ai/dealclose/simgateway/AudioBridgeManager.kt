@@ -100,11 +100,26 @@ object AudioBridgeManager {
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 Log.d(TAG, "✅ [WebSocket] Connected to DealClose Voice Server!")
+                val prefs = context.getSharedPreferences("DealClosePrefs", Context.MODE_PRIVATE)
+                val pendingPhone = prefs.getString("pending_call_phone", "") ?: ""
+                val pendingGoal = prefs.getString("pending_call_goal", "") ?: ""
+                val pendingRoleId = prefs.getString("pending_call_role_id", "") ?: ""
+                val pendingUserId = prefs.getString("pending_call_user_id", "") ?: ""
+                val pendingTs = prefs.getLong("pending_call_ts", 0L)
+                val isRecentRemote = (System.currentTimeMillis() - pendingTs) < 180_000L
+
                 val startMsg = JSONObject().apply {
                     put("event", "start")
                     put("timestamp", System.currentTimeMillis())
                     if (!callerPhone.isNullOrBlank()) {
                         put("phone", callerPhone)
+                    } else if (isRecentRemote && pendingPhone.isNotBlank()) {
+                        put("phone", pendingPhone)
+                    }
+                    if (isRecentRemote) {
+                        if (pendingGoal.isNotBlank()) put("callGoal", pendingGoal)
+                        if (pendingRoleId.isNotBlank()) put("roleId", pendingRoleId)
+                        if (pendingUserId.isNotBlank()) put("userId", pendingUserId)
                     }
                 }
                 ws.send(startMsg.toString())
@@ -271,7 +286,7 @@ object AudioBridgeManager {
         }
     }
 
-    fun stopAudioBridge() {
+    fun stopAudioBridge(context: Context? = null) {
         isRecording = false
         aiPlaybackEndTime = 0L
         try {
@@ -283,6 +298,14 @@ object AudioBridgeManager {
             audioTrack = null
             webSocket?.close(1000, "Call Ended")
             webSocket = null
+            if (context != null) {
+                val prefs = context.getSharedPreferences("DealClosePrefs", Context.MODE_PRIVATE)
+                prefs.edit()
+                    .remove("pending_call_goal")
+                    .remove("pending_call_role_id")
+                    .remove("pending_call_phone")
+                    .apply()
+            }
             Log.d(TAG, "⏹️ Audio Bridge Stopped Cleanly.")
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping bridge", e)

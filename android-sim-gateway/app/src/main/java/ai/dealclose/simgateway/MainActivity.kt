@@ -16,6 +16,8 @@ import android.os.Environment
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.ContactsContract
+import android.speech.RecognizerIntent
 import android.telecom.TelecomManager
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -28,6 +30,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 🚀 DEALCLOSE AI - LUXURY NATIVE BUSINESS APPLICATION (v1.7.0)
@@ -44,6 +48,8 @@ class MainActivity : AppCompatActivity() {
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private val FILE_CHOOSER_RESULT_CODE = 1002
+    private val VOICE_RECOGNITION_RESULT_CODE = 1004
+    private val CONTACTS_PERMISSION_REQUEST_CODE = 1005
 
     private lateinit var webViewApp: WebView
     private lateinit var loadingProgress: ProgressBar
@@ -84,7 +90,8 @@ class MainActivity : AppCompatActivity() {
     private fun checkAndRequestVoicePermissions() {
         val permissions = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.CALL_PHONE
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             permissions.add(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -201,6 +208,25 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                runOnUiThread {
+                    try {
+                        val audioResources = request?.resources?.filter {
+                            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                        }?.toTypedArray()
+                        if (audioResources != null && audioResources.isNotEmpty() &&
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            request.grant(audioResources)
+                        } else {
+                            request?.deny()
+                        }
+                    } catch (e: Throwable) {
+                        request?.deny()
+                    }
+                }
+            }
+
             // Support camera and gallery uploads for product studio & video polisher
             override fun onShowFileChooser(
                 webView: WebView?,
@@ -309,6 +335,26 @@ class MainActivity : AppCompatActivity() {
                 } else null
                 fileUploadCallback?.onReceiveValue(results)
                 fileUploadCallback = null
+            }
+        } else if (requestCode == VOICE_RECOGNITION_RESULT_CODE) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val spokenText = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: ""
+                if (spokenText.isNotBlank()) {
+                    val quoted = JSONObject.quote(spokenText)
+                    webViewApp.post {
+                        webViewApp.evaluateJavascript("window.__onNativeVoiceResult && window.__onNativeVoiceResult($quoted);", null)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CONTACTS_PERMISSION_REQUEST_CODE) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            webViewApp.post {
+                webViewApp.evaluateJavascript("window.__onContactsPermissionResult && window.__onContactsPermissionResult($granted);", null)
             }
         }
     }
@@ -483,6 +529,85 @@ class MainActivity : AppCompatActivity() {
                 prefs.getString("pairing_code", "") ?: ""
             } catch (e: Throwable) {
                 ""
+            }
+        }
+
+        @JavascriptInterface
+        fun startVoiceRecognition() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Apna target ya command boliye...")
+                    }
+                    (context as? Activity)?.startActivityForResult(intent, VOICE_RECOGNITION_RESULT_CODE)
+                } catch (e: Throwable) {
+                    Toast.makeText(context, "Voice input device par available nahi hai", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun hasContactsPermission(): Boolean {
+            return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        }
+
+        @JavascriptInterface
+        fun requestContactsPermission() {
+            runOnUiThread {
+                val act = context as? Activity ?: return@runOnUiThread
+                ActivityCompat.requestPermissions(
+                    act,
+                    arrayOf(Manifest.permission.READ_CONTACTS),
+                    CONTACTS_PERMISSION_REQUEST_CODE
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun getPhoneContactsJson(): String {
+            return try {
+                if (!hasContactsPermission()) {
+                    return JSONObject().apply { put("needsPermission", true) }.toString()
+                }
+                val list = JSONArray()
+                val seen = HashSet<String>()
+                val cursor = context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                    ),
+                    null,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                )
+                cursor?.use { c ->
+                    val nameIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (c.moveToNext() && list.length() < 1500) {
+                        val name = if (nameIdx >= 0) (c.getString(nameIdx) ?: "").trim() else ""
+                        val rawNum = if (numIdx >= 0) (c.getString(numIdx) ?: "").trim() else ""
+                        val digits = rawNum.filter { it.isDigit() }
+                        val clean10 = if (digits.length >= 10) digits.takeLast(10) else continue
+                        if (seen.add(clean10)) {
+                            list.put(JSONObject().apply {
+                                put("name", name)
+                                put("phone", clean10)
+                            })
+                        }
+                    }
+                }
+                JSONObject().apply {
+                    put("success", true)
+                    put("contacts", list)
+                }.toString()
+            } catch (e: Throwable) {
+                JSONObject().apply {
+                    put("success", false)
+                    put("error", e.message ?: "Contacts read error")
+                }.toString()
             }
         }
     }

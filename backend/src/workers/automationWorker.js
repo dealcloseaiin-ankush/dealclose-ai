@@ -436,21 +436,21 @@ if (isRedisAvailable) {
 
         // 🚀 NEW: Generate Real AI Image using Replicate API (SDXL Lightning)
         let generatedImageUrl = 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?q=80&w=2070&auto=format&fit=crop'; // Fallback
-        if (process.env.REPLICATE_API_TOKEN) {
+        const { getReplicateClient, extractReplicateUrl } = require('../utils/replicateHelper');
+        const replicate = getReplicateClient();
+        if (replicate) {
           try {
-            const Replicate = require('replicate');
-            const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
-            
             // Create a smart prompt for the image based on the caption
             const imgPrompt = `A high quality, professional promotional image for an Instagram post about: ${bizName}. Concept: ${generatedCaption.substring(0, 100).replace(/[^a-zA-Z0-9 ]/g, '')}, highly detailed, cinematic lighting, 8k, modern photography`;
-            
+
             const output = await replicate.run(
               "bytedance/sdxl-lightning-4step:5599ed30703defd1d160a25a63321b4dec97101d98b4674bcc56e41f62f35637",
               { input: { prompt: imgPrompt } }
             );
-            
-            if (output && (Array.isArray(output) ? output[0] : output)) {
-              generatedImageUrl = Array.isArray(output) ? output[0] : output;
+
+            const extractedUrl = extractReplicateUrl(output);
+            if (extractedUrl) {
+              generatedImageUrl = extractedUrl;
             }
           } catch (imgErr) {
             console.error(`❌ [Worker Error] Replicate Image Gen Failed for ${user._id}:`, imgErr.message);

@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import api from '../services/api';
-import { Bot, Send, ChevronDown, X } from 'lucide-react';
+import { Bot, Send, ChevronDown, X, Mic, MicOff } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import Draggable from 'react-draggable';
+import { useVoiceInput } from '../utils/useVoiceInput';
 
 const FormattedMessage = ({ content, isUser }) => {
   if (isUser) {
@@ -68,6 +69,9 @@ const DashboardAIAssistant = ({ onAiAction, activeWorkspaceId }) => {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
+  const { isListening, startListening } = useVoiceInput((spoken) => {
+    setInput((prev) => (prev ? `${prev} ${spoken}` : spoken));
+  });
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -171,10 +175,21 @@ const DashboardAIAssistant = ({ onAiAction, activeWorkspaceId }) => {
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask about setup, posts, or Instagram analytics..."
+                  placeholder="Bolkar ya likhkar command dein..."
                   className="flex-1 bg-gray-100 text-gray-900 text-sm rounded-full px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 border border-gray-300"
                   disabled={isLoading}
                 />
+                <button
+                  type="button"
+                  onClick={startListening}
+                  disabled={isLoading}
+                  title="Bolkar command dein"
+                  className={`rounded-full w-10 h-10 flex items-center justify-center transition-colors ${
+                    isListening ? 'bg-rose-600 text-white animate-pulse' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                  }`}
+                >
+                  {isListening ? <MicOff size={17} /> : <Mic size={17} />}
+                </button>
                 <button 
                   type="submit" 
                   disabled={!input.trim() || isLoading}

@@ -14,9 +14,11 @@ const gatewayDeviceSchema = new mongoose.Schema({
   lastPingAt: { type: Date, default: Date.now },
   pairingCode: { type: String, default: '' },
   currentCall: {
+    callId: { type: String, default: '' },
     contactId: String,
     phoneNumber: String,
     roleId: String,
+    customGoal: { type: String, default: '' },
     simSlot: { type: Number, default: 1 },
     startedAt: Date,
     status: { type: String, enum: ['idle', 'dialing', 'connected', 'ended'], default: 'idle' }

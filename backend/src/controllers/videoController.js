@@ -1,9 +1,9 @@
 const MediaAsset = require('../models/mediaAssetModel');
-const Replicate = require('replicate');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const { uploadToCloudinary } = require('../services/cloudinaryService');
+const { hasValidReplicateToken, getReplicateClient, extractReplicateUrl } = require('../utils/replicateHelper');
 
 // Resolve FFmpeg binary (Bundled via @ffmpeg-installer/ffmpeg or system PATH)
 let ffmpegPath = 'ffmpeg';
@@ -26,8 +26,10 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 // Helper function to run Replicate AI Models
 const runReplicateModel = async (modelVersion, inputParams) => {
-  const token = process.env.REPLICATE_API_TOKEN;
-  if (!token) throw new Error("REPLICATE_API_TOKEN is missing in .env file");
+  if (!hasValidReplicateToken()) {
+    throw new Error("REPLICATE_API_TOKEN is missing or placeholder in .env file");
+  }
+  const token = process.env.REPLICATE_API_TOKEN.trim();
 
   // 1. Start the prediction
   let response = await fetch("https://api.replicate.com/v1/predictions", {
@@ -92,11 +94,20 @@ exports.generateAudio = async (req, res) => {
 
 exports.generateImage = async (req, res) => {
   try {
-    const { prompt, style } = req.body;
+    const { prompt } = req.body;
     if (!prompt) return res.status(400).json({ success: false, message: 'Prompt is required' });
 
+    const replicate = getReplicateClient();
+    if (!replicate) {
+      return res.status(200).json({
+        success: true,
+        url: "https://images.unsplash.com/photo-1618331835717-801e976710b2?q=80&w=1000&auto=format&fit=crop",
+        isMock: true,
+        reason: 'REPLICATE_API_TOKEN missing'
+      });
+    }
+
     console.log("[Video Studio] Generating Image with Replicate (SDXL Model)...");
-    const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
 
     // Using SDXL Lightning (Fast and cost-effective)
     const output = await replicate.run(
@@ -107,9 +118,10 @@ exports.generateImage = async (req, res) => {
         }
       }
     );
-    
-    const imageUrl = Array.isArray(output) ? output[0] : output;
-    res.status(200).json({ success: true, url: imageUrl });
+
+    const imageUrl = extractReplicateUrl(output);
+    if (!imageUrl) throw new Error('Replicate returned empty image output');
+    res.status(200).json({ success: true, url: imageUrl, isMock: false });
   } catch (error) {
     console.error("Image Gen Error:", error);
     // Replicate API limit exhausted fallback
@@ -120,19 +132,33 @@ exports.generateImage = async (req, res) => {
 
 exports.animateImage = async (req, res) => {
   try {
-    const { imageUrl, prompt } = req.body;
-    if (!imageUrl) return res.status(400).json({ success: false, message: 'Image URL is required' });
+    const { imageUrl, imageData } = req.body;
+    const sourceImage = imageData || imageUrl;
+    if (!sourceImage) return res.status(400).json({ success: false, message: 'Image URL or image data is required' });
+    if (String(sourceImage).startsWith('blob:')) {
+      return res.status(400).json({ success: false, message: 'Local blob URL cannot be read by Replicate cloud. Please re-upload the image.' });
+    }
+
+    const replicate = getReplicateClient();
+    if (!replicate) {
+      return res.status(200).json({
+        success: true,
+        url: "https://www.w3schools.com/html/mov_bbb.mp4",
+        isMock: true,
+        reason: 'REPLICATE_API_TOKEN missing'
+      });
+    }
 
     console.log("[Video Studio] Animating Image to Video (Stable Video Diffusion)...");
-    const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
 
     const output = await replicate.run(
       "stability-ai/stable-video-diffusion:3f0457e4619daac51203dedb472816fd4af51f3149fa7a9e0b5ffcf1b8172438",
-      { input: { cond_aug: 0.02, dec_add_noise: true, image: imageUrl } }
+      { input: { cond_aug: 0.02, dec_add_noise: true, image: sourceImage } }
     );
 
-    const videoUrl = Array.isArray(output) ? output[0] : output;
-    res.status(200).json({ success: true, url: videoUrl });
+    const videoUrl = extractReplicateUrl(output);
+    if (!videoUrl) throw new Error('Replicate returned empty video output');
+    res.status(200).json({ success: true, url: videoUrl, isMock: false });
   } catch (error) {
     console.error("Video Gen Error:", error);
     // Replicate API limit exhausted fallback

@@ -86,15 +86,22 @@ class DealCloseInCallService : InCallService() {
         val dedicatedSlot = prefs.getInt("ai_sim_slot", -1) // -1 = All SIMs (Default), 0 = SIM 1, 1 = SIM 2
         val simSlot = detectCallSimSlot(call)
 
-        // Determine if AI should take this call
-        // If user set dedicatedSlot to -1 (All SIMs) -> AI handles it
-        // If simSlot could not be resolved (-1) -> fallback to AI handling
-        // If user set SIM 1 (0) and call is on SIM 1 (0) -> AI handles it
-        // If user set SIM 2 (1) and call is on SIM 2 (1) -> AI handles it
-        // Otherwise (e.g. dedicated is SIM 2 but call is on SIM 1) -> Personal Call
-        val isAiCall = (dedicatedSlot == -1 || simSlot == -1 || simSlot == dedicatedSlot)
+        // Check if this outgoing call matches a recently triggered remote SIM dial command
+        val pendingPhone = (prefs.getString("pending_call_phone", "") ?: "").filter { it.isDigit() }.takeLast(10)
+        val incomingDigits = handleStr.filter { it.isDigit() }.takeLast(10)
+        val pendingTs = prefs.getLong("pending_call_ts", 0L)
+        val isRemoteAiDial = callDirection == "OUTGOING" &&
+            pendingPhone.isNotEmpty() &&
+            incomingDigits == pendingPhone &&
+            (System.currentTimeMillis() - pendingTs) < 180_000L
 
-        Log.d(TAG, "📶 Call Analysis: detectedSlot=$simSlot, dedicatedSlot=$dedicatedSlot => isAiCall=$isAiCall")
+        val isAiCall = if (callDirection == "INCOMING") {
+            (dedicatedSlot == -1 || simSlot == -1 || simSlot == dedicatedSlot)
+        } else {
+            isRemoteAiDial
+        }
+
+        Log.d(TAG, "📶 Call Analysis: dir=$callDirection, detectedSlot=$simSlot, dedicatedSlot=$dedicatedSlot, isRemoteAiDial=$isRemoteAiDial => isAiCall=$isAiCall")
 
         // 1. Show In-Call Screen (Activity & Heads-up Notification)
         showCallInterface(call, handleStr, simSlot, isAiCall)
@@ -149,7 +156,8 @@ class DealCloseInCallService : InCallService() {
                     Call.STATE_DISCONNECTED -> {
                         Log.d(TAG, "📵 State: Call DISCONNECTED / ENDED.")
                         autoAnswerHandler.removeCallbacksAndMessages(null)
-                        AudioBridgeManager.stopAudioBridge()
+                        AudioBridgeManager.stopAudioBridge(applicationContext)
+                        GatewayWorkerService.notifyCallEndedAsync(applicationContext)
                         dismissCallNotification()
                         if (activeCall == call) {
                             activeCall = null
@@ -260,7 +268,8 @@ class DealCloseInCallService : InCallService() {
         Log.d(TAG, "🔌 Call Removed from InCallService.")
         autoAnswerHandler.removeCallbacksAndMessages(null)
         if (activeCall == call) {
-            AudioBridgeManager.stopAudioBridge()
+            AudioBridgeManager.stopAudioBridge(applicationContext)
+            GatewayWorkerService.notifyCallEndedAsync(applicationContext)
             activeCall = null
         }
         dismissCallNotification()
