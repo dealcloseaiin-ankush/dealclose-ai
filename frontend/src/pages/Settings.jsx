@@ -70,6 +70,7 @@ export default function Settings() {
   const [isLoading, setIsLoading] = useState(true);
   const [activeWorkspace, setActiveWorkspace] = useState('main');
   const [disconnectMessage, setDisconnectMessage] = useState('');
+  const [showCardPreview, setShowCardPreview] = useState(false);
   
   // 🚀 FIX: Simplified password state and added show/hide functionality
   const [newPassword, setNewPassword] = useState('');
@@ -787,14 +788,21 @@ export default function Settings() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setShowCardPreview(prev => !prev)}
+                        className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>{showCardPreview ? '✕ Close Preview' : '📱 Customer Preview'}</span>
+                      </button>
                       <a
                         href={qrUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
                       >
-                        <span>👁️ View Live Card ↗</span>
+                        <span>👁️ Open Full Card ↗</span>
                       </a>
                       <button
                         type="button"
@@ -808,6 +816,26 @@ export default function Settings() {
                       </button>
                     </div>
                   </div>
+
+                  {showCardPreview && (
+                    <div className="mb-6 bg-black/70 border border-emerald-500/30 rounded-2xl p-4 relative z-10">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-emerald-300">
+                          📱 Live Customer Mini-Website View (aisa customer ko dikhega)
+                        </span>
+                        <a href={qrUrl} target="_blank" rel="noreferrer" className="text-xs text-amber-400 hover:underline font-bold">
+                          Open in New Tab ↗
+                        </a>
+                      </div>
+                      <div className="max-w-sm mx-auto rounded-[28px] overflow-hidden border-4 border-gray-800 h-[560px] bg-black shadow-2xl">
+                        <iframe
+                          title="Live Digital Visiting Card Customer Preview"
+                          src={`${qrUrl}${qrUrl.includes('?') ? '&' : '?'}preview=1`}
+                          className="w-full h-full border-0"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="space-y-6 relative z-10">
                     {/* Owner Name, Designation & UPI ID */}

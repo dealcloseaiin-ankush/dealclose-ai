@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import api from '../services/api';
+import { triggerDealCloseInstall } from '../utils/offlineCache';
 import { 
   Sparkles, ArrowRight, Check, CheckCircle2, ShieldCheck, Flame, Search, 
   HelpCircle, Zap, Phone, ShoppingBag, Gem, Hammer, Smartphone, Monitor, ShoppingCart, 
-  Building2, Scissors, Utensils, GraduationCap, X, ChevronRight, MessageSquare
+  Building2, Scissors, Utensils, GraduationCap, X, ChevronRight, MessageSquare, Download
 } from 'lucide-react';
 
 const InstagramIcon = ({ size = 20, className = '' }) => (
@@ -25,6 +27,43 @@ export default function LandingPage() {
   const [billingCycle, setBillingCycle] = useState('monthly');
   const [otpVolume, setOtpVolume] = useState(25000);
   const [activeCodeLang, setActiveCodeLang] = useState('curl');
+  const [latestRelease, setLatestRelease] = useState({
+    version: 'v1.8.2',
+    apkUrl: 'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk'
+  });
+
+  useEffect(() => {
+    const CACHE_KEY = 'dealclose_latest_apk_release';
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+      if (cached?.version && Date.now() - (cached.fetchedAt || 0) < 15 * 60 * 1000) {
+        setLatestRelease({ version: cached.version, apkUrl: cached.apkUrl });
+        return;
+      }
+    } catch {
+      // Ignore invalid cache
+    }
+
+    fetch('https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rel) => {
+        if (!rel?.tag_name) return;
+        const apkAsset = Array.isArray(rel.assets)
+          ? rel.assets.find((a) => a.name === 'dealclose-sim-gateway.apk') || rel.assets.find((a) => a.name?.endsWith('.apk'))
+          : null;
+        const nextRelease = {
+          version: rel.tag_name.replace(/-release$/i, ''),
+          apkUrl: apkAsset?.browser_download_url || 'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk'
+        };
+        setLatestRelease(nextRelease);
+        try {
+          localStorage.setItem(CACHE_KEY, JSON.stringify({ ...nextRelease, fetchedAt: Date.now() }));
+        } catch {
+          // Ignore quota errors
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const industriesData = {
     'real-estate': {
@@ -256,17 +295,28 @@ export default function LandingPage() {
           >
             Start 14-Day Free Trial <ArrowRight size={16} />
           </Link>
+          <a
+            href={latestRelease.apkUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="px-5 py-3.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 border border-amber-500/50 text-amber-200 font-black text-xs sm:text-sm rounded-xl hover:bg-amber-500/30 hover:text-white transition-all flex items-center gap-2 shadow-lg"
+          >
+            <Download size={16} className="text-amber-400" /> Download Android App ({latestRelease.version})
+          </a>
+          <button
+            type="button"
+            onClick={() => triggerDealCloseInstall(() => {
+              toast('Browser Menu (⋮) → "Install app" / "Add to Home Screen" par tap karein 📱', { duration: 4500 });
+            })}
+            className="px-5 py-3.5 bg-blue-950/80 border border-blue-500/50 text-blue-200 font-black text-xs sm:text-sm rounded-xl hover:bg-blue-900/80 hover:text-white transition-all flex items-center gap-2 shadow-lg"
+          >
+            <Monitor size={16} className="text-cyan-400" /> 💻 Install App (PC / Mobile)
+          </button>
           <Link
             to="/mobile"
             className="px-5 py-3.5 bg-purple-950/80 border border-purple-500/50 text-purple-200 font-black text-xs sm:text-sm rounded-xl hover:bg-purple-900/80 hover:text-white transition-all flex items-center gap-2 shadow-lg"
           >
-            <Smartphone size={16} className="text-emerald-400" /> 📱 Mobile App
-          </Link>
-          <Link
-            to="/mobile"
-            className="px-5 py-3.5 bg-blue-950/80 border border-blue-500/50 text-blue-200 font-black text-xs sm:text-sm rounded-xl hover:bg-blue-900/80 hover:text-white transition-all flex items-center gap-2 shadow-lg"
-          >
-            <Monitor size={16} className="text-cyan-400" /> 💻 Desktop App (Win/Mac)
+            <Smartphone size={16} className="text-emerald-400" /> 📱 Open Web App
           </Link>
           <button
             onClick={() => setIsScannerOpen(true)}
@@ -948,7 +998,15 @@ res = requests.post(
               <p className="text-[11px] text-gray-500 leading-relaxed mb-4">
                 Empowering Indian builders, retailers & small businesses with official WhatsApp automation and business intelligence.
               </p>
-              <div className="text-[11px] text-emerald-400">● 100% Made with ❤️ in India</div>
+              <div className="text-[11px] text-emerald-400 mb-3">● 100% Made with ❤️ in India</div>
+              <a
+                href={latestRelease.apkUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:text-white font-bold text-[11px]"
+              >
+                <Download size={12} /> Android APK ({latestRelease.version})
+              </a>
             </div>
 
             <div>

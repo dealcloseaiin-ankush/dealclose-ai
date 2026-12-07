@@ -4782,9 +4782,18 @@ export default function MobileDashboard() {
                       <div className="text-[10px] text-gray-400">Like Linktree • Custom links, QR & Leads</div>
                     </div>
                   </div>
-                  <button onClick={() => setShowSmartQrModal(true)} className="px-3 py-1.5 bg-gradient-to-r from-teal-400 to-emerald-500 text-black font-black text-[11px] rounded-xl shadow-md">
-                    Open Link Page ⚡
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setSmartQrTab('preview'); setShowSmartQrModal(true); }}
+                      className="px-2.5 py-1.5 bg-gray-900 border border-emerald-500/40 text-emerald-300 font-bold text-[10px] rounded-xl"
+                    >
+                      👁️ Preview
+                    </button>
+                    <button onClick={() => setShowSmartQrModal(true)} className="px-3 py-1.5 bg-gradient-to-r from-teal-400 to-emerald-500 text-black font-black text-[11px] rounded-xl shadow-md">
+                      Open Link Page ⚡
+                    </button>
+                  </div>
                 </div>
 
                 {/* Logout Button */}
@@ -7303,7 +7312,7 @@ export default function MobileDashboard() {
             </div>
 
             {/* Navigation Tabs */}
-            <div className="grid grid-cols-3 gap-1 bg-black/60 p-1 rounded-2xl border border-gray-800 text-[11px] font-bold">
+            <div className="grid grid-cols-4 gap-1 bg-black/60 p-1 rounded-2xl border border-gray-800 text-[10px] font-bold">
               <button
                 type="button"
                 onClick={() => setSmartQrTab('links')}
@@ -7311,7 +7320,16 @@ export default function MobileDashboard() {
                   smartQrTab === 'links' ? 'bg-gradient-to-r from-purple-600 to-blue-600 text-white shadow-md' : 'text-gray-400 hover:text-white'
                 }`}
               >
-                🔗 Bio Links
+                🔗 Links
+              </button>
+              <button
+                type="button"
+                onClick={() => setSmartQrTab('preview')}
+                className={`py-1.5 rounded-xl transition-all ${
+                  smartQrTab === 'preview' ? 'bg-gradient-to-r from-teal-500 to-emerald-500 text-black font-black shadow-md' : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                👁️ Preview
               </button>
               <button
                 type="button"
@@ -7320,7 +7338,7 @@ export default function MobileDashboard() {
                   smartQrTab === 'qr' ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-black shadow-md' : 'text-gray-400 hover:text-white'
                 }`}
               >
-                📱 QR Code
+                📱 QR
               </button>
               <button
                 type="button"
@@ -7332,9 +7350,45 @@ export default function MobileDashboard() {
                   smartQrTab === 'analytics' ? 'bg-emerald-600 text-white shadow-md' : 'text-gray-400 hover:text-white'
                 }`}
               >
-                📊 Analytics
+                📊 Stats
               </button>
             </div>
+
+            {smartQrTab === 'preview' && (
+              <div className="space-y-2.5 animate-fade-in">
+                <div className="text-[10px] text-emerald-300 font-bold text-center bg-emerald-950/40 border border-emerald-500/30 rounded-xl py-1.5 px-2">
+                  📱 Customer ko aapki Mini Website / Digital Card aisa dikhega:
+                </div>
+                <div className="rounded-2xl overflow-hidden border-2 border-gray-800 bg-black h-[380px] shadow-inner">
+                  <iframe
+                    title="Customer Digital Card Preview"
+                    src={`/card/${user?._id || user?.id || 'demo'}?workspaceId=${activeWorkspaceId}&preview=1`}
+                    className="w-full h-full border-0"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
+                  <a
+                    href={`/card/${user?._id || user?.id || 'demo'}?workspaceId=${activeWorkspaceId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl flex items-center justify-center gap-1"
+                  >
+                    <ExternalLink size={12} /> Full Screen ↗
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cardUrl = `${window.location.origin}/card/${user?._id || user?.id || 'demo'}?workspaceId=${activeWorkspaceId}`;
+                      const text = `Check our Mini Website & Digital Card (*${profileData?.businessName || 'DealClose AI'}*):\n👉 ${cardUrl}`;
+                      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+                    }}
+                    className="py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center justify-center gap-1"
+                  >
+                    <Share2 size={12} /> WhatsApp Share
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* ─────────────────────────────────────────────────────────────
                 TAB 1: BIO LINKS (LINKTREE MANAGER)

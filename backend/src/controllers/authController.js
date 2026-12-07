@@ -1822,7 +1822,7 @@ exports.getPublicDigitalCard = async (req, res) => {
         isDeleted: false
       })
       .sort({ publishedAt: -1, createdAt: -1 })
-      .limit(6)
+      .limit(8)
       .select('caption mediaUrls publishedAt platforms platformPostIds');
 
       if (posts && posts.length > 0) {
@@ -1844,7 +1844,7 @@ exports.getPublicDigitalCard = async (req, res) => {
             {
               params: {
                 fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
-                limit: 6,
+                limit: 8,
                 access_token: user.instagramConfig.accessToken
               },
               timeout: 3000
@@ -1868,7 +1868,59 @@ exports.getPublicDigitalCard = async (req, res) => {
       console.debug('Recent media auto-fetch skipped:', postErr.message);
     }
 
+    // 🚀 Auto-Fetch Latest YouTube Videos via public RSS feed (zero API key needed)
+    let recentYoutubeVideos = Array.isArray(cardConfig.youtubeVideos) ? cardConfig.youtubeVideos : [];
+    const ytChannelUrl = publicProfile.socialLinks.youtube;
+    if (recentYoutubeVideos.length === 0 && ytChannelUrl && /youtube\.com|youtu\.be/i.test(ytChannelUrl)) {
+      try {
+        let ytChannelId = '';
+        const directMatch = ytChannelUrl.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]+)/i);
+        if (directMatch) {
+          ytChannelId = directMatch[1];
+        } else {
+          const pageRes = await axios.get(ytChannelUrl, {
+            timeout: 2200,
+            headers: { 'User-Agent': 'Mozilla/5.0' }
+          }).catch(() => null);
+          const html = typeof pageRes?.data === 'string' ? pageRes.data : '';
+          const idMatch =
+            html.match(/"channelId":"(UC[a-zA-Z0-9_-]+)"/) ||
+            html.match(/<meta\s+itemprop="identifier"\s+content="(UC[a-zA-Z0-9_-]+)"/i);
+          if (idMatch) ytChannelId = idMatch[1];
+        }
+
+        if (ytChannelId) {
+          const rssRes = await axios.get(
+            `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(ytChannelId)}`,
+            { timeout: 2500 }
+          ).catch(() => null);
+          const xml = typeof rssRes?.data === 'string' ? rssRes.data : '';
+          if (xml) {
+            const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+            recentYoutubeVideos = entries.slice(0, 8).map((entry) => {
+              const vid = (entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/) || [])[1] || '';
+              const title = (entry.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || 'YouTube Video';
+              const pub = (entry.match(/<published>([^<]+)<\/published>/) || [])[1] || '';
+              return vid
+                ? {
+                    id: vid,
+                    videoId: vid,
+                    title: title.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'"),
+                    thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+                    url: `https://www.youtube.com/watch?v=${vid}`,
+                    publishedAt: pub
+                  }
+                : null;
+            }).filter(Boolean);
+          }
+        }
+      } catch (ytErr) {
+        // Silently skip if YouTube feed unreachable
+      }
+    }
+
     publicProfile.recentMedia = recentMedia;
+    publicProfile.recentYoutubeVideos = recentYoutubeVideos;
 
     return res.status(200).json({
       success: true,

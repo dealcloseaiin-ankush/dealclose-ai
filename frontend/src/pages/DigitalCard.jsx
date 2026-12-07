@@ -54,10 +54,14 @@ export default function DigitalCard() {
   const [businessTagline, setBusinessTagline] = useState('');
   const [products, setProducts] = useState([]);
   const [recentMedia, setRecentMedia] = useState([]);
+  const [recentYoutubeVideos, setRecentYoutubeVideos] = useState([]);
+  const [showEmbeddedMap, setShowEmbeddedMap] = useState(false);
+  const [activeMiniSection, setActiveMiniSection] = useState('all');
   const [featuredVideo, setFeaturedVideo] = useState('');
   const [isPremium, setIsPremium] = useState(false);
   const [activeWsId, setActiveWsId] = useState(null);
   const [vCardSaved, setVCardSaved] = useState(false);
+  const isPreviewMode = new URLSearchParams(location.search).get('preview') === '1';
   
   // Smart Review Shield State (1-3 Stars vs 4-5 Stars)
   const [selectedRating, setSelectedRating] = useState(0);
@@ -162,12 +166,13 @@ export default function DigitalCard() {
           setCustomLinks(cardData.customLinks || []);
           setProducts(cardData.products || []);
           setRecentMedia(cardData.recentMedia || []);
+          setRecentYoutubeVideos(cardData.recentYoutubeVideos || []);
           setFeaturedVideo(cardData.featuredVideo || '');
           setIsPremium(cardData.isPremium === true);
 
-          // 🚀 Real-Time Hub View Tracking
+          // 🚀 Real-Time Hub View Tracking (skip owner preview mode)
           const trackingTargetId = cardData.userId || userId;
-          if (trackingTargetId) {
+          if (trackingTargetId && !isPreviewMode) {
             api.post('/tracking/view-card', {
               userId: trackingTargetId,
               workspaceId: wsParam || 'main',
@@ -356,6 +361,11 @@ export default function DigitalCard() {
 
   return (
     <div className="min-h-screen bg-[#050508] text-white flex flex-col items-center py-6 px-3 sm:px-4 font-sans selection:bg-amber-500/30">
+      {isPreviewMode && (
+        <div className="w-full max-w-md mb-3 px-4 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold text-center">
+          👁️ Customer Live Preview — Aapka Digital Visiting Card / Mini Website customer ko aisa dikhega
+        </div>
+      )}
       <div className="w-full max-w-md bg-[#0e0e14] border border-gray-800 rounded-[32px] p-5 sm:p-7 shadow-2xl relative overflow-hidden space-y-6">
         
         {/* Background Ambient Glow */}
@@ -512,10 +522,33 @@ export default function DigitalCard() {
           )}
         </div>
 
+        {/* Mini Website Section Navigation Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-[11px] font-bold">
+          {[
+            { id: 'all', label: '✨ Full Mini Site' },
+            { id: 'catalog', label: '🛍️ Catalog' },
+            { id: 'media', label: '📸 IG & YouTube' },
+            { id: 'location', label: '📍 Shop & Google' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveMiniSection(tab.id)}
+              className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all border ${
+                activeMiniSection === tab.id
+                  ? 'bg-amber-500 text-black border-amber-400 shadow'
+                  : 'bg-[#14141d] text-gray-300 border-gray-800 hover:border-gray-600'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {/* ─────────────────────────────────────────────────────────────
             🛍️ WHAT WE SELL / FEATURED PRODUCTS & WHATSAPP CATALOG
         ───────────────────────────────────────────────────────────── */}
-        {products && products.length > 0 ? (
+        {(activeMiniSection === 'all' || activeMiniSection === 'catalog') && (products && products.length > 0 ? (
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-extrabold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -603,71 +636,145 @@ export default function DigitalCard() {
               <ExternalLink className="w-4 h-4 text-emerald-400" />
             </a>
           </div>
-        ) : null}
+        ) : null)}
 
         {/* ─────────────────────────────────────────────────────────────
-            🎥 RECENT REELS & POSTS SHOWCASE (AUTO-FETCHED ZERO URL INPUT)
+            🎥 SCROLLABLE INSTAGRAM REELS & YOUTUBE VIDEOS SHOWCASE
         ───────────────────────────────────────────────────────────── */}
-        {recentMedia && recentMedia.length > 0 && (
-          <div className="space-y-3 pt-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold text-pink-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Video className="w-3.5 h-3.5" /> Recent Reels & Posts
-              </span>
-              {cardLinks?.instagram && (
-                <a 
-                  href={cardLinks.instagram} 
-                  target="_blank" 
-                  rel="noreferrer" 
-                  className="text-[10px] text-pink-400 hover:underline font-bold"
-                >
-                  View All on IG ↗
-                </a>
-              )}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {recentMedia.slice(0, 6).map((post, idx) => (
-                <a
-                  key={post.id || idx}
-                  href={post.permalink || cardLinks?.instagram || '#'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="aspect-square relative rounded-xl overflow-hidden bg-gray-900 border border-gray-800 hover:border-pink-500/50 group shadow-md"
-                >
-                  {post.mediaUrl ? (
-                    <img 
-                      src={post.mediaUrl} 
-                      alt={post.caption || 'Reel post'} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" 
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gray-900 text-gray-500 text-xs">
-                      📸
-                    </div>
+        {(activeMiniSection === 'all' || activeMiniSection === 'media') && (
+          <div className="space-y-4 pt-1">
+            {(recentMedia && recentMedia.length > 0) || cardLinks?.instagram ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold text-pink-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <InstagramIcon className="w-3.5 h-3.5" /> Latest Instagram Posts &amp; Reels
+                  </span>
+                  {cardLinks?.instagram && (
+                    <a
+                      href={cardLinks.instagram}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[10px] text-pink-400 hover:underline font-bold"
+                    >
+                      Open IG ↗
+                    </a>
                   )}
+                </div>
 
-                  {post.mediaType === 'video' && (
-                    <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/70 flex items-center justify-center text-white text-[10px]">
-                      <Play className="w-2.5 h-2.5 fill-white text-white ml-0.5" />
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-1.5">
-                    <span className="text-[9px] text-white line-clamp-1">
-                      {post.caption || 'Watch'}
-                    </span>
+                {recentMedia && recentMedia.length > 0 ? (
+                  <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-2">
+                    {recentMedia.slice(0, 8).map((post, idx) => (
+                      <a
+                        key={post.id || idx}
+                        href={post.permalink || cardLinks?.instagram || '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-36 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-pink-500/60 group shadow-md flex flex-col"
+                      >
+                        <div className="relative h-40 w-full bg-gray-900 overflow-hidden">
+                          {post.mediaUrl ? (
+                            <img
+                              src={post.mediaUrl}
+                              alt={post.caption || 'Instagram post'}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gray-900 text-pink-400 text-2xl">
+                              📸
+                            </div>
+                          )}
+                          {post.mediaType === 'video' && (
+                            <div className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/75 flex items-center justify-center text-white">
+                              <Play className="w-3 h-3 fill-white text-white ml-0.5" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-2 text-[10px] text-gray-300 line-clamp-2 leading-snug">
+                          {post.caption || 'View post on Instagram ↗'}
+                        </div>
+                      </a>
+                    ))}
                   </div>
-                </a>
-              ))}
-            </div>
+                ) : (
+                  <a
+                    href={cardLinks?.instagram}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-3 bg-gradient-to-r from-pink-950/30 to-purple-950/30 border border-pink-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-pink-400"
+                  >
+                    <span className="text-pink-200 font-bold">📸 View Latest Reels &amp; Updates on Instagram</span>
+                    <ExternalLink className="w-4 h-4 text-pink-400" />
+                  </a>
+                )}
+              </div>
+            ) : null}
+
+            {(recentYoutubeVideos && recentYoutubeVideos.length > 0) || cardLinks?.youtube ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <YoutubeIcon className="w-3.5 h-3.5" /> Latest YouTube Videos
+                  </span>
+                  {cardLinks?.youtube && (
+                    <a
+                      href={cardLinks.youtube}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[10px] text-red-400 hover:underline font-bold"
+                    >
+                      Channel ↗
+                    </a>
+                  )}
+                </div>
+
+                {recentYoutubeVideos && recentYoutubeVideos.length > 0 ? (
+                  <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-2">
+                    {recentYoutubeVideos.slice(0, 8).map((vid, idx) => (
+                      <a
+                        key={vid.id || idx}
+                        href={vid.url || cardLinks?.youtube || '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-52 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-red-500/60 group shadow-md flex flex-col"
+                      >
+                        <div className="relative h-28 w-full bg-gray-900 overflow-hidden">
+                          <img
+                            src={vid.thumbnailUrl}
+                            alt={vid.title || 'YouTube Video'}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                            <div className="w-9 h-9 rounded-full bg-red-600/95 flex items-center justify-center text-white shadow-lg">
+                              <Play className="w-4 h-4 fill-white text-white ml-0.5" />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="p-2 text-[10px] font-bold text-gray-200 line-clamp-2 leading-snug">
+                          {vid.title || 'Watch Video'}
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <a
+                    href={cardLinks?.youtube}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-3 bg-gradient-to-r from-red-950/30 to-gray-900 border border-red-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-red-400"
+                  >
+                    <span className="text-red-200 font-bold">▶️ Watch Our Latest Videos on YouTube</span>
+                    <ExternalLink className="w-4 h-4 text-red-400" />
+                  </a>
+                )}
+              </div>
+            ) : null}
           </div>
         )}
 
         {/* ─────────────────────────────────────────────────────────────
-            📍 GPS STORE LOCATION, TIMINGS & DIRECTIONS
+            📍 SHOP LOCATION, MAP & GOOGLE BUSINESS PROFILE
         ───────────────────────────────────────────────────────────── */}
-        {(businessAddress || businessOpeningHours) && (
+        {(activeMiniSection === 'all' || activeMiniSection === 'location') && (businessAddress || businessOpeningHours || businessMapsUrl || cardLinks?.googleReview) && (
           <div className="p-4 bg-gradient-to-r from-blue-950/30 to-purple-950/20 border border-blue-500/30 rounded-2xl space-y-2.5 shadow-md">
             {businessAddress && (
               <div className="flex items-start gap-2.5">
@@ -676,7 +783,7 @@ export default function DigitalCard() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 block">
-                    Store / Office Location
+                    Shop / Office Location
                   </span>
                   <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
                     {businessAddress}
@@ -701,17 +808,53 @@ export default function DigitalCard() {
               </div>
             )}
 
-            {businessMapsUrl && (
-              <a
-                href={businessMapsUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                <span>Get Directions on Google Maps ↗</span>
-              </a>
-            )}
+            <div className="grid grid-cols-1 gap-2 pt-1">
+              {businessMapsUrl && (
+                <a
+                  href={businessMapsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>📍 Reach Shop (Google Maps Directions) ↗</span>
+                </a>
+              )}
+
+              {cardLinks?.googleReview && (
+                <a
+                  href={cardLinks.googleReview}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => handleLinkClick({ title: 'Google Business Profile', url: cardLinks.googleReview })}
+                  className="w-full py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                  <span>View Google Business Profile &amp; Reviews ↗</span>
+                </a>
+              )}
+
+              {businessAddress && (
+                <button
+                  type="button"
+                  onClick={() => setShowEmbeddedMap((prev) => !prev)}
+                  className="w-full py-1.5 bg-black/50 border border-gray-800 text-gray-300 hover:text-white text-[11px] font-bold rounded-xl"
+                >
+                  {showEmbeddedMap ? '▲ Hide Shop Map' : '🗺️ Show Interactive Shop Map Here'}
+                </button>
+              )}
+
+              {showEmbeddedMap && businessAddress && (
+                <div className="rounded-xl overflow-hidden border border-blue-500/30 h-44 bg-black">
+                  <iframe
+                    title="Shop Location Map"
+                    src={`https://maps.google.com/maps?q=${encodeURIComponent(businessAddress)}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
+                    className="w-full h-full border-0"
+                    loading="lazy"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         )}
 
