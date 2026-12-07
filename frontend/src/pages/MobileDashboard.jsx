@@ -24,6 +24,7 @@ import useWorkspaceStore from '../store/workspaceStore';
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
+import AppVersionCard from '../components/AppVersionCard';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import {
   saveOfflineSnapshot,
@@ -4778,6 +4779,11 @@ export default function MobileDashboard() {
                       <span>Download APK</span>
                     </a>
                   </div>
+                </div>
+
+                {/* App Version & Update Checker */}
+                <div className="mt-2">
+                  <AppVersionCard compact />
                 </div>
 
                 {/* Link Page & Smart QR Card */}

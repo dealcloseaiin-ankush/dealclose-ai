@@ -3,8 +3,9 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const APP_BUILD_ID = process.env.VITE_BUILD_ID || String(Date.now())
+const APP_BUILT_AT = new Date().toISOString()
 
-function emitVersionJsonPlugin(buildId) {
+function emitVersionJsonPlugin(buildId, builtAt) {
   return {
     name: 'emit-version-json',
     generateBundle() {
@@ -13,7 +14,7 @@ function emitVersionJsonPlugin(buildId) {
         fileName: 'version.json',
         source: JSON.stringify({
           buildId,
-          builtAt: new Date().toISOString()
+          builtAt
         }, null, 2)
       })
     }
@@ -24,10 +25,11 @@ function emitVersionJsonPlugin(buildId) {
 export default defineConfig({
   define: {
     __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+    __APP_BUILT_AT__: JSON.stringify(APP_BUILT_AT),
   },
   plugins: [
     react(),
-    emitVersionJsonPlugin(APP_BUILD_ID),
+    emitVersionJsonPlugin(APP_BUILD_ID, APP_BUILT_AT),
     VitePWA({
       registerType: 'autoUpdate',
       workbox: {

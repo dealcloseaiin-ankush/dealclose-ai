@@ -5,6 +5,7 @@ import useWorkspaceStore from '../store/workspaceStore'; // 🚀 NEW: Import use
 import { useInboxStore } from '../store/inboxStore';
 import { ChevronLeft, Menu, LayoutDashboard, MessageSquare, Users, ShoppingBag, Briefcase, Megaphone, FileText, Bot, Repeat, TrendingUp, Package, Phone, PhoneForwarded, BarChart2, Settings, Wallet, UserCog, Clipboard, ScanEye, Shield, DollarSign, CreditCard, Lock, Code, Calendar, Home, Sparkles, Link2, ShieldCheck, Gift } from 'lucide-react';
 import { FaInstagram, FaFacebookF } from 'react-icons/fa'; // For Instagram/Facebook specific icons
+import { getInstalledAppInfo } from '../utils/appVersion';
 
 export default function Sidebar() {
   const location = useLocation();
@@ -186,7 +187,7 @@ export default function Sidebar() {
         ))}
       </nav>
       
-      <div className={`p-4 border-t border-gray-800 ${isCollapsed ? 'flex justify-center' : ''}`}>
+      <div className={`p-4 border-t border-gray-800 ${isCollapsed ? 'flex justify-center' : 'space-y-2'}`}>
         <div className={`flex items-center ${isCollapsed ? 'justify-center p-0 bg-transparent border-none' : 'gap-3 px-3 py-2.5 rounded-xl bg-[#111] border border-gray-800'}`}>
           <div className="w-9 h-9 rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold text-sm shadow-lg shadow-purple-500/30 shrink-0">
             {user?.fullName ? user.fullName.substring(0, 2).toUpperCase() : 'SA'}
@@ -199,6 +200,18 @@ export default function Sidebar() {
             </div>
           )}
         </div>
+        {!isCollapsed && (() => {
+          const v = getInstalledAppInfo();
+          return (
+            <Link
+              to="/settings"
+              className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0d0d14] border border-gray-800/80 hover:border-indigo-500/40 text-[10px] text-gray-400 hover:text-white transition-colors"
+            >
+              <span className="font-mono">{v.isNativeApk ? `APK v${v.installedApkVersion}` : v.shortBuildTag}</span>
+              <span className="text-indigo-400 font-bold">Check Update</span>
+            </Link>
+          );
+        })()}
       </div>
     </aside>
   );

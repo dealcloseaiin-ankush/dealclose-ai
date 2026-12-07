@@ -1,22 +1,10 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { RefreshCw, Download, Sparkles, X, Loader2 } from 'lucide-react';
-import api from '../services/api';
-
-function compareSemver(a = '', b = '') {
-  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i++) {
-    const da = pa[i] || 0;
-    const db = pb[i] || 0;
-    if (da > db) return 1;
-    if (da < db) return -1;
-  }
-  return 0;
-}
-
-const DEFAULT_APK_URL =
-  'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
+import {
+  fetchAppUpdateStatus,
+  applyWebUpdate,
+  triggerApkDownloadOrInstall
+} from '../utils/appVersion';
 
 export default function AppUpdatePopup() {
   const [apkUpdate, setApkUpdate] = useState(null);
@@ -32,83 +20,16 @@ export default function AppUpdatePopup() {
   const swRegRef = useRef(null);
 
   const checkForUpdates = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-
-    // 1. Check Desktop / Web / PWA Update (version.json + Service Worker)
-    try {
-      const currentBuildId = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : '';
-      if (currentBuildId) {
-        const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.buildId && data.buildId !== currentBuildId) {
-            setWebUpdate(true);
-          }
-        }
-      }
-    } catch {
-      // Offline or local dev server without version.json
-    }
-
-    try {
-      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) {
-          swRegRef.current = reg;
-          if (reg.waiting) setWebUpdate(true);
-          reg.addEventListener('updatefound', () => {
-            const nw = reg.installing;
-            if (!nw) return;
-            nw.addEventListener('statechange', () => {
-              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-                setWebUpdate(true);
-              }
-            });
-          });
-          await reg.update().catch(() => {});
-        }
-      }
-    } catch {
-      // Ignore SW lookup errors
-    }
-
-    // 2. Check Android APK Update (works for GitHub APK, Website APK, and Indus Appstore installs)
-    try {
-      const isNativeApk = typeof window !== 'undefined' && Boolean(window.AndroidBridge?.isNativeApp?.());
-      if (isNativeApk && typeof window.AndroidBridge?.getAppVersion === 'function') {
-        const installedVersion = String(window.AndroidBridge.getAppVersion() || '1.8.1').trim();
-        let latestVersion = '';
-        let apkUrl = DEFAULT_APK_URL;
-        let releaseNotes = '';
-
-        try {
-          const apiRes = await api.get('/gateway/app-version');
-          latestVersion = apiRes.data?.latestVersion || '';
-          apkUrl = apiRes.data?.apkUrl || apkUrl;
-          releaseNotes = apiRes.data?.releaseNotes || '';
-        } catch {
-          const ghRes = await fetch('https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest');
-          if (ghRes.ok) {
-            const rel = await ghRes.json();
-            latestVersion = String(rel.tag_name || '').replace(/^v/i, '').replace(/-release$/i, '');
-            const asset = Array.isArray(rel.assets)
-              ? rel.assets.find((a) => a.name === 'dealclose-sim-gateway.apk') || rel.assets.find((a) => a.name?.endsWith('.apk'))
-              : null;
-            apkUrl = asset?.browser_download_url || apkUrl;
-          }
-        }
-
-        if (latestVersion && compareSemver(latestVersion, installedVersion) > 0) {
-          setApkUpdate({
-            installedVersion,
-            latestVersion,
-            apkUrl,
-            releaseNotes
-          });
-        }
-      }
-    } catch {
-      // Ignore APK check errors
+    const status = await fetchAppUpdateStatus();
+    if (status.swRegistration) swRegRef.current = status.swRegistration;
+    if (status.webUpdateAvailable) setWebUpdate(true);
+    if (status.apkUpdateAvailable) {
+      setApkUpdate({
+        installedVersion: status.current.installedApkVersion,
+        latestVersion: status.latestApkVersion,
+        apkUrl: status.apkUrl,
+        releaseNotes: status.releaseNotes
+      });
     }
   }, []);
 
@@ -143,33 +64,14 @@ export default function AppUpdatePopup() {
   const handleApplyApkUpdate = () => {
     if (!apkUpdate) return;
     setIsUpdating(true);
-    window.__onApkUpdateReady = () => setIsUpdating(false);
-    window.__onApkUpdateFailed = () => setIsUpdating(false);
-
-    if (window.AndroidBridge?.downloadAndInstallUpdate) {
-      window.AndroidBridge.downloadAndInstallUpdate(apkUpdate.apkUrl, apkUpdate.latestVersion);
-      setTimeout(() => setIsUpdating(false), 20000);
-    } else {
-      window.open(apkUpdate.apkUrl, '_blank', 'noopener,noreferrer');
+    triggerApkDownloadOrInstall(apkUpdate.apkUrl, apkUpdate.latestVersion, () => {
       setIsUpdating(false);
-    }
+    });
   };
 
   const handleApplyWebUpdate = async () => {
     setIsUpdating(true);
-    try {
-      const reg = swRegRef.current || (await navigator.serviceWorker?.getRegistration?.());
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
-      if (typeof caches !== 'undefined') {
-        const names = await caches.keys();
-        await Promise.all(names.map((n) => caches.delete(n)));
-      }
-    } catch {
-      // Proceed to reload anyway
-    }
-    window.location.reload();
+    await applyWebUpdate(swRegRef.current);
   };
 
   const handleDismiss = () => {

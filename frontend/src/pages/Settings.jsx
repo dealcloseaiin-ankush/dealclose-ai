@@ -3,6 +3,7 @@ import api from '../services/api'; // Import our Axios instance
 import { Eye, EyeOff, Shield, Plus, Trash2, Briefcase, CheckCircle, Edit, Zap, Database, Upload, Palette, Type } from 'lucide-react';
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
+import AppVersionCard from '../components/AppVersionCard';
 
 export default function Settings() {
   const [waNumberModalWs, setWaNumberModalWs] = useState(null);
@@ -1559,6 +1560,11 @@ export default function Settings() {
                   </a>
                 </div>
               </div>
+            </div>
+
+            {/* APP VERSION & UPDATE CHECKER */}
+            <div className="mt-8 animate-fade-in">
+              <AppVersionCard />
             </div>
 
           </>
