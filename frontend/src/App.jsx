@@ -276,7 +276,11 @@ const PWAInstallPopup = () => {
   return (
     <div className="fixed bottom-4 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:w-96 bg-[#111] border border-gray-700 p-5 rounded-3xl shadow-2xl z-[100] flex flex-col gap-4 animate-fade-in-up">
       <div className="flex items-center gap-4">
-        <div className="w-12 h-12 bg-gradient-to-br from-green-400 to-blue-500 rounded-xl flex items-center justify-center text-2xl shadow-lg">📱</div>
+        <img
+          src="/logo.png"
+          alt="DealClose AI Logo"
+          className="w-12 h-12 rounded-xl bg-white p-1 object-contain shadow-lg shrink-0"
+        />
         <div className="flex-1">
           <h4 className="text-white font-bold text-md">Install DealClose AI</h4>
           <p className="text-gray-400 text-xs mt-0.5">Get faster access & notifications</p>

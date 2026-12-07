@@ -1,3 +1,4 @@
+import toast from 'react-hot-toast';
 import api from '../services/api';
 
 export const DEFAULT_APK_URL =
@@ -150,10 +151,19 @@ export async function applyWebUpdate(swRegistration = null) {
 
 export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVersion = '', onFinish) {
   if (typeof window !== 'undefined' && window.AndroidBridge?.downloadAndInstallUpdate) {
-    window.__onApkUpdateReady = () => onFinish?.(true);
-    window.__onApkUpdateFailed = () => onFinish?.(false);
+    window.__onApkDownloadProgress = (pct) => {
+      toast.loading(`APK Download ho raha hai: ${pct}%`, { id: 'apk-dl-toast', duration: 6000 });
+    };
+    window.__onApkUpdateReady = () => {
+      toast.success('APK Download complete! Install par tap karein.', { id: 'apk-dl-toast' });
+      onFinish?.(true);
+    };
+    window.__onApkUpdateFailed = () => {
+      toast.error('Direct install fail hua — browser se download open ho raha hai.', { id: 'apk-dl-toast' });
+      onFinish?.(false);
+    };
     window.AndroidBridge.downloadAndInstallUpdate(apkUrl, latestVersion || 'latest');
-    setTimeout(() => onFinish?.(true), 20000);
+    setTimeout(() => onFinish?.(true), 25000);
     return;
   }
   window.open(apkUrl, '_blank', 'noopener,noreferrer');

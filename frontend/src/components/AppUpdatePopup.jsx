@@ -86,8 +86,8 @@ export default function AppUpdatePopup() {
   return (
     <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:w-[390px] bg-[#11131d] border border-emerald-500/50 p-4 rounded-2xl shadow-2xl z-[110] space-y-3">
       <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-indigo-600 flex items-center justify-center text-white shrink-0 shadow-lg">
-          {apkUpdate ? <Download size={18} /> : <Sparkles size={18} />}
+        <div className="w-10 h-10 rounded-xl bg-white p-0.5 flex items-center justify-center shrink-0 shadow-lg overflow-hidden">
+          <img src="/logo.png" alt="DealClose AI" className="w-full h-full object-contain" />
         </div>
         <div className="flex-1 min-w-0">
           <h4 className="text-white font-bold text-sm">

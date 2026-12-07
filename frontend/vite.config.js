@@ -96,11 +96,12 @@ export default defineConfig({
       },
       manifest: {
         name: 'DealClose AI',
-        short_name: 'DealClose',
+        short_name: 'DealClose AI',
         description: 'AI Sales & Marketing Automation Suite',
-        start_url: '/mobile',
+        start_url: '/',
         scope: '/',
         display: 'standalone',
+        background_color: '#050505',
         theme_color: '#050505',
         icons: [
           {
@@ -120,6 +121,12 @@ export default defineConfig({
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable'
+          },
+          {
+            src: '/logo.png',
+            sizes: '1024x1024',
+            type: 'image/png',
+            purpose: 'any'
           }
         ]
       }

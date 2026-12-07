@@ -2,7 +2,7 @@
   "name": "DealClose AI",
   "short_name": "DealClose AI",
   "description": "AI Sales & Marketing Automation Suite",
-  "start_url": "/mobile",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#050505",

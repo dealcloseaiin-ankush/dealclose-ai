@@ -61,7 +61,11 @@ export default function Register() {
       });
       navigate('/onboarding?step=2');
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      if (err.code === 'ERR_NETWORK' || err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
+        setError('Server start ho raha hai (cold start). 5 second baad dobara Register / Login try karein.');
+      } else {
+        setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      }
       console.error(err);
     } finally {
       setLoading(false);

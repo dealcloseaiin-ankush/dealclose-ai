@@ -93,8 +93,13 @@ export default function Navbar() {
 
   return (
     <nav className="px-4 py-3 bg-[#0a0a0f] border-b border-gray-800 flex justify-between items-center z-30 select-none relative">
-      {/* Dynamic firm banner */}
-      <div className="font-semibold text-gray-300 text-xs md:text-sm flex items-center gap-2">
+      {/* DealClose Logo + Dynamic firm banner */}
+      <div className="font-semibold text-gray-300 text-xs md:text-sm flex items-center gap-2.5">
+        <img
+          src="/logo.png"
+          alt="DealClose AI Logo"
+          className="w-7 h-7 rounded-lg bg-white p-0.5 object-contain shadow-sm shrink-0"
+        />
         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
         <span>Active Workspace:</span>
         <span className="text-white font-black bg-gray-900 border border-gray-700/60 px-2.5 py-1 rounded-lg shadow-sm">

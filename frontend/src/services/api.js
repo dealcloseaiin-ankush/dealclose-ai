@@ -8,7 +8,7 @@ const getApiBaseUrl = () => {
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
-  timeout: 15000,
+  timeout: 45000,
 });
 
 // Request interceptor for API calls to attach JWT token
@@ -25,10 +25,18 @@ api.interceptors.request.use(
   }
 );
 
-// Response interceptor to handle 401 Unauthorized globally without breaking public or mobile routes
+// Response interceptor to retry transient cold-start timeouts once and handle 401 cleanly
 api.interceptors.response.use(
   response => response,
-  error => {
+  async error => {
+    const config = error.config;
+    const isTransientTimeout = error.code === 'ECONNABORTED' || error.code === 'ERR_NETWORK';
+    if (config && isTransientTimeout && !config.__retriedOnce) {
+      config.__retriedOnce = true;
+      await new Promise((r) => setTimeout(r, 1500));
+      return api.request(config);
+    }
+
     if (error.response && error.response.status === 401) {
       const currentPath = window.location.pathname;
       const isPublicOrMobile = 

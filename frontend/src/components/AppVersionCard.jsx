@@ -170,14 +170,13 @@ export default function AppVersionCard({ compact = false }) {
       {!info.isNativeApk && !hasWebUpdate && (
         <div className="flex items-center justify-between text-[11px] text-gray-400 pt-0.5">
           <span>Android Phone APK chahiye?</span>
-          <a
-            href={status?.apkUrl || DEFAULT_APK_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="text-amber-400 hover:text-amber-300 font-bold underline flex items-center gap-1"
+          <button
+            type="button"
+            onClick={() => triggerApkDownloadOrInstall(status?.apkUrl || DEFAULT_APK_URL, status?.latestApkVersion || 'latest')}
+            className="text-amber-400 hover:text-amber-300 font-bold underline flex items-center gap-1 bg-transparent border-none p-0 cursor-pointer"
           >
             <Download size={12} /> Latest APK ({status?.latestApkVersion ? `v${status.latestApkVersion}` : 'Download'})
-          </a>
+          </button>
         </div>
       )}
     </div>

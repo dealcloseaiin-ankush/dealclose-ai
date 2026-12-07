@@ -57,6 +57,9 @@ class MainActivity : AppCompatActivity() {
     private val FILE_CHOOSER_RESULT_CODE = 1002
     private val VOICE_RECOGNITION_RESULT_CODE = 1004
     private val CONTACTS_PERMISSION_REQUEST_CODE = 1005
+    private var pendingUpdateUrl: String? = null
+    private var pendingUpdateVersion: String = "latest"
+    private lateinit var nativeBridge: AndroidNativeBridge
 
     private lateinit var webViewApp: WebView
     private lateinit var loadingProgress: ProgressBar
@@ -135,10 +138,15 @@ class MainActivity : AppCompatActivity() {
         settings.userAgentString = "${settings.userAgentString} DealCloseApp/1.7.12 (Android Native Luxury)"
 
         // Add Native JavaScript Bridge for Haptics & System Control
-        webViewApp.addJavascriptInterface(AndroidNativeBridge(this, webViewApp), "AndroidBridge")
+        nativeBridge = AndroidNativeBridge(this, webViewApp)
+        webViewApp.addJavascriptInterface(nativeBridge, "AndroidBridge")
 
         webViewApp.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             try {
+                if (url.contains(".apk", ignoreCase = true) || mimeType == "application/vnd.android.package-archive") {
+                    nativeBridge.downloadAndInstallUpdate(url, "latest")
+                    return@setDownloadListener
+                }
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     val request = android.app.DownloadManager.Request(Uri.parse(url))
                     request.setMimeType(mimeType)
@@ -152,10 +160,24 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Throwable) {
                 Log.e("MainActivity", "Download listener error: ${e.message}")
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (ignored: Throwable) {}
             }
         }
 
         webViewApp.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (url.contains(".apk", ignoreCase = true)) {
+                    nativeBridge.downloadAndInstallUpdate(url, "latest")
+                    return true
+                }
+                return false
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 webViewApp.settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
@@ -330,6 +352,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val url = pendingUpdateUrl
+        if (!url.isNullOrBlank()) {
+            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+            if (canInstall) {
+                pendingUpdateUrl = null
+                nativeBridge.downloadAndInstallUpdate(url, pendingUpdateVersion)
+            }
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == FILE_CHOOSER_RESULT_CODE) {
@@ -425,9 +459,11 @@ class MainActivity : AppCompatActivity() {
             if (apkUrl.isBlank()) return
             runOnUiThread {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    pendingUpdateUrl = apkUrl
+                    pendingUpdateVersion = versionName
                     Toast.makeText(
                         context,
-                        "Update install karne ke liye 'Allow from this source' ON karein, phir Update dabayein.",
+                        "Install permission ON karein — wapas aate hi update apne aap shuru ho jayega ✅",
                         Toast.LENGTH_LONG
                     ).show()
                     try {
@@ -447,6 +483,7 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
 
+                loadingProgress.visibility = View.VISIBLE
                 Toast.makeText(context, "DealClose v$versionName download ho raha hai...", Toast.LENGTH_SHORT).show()
             }
 
@@ -462,15 +499,35 @@ class MainActivity : AppCompatActivity() {
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}")
                     }
-                    val bodyBytes = response.body?.byteStream() ?: throw IllegalStateException("Empty APK body")
+                    val body = response.body ?: throw IllegalStateException("Empty APK body")
+                    val totalBytes = body.contentLength()
+                    val bodyStream = body.byteStream()
 
                     val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
                     if (!outDir.exists()) outDir.mkdirs()
-                    val cleanVer = versionName.replace(Regex("[^a-zA-Z0-9._-]"), "")
+                    val cleanVer = versionName.replace(Regex("[^a-zA-Z0-9._-]"), "").ifEmpty { "latest" }
                     val apkFile = File(outDir, "dealclose-update-$cleanVer.apk")
 
+                    val buffer = ByteArray(16384)
+                    var downloaded = 0L
+                    var lastPct = -1
                     FileOutputStream(apkFile).use { fos ->
-                        bodyBytes.copyTo(fos)
+                        while (true) {
+                            val read = bodyStream.read(buffer)
+                            if (read <= 0) break
+                            fos.write(buffer, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct && pct % 10 == 0) {
+                                    lastPct = pct
+                                    runOnUiThread {
+                                        loadingProgress.progress = pct
+                                        webViewApp.evaluateJavascript("window.__onApkDownloadProgress && window.__onApkDownloadProgress($pct);", null)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     val apkUri = FileProvider.getUriForFile(
@@ -485,12 +542,15 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     runOnUiThread {
+                        loadingProgress.visibility = View.GONE
                         webViewApp.evaluateJavascript("window.__onApkUpdateReady && window.__onApkUpdateReady();", null)
+                        Toast.makeText(context, "Download complete! Install par tap karein.", Toast.LENGTH_SHORT).show()
                         context.startActivity(installIntent)
                     }
                 } catch (e: Throwable) {
                     Log.e("AndroidUpdate", "APK download/install failed: ${e.message}")
                     runOnUiThread {
+                        loadingProgress.visibility = View.GONE
                         webViewApp.evaluateJavascript("window.__onApkUpdateFailed && window.__onApkUpdateFailed();", null)
                         Toast.makeText(context, "Browser se update download open ho raha hai...", Toast.LENGTH_SHORT).show()
                         try {

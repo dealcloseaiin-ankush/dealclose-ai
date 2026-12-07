@@ -25,6 +25,7 @@ import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 import AppVersionCard from '../components/AppVersionCard';
+import { triggerApkDownloadOrInstall, DEFAULT_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import {
   saveOfflineSnapshot,
@@ -4769,15 +4770,17 @@ export default function MobileDashboard() {
                       <Smartphone size={13} />
                       <span>Install App</span>
                     </button>
-                    <a
-                      href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk"
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toast.loading('APK update download shuru ho raha hai...', { id: 'apk-dl-toast', duration: 4000 });
+                        triggerApkDownloadOrInstall(DEFAULT_APK_URL, 'latest');
+                      }}
                       className="py-2 px-3 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-xl flex items-center justify-center gap-1.5"
                     >
                       <Download size={13} />
                       <span>Download APK</span>
-                    </a>
+                    </button>
                   </div>
                 </div>
 
