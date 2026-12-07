@@ -8,7 +8,8 @@ const {
   dispatchRemoteCall,
   deviceHeartbeat,
   acknowledgeCallStatus,
-  aiFilterPhoneContacts
+  aiFilterPhoneContacts,
+  getLatestAppVersion
 } = require('./gatewayController');
 const {
   hasValidReplicateToken,
@@ -114,6 +115,29 @@ describe('gatewayController remote dial & AI phonebook filter', () => {
     expect(rolesByPhone['9826222222'].role_id).toBe('painter');
     expect(rolesByPhone['9826444444'].role_id).toBe('thekedar');
     expect(rolesByPhone['9826333333'].isTradeMatch).toBe(false);
+  });
+
+  it('getLatestAppVersion returns valid release metadata cleanly', async () => {
+    const origFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v1.8.9-release',
+        name: 'DealClose v1.8.9',
+        assets: [{ name: 'dealclose-sim-gateway.apk', browser_download_url: 'https://example.com/app.apk' }]
+      })
+    });
+    const res = mockRes();
+    await getLatestAppVersion({}, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: true,
+        latestVersion: '1.8.9',
+        apkUrl: 'https://example.com/app.apk'
+      })
+    );
+    global.fetch = origFetch;
   });
 });
 

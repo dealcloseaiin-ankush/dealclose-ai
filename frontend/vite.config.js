@@ -2,10 +2,32 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const APP_BUILD_ID = process.env.VITE_BUILD_ID || String(Date.now())
+
+function emitVersionJsonPlugin(buildId) {
+  return {
+    name: 'emit-version-json',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({
+          buildId,
+          builtAt: new Date().toISOString()
+        }, null, 2)
+      })
+    }
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+  },
   plugins: [
     react(),
+    emitVersionJsonPlugin(APP_BUILD_ID),
     VitePWA({
       registerType: 'autoUpdate',
       workbox: {
@@ -14,9 +36,14 @@ export default defineConfig({
         skipWaiting: true,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,webmanifest,woff2}'],
+        globIgnores: ['version.json'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/version\.json/],
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname === '/version.json',
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',

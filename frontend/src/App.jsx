@@ -8,6 +8,7 @@ import { useAuth } from './hooks/useAuth';
 import { useInboxStore } from './store/inboxStore';
 import { isRealMobileDevice } from './utils/deviceDetect';
 import { recoverFromStaleChunk } from './utils/chunkRecovery';
+import AppUpdatePopup from './components/AppUpdatePopup';
 
 // 🚀 PERFORMANCE & AUTO-RECOVERY: Retry once on transient network blip, then recover cleanly from stale deploy chunks
 const lazyWithRetry = (componentImport) =>
@@ -296,6 +297,7 @@ export default function App() {
       <Toaster position="top-center" reverseOrder={false} />
       <GlobalNotification />
       <PWAInstallPopup />
+      <AppUpdatePopup />
       <Suspense fallback={<div className="h-screen bg-[#050505] flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-purple-500"></div></div>}>
         <Routes>
           <Route path="/" element={<RootRoute><LandingPage /></RootRoute>} />

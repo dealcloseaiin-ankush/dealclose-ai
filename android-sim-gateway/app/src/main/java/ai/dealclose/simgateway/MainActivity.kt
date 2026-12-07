@@ -17,6 +17,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.telecom.TelecomManager
 import android.util.Log
@@ -30,8 +31,14 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * 🚀 DEALCLOSE AI - LUXURY NATIVE BUSINESS APPLICATION (v1.7.0)
@@ -394,7 +401,108 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.8.1"
+        fun getAppVersion(): String {
+            return try {
+                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                pInfo.versionName ?: "1.8.4"
+            } catch (e: Throwable) {
+                "1.8.4"
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersionCode(): Long {
+            return try {
+                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                PackageInfoCompat.getLongVersionCode(pInfo)
+            } catch (e: Throwable) {
+                0L
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallUpdate(apkUrl: String, versionName: String) {
+            if (apkUrl.isBlank()) return
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    Toast.makeText(
+                        context,
+                        "Update install karne ke liye 'Allow from this source' ON karein, phir Update dabayein.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    try {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}")
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(settingsIntent)
+                    } catch (e: Throwable) {
+                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(browserIntent)
+                    }
+                    return@runOnUiThread
+                }
+
+                Toast.makeText(context, "DealClose v$versionName download ho raha hai...", Toast.LENGTH_SHORT).show()
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                return
+            }
+
+            Thread {
+                try {
+                    val downloadClient = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build()
+                    val request = Request.Builder().url(apkUrl).build()
+                    val response = downloadClient.newCall(request).execute()
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}")
+                    }
+                    val bodyBytes = response.body?.byteStream() ?: throw IllegalStateException("Empty APK body")
+
+                    val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                    if (!outDir.exists()) outDir.mkdirs()
+                    val cleanVer = versionName.replace(Regex("[^a-zA-Z0-9._-]"), "")
+                    val apkFile = File(outDir, "dealclose-update-$cleanVer.apk")
+
+                    FileOutputStream(apkFile).use { fos ->
+                        bodyBytes.copyTo(fos)
+                    }
+
+                    val apkUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        apkFile
+                    )
+
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+
+                    runOnUiThread {
+                        webViewApp.evaluateJavascript("window.__onApkUpdateReady && window.__onApkUpdateReady();", null)
+                        context.startActivity(installIntent)
+                    }
+                } catch (e: Throwable) {
+                    Log.e("AndroidUpdate", "APK download/install failed: ${e.message}")
+                    runOnUiThread {
+                        webViewApp.evaluateJavascript("window.__onApkUpdateFailed && window.__onApkUpdateFailed();", null)
+                        Toast.makeText(context, "Browser se update download open ho raha hai...", Toast.LENGTH_SHORT).show()
+                        try {
+                            val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(fallbackIntent)
+                        } catch (ignored: Throwable) {}
+                    }
+                }
+            }.start()
+        }
 
         @JavascriptInterface
         fun requestDefaultDialerRole() {

@@ -967,3 +967,56 @@ exports.disconnectGatewayDevice = async (req, res) => {
     res.status(500).json({ success: false, message: err.message });
   }
 };
+
+// 🔄 18. LATEST ANDROID APK / APP VERSION CHECKER (Works for GitHub APK, Indus Appstore & Website Installs)
+let cachedReleaseInfo = null;
+let cachedReleaseAt = 0;
+
+exports.getLatestAppVersion = async (req, res) => {
+  const DEFAULT_VERSION = process.env.LATEST_ANDROID_VERSION || '1.8.4';
+  const DEFAULT_APK_URL =
+    process.env.LATEST_ANDROID_APK_URL ||
+    'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
+
+  try {
+    if (cachedReleaseInfo && Date.now() - cachedReleaseAt < 3 * 60 * 1000) {
+      return res.status(200).json(cachedReleaseInfo);
+    }
+
+    const ghRes = await fetch('https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'DealClose-Server' }
+    });
+
+    if (ghRes.ok) {
+      const rel = await ghRes.json();
+      const rawTag = String(rel.tag_name || '').trim();
+      const cleanVer = rawTag.replace(/^v/i, '').replace(/-release$/i, '').trim() || DEFAULT_VERSION;
+      const apkAsset = Array.isArray(rel.assets)
+        ? rel.assets.find((a) => a.name === 'dealclose-sim-gateway.apk') ||
+          rel.assets.find((a) => a.name && a.name.endsWith('.apk'))
+        : null;
+
+      cachedReleaseInfo = {
+        success: true,
+        latestVersion: cleanVer,
+        latestVersionTag: rawTag || `v${cleanVer}`,
+        apkUrl: apkAsset?.browser_download_url || DEFAULT_APK_URL,
+        releaseNotes: String(rel.body || rel.name || 'Performance & feature improvements').slice(0, 300),
+        checkedAt: new Date().toISOString()
+      };
+      cachedReleaseAt = Date.now();
+      return res.status(200).json(cachedReleaseInfo);
+    }
+  } catch (err) {
+    console.warn('[AppVersion Check] GitHub release lookup warning:', err.message);
+  }
+
+  return res.status(200).json({
+    success: true,
+    latestVersion: cachedReleaseInfo?.latestVersion || DEFAULT_VERSION,
+    latestVersionTag: cachedReleaseInfo?.latestVersionTag || `v${DEFAULT_VERSION}`,
+    apkUrl: cachedReleaseInfo?.apkUrl || DEFAULT_APK_URL,
+    releaseNotes: cachedReleaseInfo?.releaseNotes || 'Latest DealClose AI update available',
+    checkedAt: new Date().toISOString()
+  });
+};
