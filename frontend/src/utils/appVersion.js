@@ -151,6 +151,7 @@ export async function applyWebUpdate(swRegistration = null) {
 
 export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVersion = '', onFinish) {
   if (typeof window !== 'undefined' && window.AndroidBridge?.downloadAndInstallUpdate) {
+    // Old APK (< v1.8.6) lacks openInExternalBrowser; use direct DownloadManager URL if needed cleanly
     window.__onApkDownloadProgress = (pct) => {
       toast.loading(`APK Download ho raha hai: ${pct}%`, { id: 'apk-dl-toast', duration: 6000 });
     };
@@ -159,21 +160,27 @@ export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVers
       onFinish?.(true);
     };
     window.__onApkUpdateFailed = () => {
-      toast.error('Direct install fail hua — browser se download open ho raha hai.', { id: 'apk-dl-toast' });
+      toast.error('Direct download slow hai — browser download shuru ho raha hai.', { id: 'apk-dl-toast' });
       onFinish?.(false);
     };
     window.AndroidBridge.downloadAndInstallUpdate(apkUrl, latestVersion || 'latest');
     setTimeout(() => onFinish?.(true), 12000);
     return;
   }
-  window.open(apkUrl, '_blank', 'noopener,noreferrer');
+  window.location.assign(apkUrl);
   onFinish?.(true);
 }
 
 export function openApkInExternalBrowser(apkUrl = DEFAULT_APK_URL) {
+  const safeProxyUrl = 'https://dealclose-ai.onrender.com/api/gateway/download-apk';
   if (typeof window !== 'undefined' && window.AndroidBridge?.openInExternalBrowser) {
-    window.AndroidBridge.openInExternalBrowser(apkUrl);
+    window.AndroidBridge.openInExternalBrowser(apkUrl || safeProxyUrl);
     return;
   }
-  window.open(apkUrl, '_blank', 'noopener,noreferrer');
+  if (typeof window !== 'undefined' && window.AndroidBridge?.isNativeApp?.()) {
+    // In v1.8.4/v1.8.5 WebView, same-window navigation triggers Android DownloadListener (unlike _blank)
+    window.location.href = safeProxyUrl;
+    return;
+  }
+  window.location.assign(apkUrl || safeProxyUrl);
 }

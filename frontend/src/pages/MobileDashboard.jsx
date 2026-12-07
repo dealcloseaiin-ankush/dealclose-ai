@@ -78,7 +78,7 @@ const formatRelativeChatTime = (dateInput) => {
 };
 
 export default function MobileDashboard() {
-  const { user, login, logout } = useAuth();
+  const { user, login, resetPassword, logout } = useAuth();
 
   // ─────────────────────────────────────────────────────────────
   // 1. PRIMARY NAVIGATION & ROUTER STATE (PERSISTED ON REFRESH)
@@ -175,7 +175,12 @@ export default function MobileDashboard() {
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isResetPasswordMode, setIsResetPasswordMode] = useState(false);
+  const [mobileLoginError, setMobileLoginError] = useState('');
   const [loginMode, setLoginMode] = useState('password'); // 'password' | 'otp'
+  const [oldPasswordInput, setOldPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [otpLoginPhone, setOtpLoginPhone] = useState('');
   const [otpLoginSent, setOtpLoginSent] = useState(false);
   const [otpLoginCode, setOtpLoginCode] = useState('');
@@ -1627,16 +1632,33 @@ export default function MobileDashboard() {
 
   const handleMobileLogin = async (e) => {
     if (e) e.preventDefault();
+    setMobileLoginError('');
     setIsLoggingIn(true);
     try {
-      await login(loginEmail, loginPassword);
-      setShowLoginModal(false);
-      setIsLoggingIn(false);
-      fetchLiveBackendData();
-      toast.success('Login Successful! Welcome to DealClose AI Mobile! 🚀');
+      if (isResetPasswordMode) {
+        if (!loginEmail.trim() || !loginPassword || loginPassword.length < 4) {
+          setIsLoggingIn(false);
+          setMobileLoginError('Apni Gmail ID aur kam se kam 4 character ka naya password daalein.');
+          return;
+        }
+        await resetPassword(loginEmail.trim(), loginPassword);
+        setShowLoginModal(false);
+        setIsResetPasswordMode(false);
+        setIsLoggingIn(false);
+        fetchLiveBackendData();
+        toast.success('Naya Password Set ho gaya! Welcome back 🚀');
+      } else {
+        await login(loginEmail.trim(), loginPassword);
+        setShowLoginModal(false);
+        setIsLoggingIn(false);
+        fetchLiveBackendData();
+        toast.success('Login Successful! Welcome to DealClose AI Mobile! 🚀');
+      }
     } catch (err) {
       setIsLoggingIn(false);
-      toast.error(err.response?.data?.message || err.message || 'Login failed. Please check your credentials.');
+      const errMsg = err.response?.data?.message || err.message || 'Login failed. Please check your credentials.';
+      setMobileLoginError(errMsg);
+      toast.error(errMsg);
     }
   };
 
@@ -6173,7 +6195,68 @@ export default function MobileDashboard() {
             {/* SUB-SCREEN 7: SETTINGS, PROFILE, LOGO & CHANNELS */}
             {menuSubScreen === 'settings_ai_training' && (
               <div className="space-y-4 pb-8">
-                
+
+                {/* 0. Quick Change Password (Old + New Password) */}
+                {user && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newPasswordInput || newPasswordInput.length < 6) {
+                        toast.error('Naya password kam se kam 6 characters ka hona chahiye.');
+                        return;
+                      }
+                      setIsChangingPassword(true);
+                      try {
+                        const res = await api.post('/users/change-password', {
+                          oldPassword: oldPasswordInput,
+                          newPassword: newPasswordInput
+                        });
+                        if (res.data?.success) {
+                          toast.success('Password successfully change ho gaya! 🔑');
+                          setOldPasswordInput('');
+                          setNewPasswordInput('');
+                        }
+                      } catch (err) {
+                        toast.error(err.response?.data?.message || 'Password change fail hua.');
+                      } finally {
+                        setIsChangingPassword(false);
+                      }
+                    }}
+                    className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl space-y-2.5 text-xs shadow-sm"
+                  >
+                    <div className="flex items-center justify-between border-b border-gray-800/80 pb-2">
+                      <span className="font-bold text-white flex items-center gap-1.5">
+                        <Key size={14} className="text-purple-400" />
+                        <span>Change Password (Old &amp; New)</span>
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={isChangingPassword}
+                        className="px-2.5 py-1 bg-purple-600 text-white font-black text-[10px] rounded-lg disabled:opacity-50"
+                      >
+                        {isChangingPassword ? 'Saving...' : 'Update Password'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <input
+                        type="password"
+                        value={oldPasswordInput}
+                        onChange={(e) => setOldPasswordInput(e.target.value)}
+                        placeholder="Purana (Old) Password (optional)"
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white focus:outline-none focus:border-purple-500 font-mono"
+                      />
+                      <input
+                        type="password"
+                        value={newPasswordInput}
+                        onChange={(e) => setNewPasswordInput(e.target.value)}
+                        placeholder="Naya (New) Password (min 6 chars)"
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white focus:outline-none focus:border-purple-500 font-mono"
+                        required
+                      />
+                    </div>
+                  </form>
+                )}
+
                 {/* 1. Business Profile, Logo & Contact Numbers */}
                 <form onSubmit={handleSaveBusinessProfile} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2.5 text-xs shadow-sm">
                   <div className="flex items-center justify-between border-b border-gray-800/80 pb-2">
@@ -7328,11 +7411,26 @@ export default function MobileDashboard() {
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-gray-400">Password:</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-bold text-gray-400">
+                    {isResetPasswordMode ? 'Naya Password Daalein:' : 'Password:'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsResetPasswordMode(!isResetPasswordMode);
+                      setMobileLoginError('');
+                    }}
+                    className="text-[10px] font-bold text-amber-300 hover:text-amber-200 underline"
+                  >
+                    {isResetPasswordMode ? '← Back to Normal Login' : 'Forgot / Naya Password Set Karein?'}
+                  </button>
+                </div>
                 <div className="relative">
                   <input
                     type={showLoginPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete={isResetPasswordMode ? 'new-password' : 'current-password'}
+                    placeholder={isResetPasswordMode ? 'Apna naya password likhein' : '••••••••'}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     className="w-full bg-black border border-gray-800 rounded-xl p-2 pr-9 text-white focus:outline-none focus:border-emerald-500 font-mono"
@@ -7348,12 +7446,33 @@ export default function MobileDashboard() {
                 </div>
               </div>
 
+              {mobileLoginError && (
+                <div className="bg-red-950/40 border border-red-500/40 rounded-xl p-2 text-[11px] text-red-300 space-y-1.5 text-center">
+                  <p>{mobileLoginError}</p>
+                  {!isResetPasswordMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsResetPasswordMode(true);
+                        setMobileLoginError('');
+                        toast('Upar apna Naya Password likh kar "Set Password & Login" dabayein');
+                      }}
+                      className="text-[11px] font-bold text-amber-300 underline"
+                    >
+                      🔑 Naya Password Set Karke Turant Login Karein →
+                    </button>
+                  )}
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={isLoggingIn}
-                className="w-full py-2.5 bg-gray-800 hover:bg-gray-700 text-white font-bold rounded-xl text-xs shadow-md mt-1"
+                className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md mt-1"
               >
-                {isLoggingIn ? 'Logging In...' : 'Sign In with Password'}
+                {isLoggingIn
+                  ? 'Processing...'
+                  : (isResetPasswordMode ? 'Naya Password Set Karein & Login 🔑' : 'Sign In with Password')}
               </button>
             </form>
             )}

@@ -1049,3 +1049,26 @@ exports.getLatestAppVersion = async (req, res) => {
     checkedAt: new Date().toISOString()
   });
 };
+
+// 📦 19. DIRECT APK DOWNLOAD STREAM / REDIRECT (Reliable fallback for Android WebView & Browsers)
+exports.downloadLatestApk = async (req, res) => {
+  const FALLBACK_URL =
+    process.env.LATEST_ANDROID_APK_URL ||
+    'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
+  try {
+    const targetUrl = cachedReleaseInfo?.apkUrl || FALLBACK_URL;
+    const upstream = await fetch(targetUrl, { redirect: 'follow' });
+    if (upstream.ok && upstream.body) {
+      const contentLen = upstream.headers.get('content-length');
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="dealclose-sim-gateway.apk"');
+      if (contentLen) res.setHeader('Content-Length', contentLen);
+      const { Readable } = require('stream');
+      return Readable.fromWeb(upstream.body).pipe(res);
+    }
+    return res.redirect(302, targetUrl);
+  } catch (err) {
+    console.warn('[Download APK Proxy] Redirecting to GitHub:', err.message);
+    return res.redirect(302, FALLBACK_URL);
+  }
+};

@@ -22,12 +22,14 @@ const {
   submitCallResult,
   parseDiaryNotes,
   updateShopCallingProfile,
-  getLatestAppVersion
+  getLatestAppVersion,
+  downloadLatestApk
 } = require('../controllers/gatewayController');
 const { protect } = require('../middleware/authMiddleware');
 
 // 📱 Android SIM Gateway Device Pairing & Heartbeat
 router.get('/app-version', getLatestAppVersion); // Public latest APK version metadata
+router.get('/download-apk', downloadLatestApk); // Direct APK stream/redirect for reliable WebView/Browser downloads
 router.post('/generate-code', protect, generatePairingCode);
 router.post('/register', registerDevice); // Called by phone APK with pairing code
 router.post('/heartbeat', deviceHeartbeat); // Called by phone APK to ping & fetch pending dial commands
