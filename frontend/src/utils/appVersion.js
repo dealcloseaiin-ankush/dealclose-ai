@@ -163,9 +163,17 @@ export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVers
       onFinish?.(false);
     };
     window.AndroidBridge.downloadAndInstallUpdate(apkUrl, latestVersion || 'latest');
-    setTimeout(() => onFinish?.(true), 25000);
+    setTimeout(() => onFinish?.(true), 12000);
     return;
   }
   window.open(apkUrl, '_blank', 'noopener,noreferrer');
   onFinish?.(true);
+}
+
+export function openApkInExternalBrowser(apkUrl = DEFAULT_APK_URL) {
+  if (typeof window !== 'undefined' && window.AndroidBridge?.openInExternalBrowser) {
+    window.AndroidBridge.openInExternalBrowser(apkUrl);
+    return;
+  }
+  window.open(apkUrl, '_blank', 'noopener,noreferrer');
 }

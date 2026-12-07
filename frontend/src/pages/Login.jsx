@@ -176,7 +176,20 @@ export default function Login() {
               </button>
             </div>
           </div>
-          {error && <p className="text-sm text-red-500 text-center">{error}</p>}
+          {error && (
+            <div className="text-sm text-red-400 text-center space-y-1.5 bg-red-950/30 border border-red-500/30 rounded-lg p-2.5">
+              <p>{error}</p>
+              {!isResetMode && /password|invalid/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={() => { setIsResetMode(true); setError(''); setSuccessMsg('Apna naya password neeche daalkar "Update Password & Sign In" dabayein.'); }}
+                  className="text-xs font-bold text-amber-300 underline hover:text-amber-200"
+                >
+                  🔑 Naya Password Set Karke Turant Login Karein →
+                </button>
+              )}
+            </div>
+          )}
           {successMsg && <p className="text-sm text-green-500 text-center">{successMsg}</p>}
           <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white p-3 rounded-lg font-bold hover:opacity-90 transition-opacity">
             {loading ? 'Processing...' : (isResetMode ? 'Update Password & Sign In' : 'Sign In')}

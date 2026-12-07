@@ -6,6 +6,7 @@ import {
   fetchAppUpdateStatus,
   applyWebUpdate,
   triggerApkDownloadOrInstall,
+  openApkInExternalBrowser,
   DEFAULT_APK_URL
 } from '../utils/appVersion';
 
@@ -135,33 +136,44 @@ export default function AppVersionCard({ compact = false }) {
 
       {/* Action Buttons when an update is available (or quick APK download on Desktop) */}
       {(hasApkUpdate || hasWebUpdate) && (
-        <div className="flex flex-wrap gap-2 pt-1">
+        <div className="space-y-2 pt-1">
+          <div className="flex flex-wrap gap-2">
+            {hasApkUpdate && (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => {
+                  setUpdating(true);
+                  triggerApkDownloadOrInstall(status.apkUrl, status.latestApkVersion, () => setUpdating(false));
+                }}
+                className="flex-1 py-2 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
+              >
+                <Download size={14} />
+                <span>{updating ? 'Downloading APK...' : `Download APK Update (v${status.latestApkVersion})`}</span>
+              </button>
+            )}
+            {hasWebUpdate && (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={async () => {
+                  setUpdating(true);
+                  await applyWebUpdate(status.swRegistration);
+                }}
+                className="flex-1 py-2 px-4 bg-gradient-to-r from-indigo-600 to-blue-600 hover:opacity-95 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw size={14} />
+                <span>{updating ? 'Updating...' : 'Update Web / Desktop App Now 🔄'}</span>
+              </button>
+            )}
+          </div>
           {hasApkUpdate && (
             <button
               type="button"
-              disabled={updating}
-              onClick={() => {
-                setUpdating(true);
-                triggerApkDownloadOrInstall(status.apkUrl, status.latestApkVersion, () => setUpdating(false));
-              }}
-              className="flex-1 py-2 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
+              onClick={() => openApkInExternalBrowser(status.apkUrl)}
+              className="w-full text-center text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
             >
-              <Download size={14} />
-              <span>{updating ? 'Downloading APK...' : `Download APK Update (v${status.latestApkVersion})`}</span>
-            </button>
-          )}
-          {hasWebUpdate && (
-            <button
-              type="button"
-              disabled={updating}
-              onClick={async () => {
-                setUpdating(true);
-                await applyWebUpdate(status.swRegistration);
-              }}
-              className="flex-1 py-2 px-4 bg-gradient-to-r from-indigo-600 to-blue-600 hover:opacity-95 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
-            >
-              <RefreshCw size={14} />
-              <span>{updating ? 'Updating...' : 'Update Web / Desktop App Now 🔄'}</span>
+              Browser se direct APK download karein 🌐
             </button>
           )}
         </div>

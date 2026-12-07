@@ -3,7 +3,8 @@ import { RefreshCw, Download, Sparkles, X, Loader2 } from 'lucide-react';
 import {
   fetchAppUpdateStatus,
   applyWebUpdate,
-  triggerApkDownloadOrInstall
+  triggerApkDownloadOrInstall,
+  openApkInExternalBrowser
 } from '../utils/appVersion';
 
 export default function AppUpdatePopup() {
@@ -136,6 +137,16 @@ export default function AppUpdatePopup() {
           Baad Me
         </button>
       </div>
+
+      {apkUpdate && (
+        <button
+          type="button"
+          onClick={() => openApkInExternalBrowser(apkUpdate.apkUrl)}
+          className="w-full text-center text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+        >
+          Download hang ho to Browser se direct APK download karein 🌐
+        </button>
+      )}
     </div>
   );
 }

@@ -973,7 +973,7 @@ let cachedReleaseInfo = null;
 let cachedReleaseAt = 0;
 
 exports.getLatestAppVersion = async (req, res) => {
-  const DEFAULT_VERSION = process.env.LATEST_ANDROID_VERSION || '1.8.4';
+  const DEFAULT_VERSION = process.env.LATEST_ANDROID_VERSION || '1.8.6';
   const DEFAULT_APK_URL =
     process.env.LATEST_ANDROID_APK_URL ||
     'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
@@ -981,6 +981,35 @@ exports.getLatestAppVersion = async (req, res) => {
   try {
     if (cachedReleaseInfo && Date.now() - cachedReleaseAt < 3 * 60 * 1000) {
       return res.status(200).json(cachedReleaseInfo);
+    }
+
+    // Primary fast check: GitHub web /releases/latest 302 Location header (never hits REST API IP rate limits!)
+    try {
+      const redirRes = await fetch('https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest', {
+        method: 'HEAD',
+        redirect: 'manual',
+        headers: { 'User-Agent': 'DealClose-Server' }
+      });
+      const loc = redirRes.headers?.get?.('location') || '';
+      const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/i);
+      if (tagMatch && tagMatch[1]) {
+        const rawTag = tagMatch[1].trim();
+        const cleanVer = rawTag.replace(/^v/i, '').replace(/-release$/i, '').trim();
+        if (cleanVer) {
+          cachedReleaseInfo = {
+            success: true,
+            latestVersion: cleanVer,
+            latestVersionTag: rawTag,
+            apkUrl: `https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/download/${rawTag}/dealclose-sim-gateway.apk`,
+            releaseNotes: `DealClose AI ${rawTag}`,
+            checkedAt: new Date().toISOString()
+          };
+          cachedReleaseAt = Date.now();
+          return res.status(200).json(cachedReleaseInfo);
+        }
+      }
+    } catch {
+      // Fall through to GitHub REST API check
     }
 
     const ghRes = await fetch('https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest', {

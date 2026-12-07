@@ -59,6 +59,8 @@ class MainActivity : AppCompatActivity() {
     private val CONTACTS_PERMISSION_REQUEST_CODE = 1005
     private var pendingUpdateUrl: String? = null
     private var pendingUpdateVersion: String = "latest"
+    @Volatile
+    private var isDownloadingUpdate: Boolean = false
     private lateinit var nativeBridge: AndroidNativeBridge
 
     private lateinit var webViewApp: WebView
@@ -455,8 +457,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openInExternalBrowser(url: String) {
+            if (url.isBlank()) return
+            runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (e: Throwable) {
+                    Toast.makeText(context, "Browser open nahi ho paaya", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun downloadAndInstallUpdate(apkUrl: String, versionName: String) {
             if (apkUrl.isBlank()) return
+            if (isDownloadingUpdate) {
+                runOnUiThread {
+                    Toast.makeText(context, "Download pehle se chal raha hai... thoda wait karein", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
             runOnUiThread {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                     pendingUpdateUrl = apkUrl
@@ -475,10 +498,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         context.startActivity(settingsIntent)
                     } catch (e: Throwable) {
-                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(browserIntent)
+                        openInExternalBrowser(apkUrl)
                     }
                     return@runOnUiThread
                 }
@@ -491,9 +511,17 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            isDownloadingUpdate = true
             Thread {
                 try {
-                    val downloadClient = OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build()
+                    val downloadClient = OkHttpClient.Builder()
+                        .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                        .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .followSslRedirects(true)
+                        .build()
                     val request = Request.Builder().url(apkUrl).build()
                     val response = downloadClient.newCall(request).execute()
                     if (!response.isSuccessful) {
@@ -552,14 +580,11 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         loadingProgress.visibility = View.GONE
                         webViewApp.evaluateJavascript("window.__onApkUpdateFailed && window.__onApkUpdateFailed();", null)
-                        Toast.makeText(context, "Browser se update download open ho raha hai...", Toast.LENGTH_SHORT).show()
-                        try {
-                            val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(fallbackIntent)
-                        } catch (ignored: Throwable) {}
+                        Toast.makeText(context, "Browser se direct download open ho raha hai...", Toast.LENGTH_SHORT).show()
+                        openInExternalBrowser(apkUrl)
                     }
+                } finally {
+                    isDownloadingUpdate = false
                 }
             }.start()
         }

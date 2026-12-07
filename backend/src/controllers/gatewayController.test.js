@@ -119,13 +119,10 @@ describe('gatewayController remote dial & AI phonebook filter', () => {
 
   it('getLatestAppVersion returns valid release metadata cleanly', async () => {
     const origFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        tag_name: 'v1.8.9-release',
-        name: 'DealClose v1.8.9',
-        assets: [{ name: 'dealclose-sim-gateway.apk', browser_download_url: 'https://example.com/app.apk' }]
-      })
+    global.fetch = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 302,
+      headers: { get: () => 'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/tag/v1.8.9-release' }
     });
     const res = mockRes();
     await getLatestAppVersion({}, res);
@@ -134,7 +131,7 @@ describe('gatewayController remote dial & AI phonebook filter', () => {
       expect.objectContaining({
         success: true,
         latestVersion: '1.8.9',
-        apkUrl: 'https://example.com/app.apk'
+        apkUrl: 'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/download/v1.8.9-release/dealclose-sim-gateway.apk'
       })
     );
     global.fetch = origFetch;
