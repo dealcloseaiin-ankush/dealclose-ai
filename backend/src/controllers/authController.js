@@ -1925,11 +1925,24 @@ exports.getPublicDigitalCard = async (req, res) => {
       ) || (user.workspaces[parseInt(wsParam, 10)] || null);
     }
 
+    const wsIG = targetWs?.instagramConfig?.accessToken ? targetWs.instagramConfig : null;
+    const activeIG = wsIG || (user.instagramConfig?.accessToken ? user.instagramConfig : null);
+
     const businessName = targetWs ? targetWs.name : (brandKit.businessName || user.businessName || 'Our Business');
     const phone = targetWs?.phone || user.phone || user.ownerPhone || '';
     const email = targetWs?.email || user.email || '';
-    const address = cardConfig.address || brandKit.address || '';
-    const mapsUrl = cardConfig.mapsUrl || targetWs?.googleBusinessLink || cardConfig.googleBusiness || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
+    const address = targetWs?.address || cardConfig.address || brandKit.address || '';
+    const mapsUrl = targetWs?.mapsUrl || cardConfig.mapsUrl || targetWs?.googleBusinessLink || cardConfig.googleBusiness || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
+
+    let resolvedLogoUrl =
+      targetWs?.logoUrl ||
+      targetWs?.logo ||
+      (targetWs ? targetWs?.instagramConfig?.profilePictureUrl : '') ||
+      brandKit.logoUrl ||
+      user.logo ||
+      cardConfig.avatarUrl ||
+      user.instagramConfig?.profilePictureUrl ||
+      '';
 
     const cardProducts = Array.isArray(cardConfig.products) && cardConfig.products.length > 0
       ? cardConfig.products
@@ -1943,129 +1956,181 @@ exports.getPublicDigitalCard = async (req, res) => {
     const publicProfile = {
       userId: user._id,
       businessName,
-      businessType: brandKit.category || user.businessDescription || '',
+      businessType: brandKit.category || (targetWs ? targetWs.description : user.businessDescription) || '',
       ownerName: cardConfig.ownerName || user.fullName || user.name || 'Business Owner',
       designation: cardConfig.designation || (targetWs ? 'Branch Manager' : 'Business Owner'),
-      tagline: cardConfig.tagline || brandKit.category || user.businessDescription || 'Welcome to our official digital profile',
+      tagline: (targetWs ? targetWs.description : '') || cardConfig.tagline || brandKit.category || user.businessDescription || 'Welcome to our official digital profile',
       phone,
       email,
-      logoUrl: brandKit.logoUrl || cardConfig.avatarUrl || '',
+      logoUrl: resolvedLogoUrl,
       address,
       openingHours: cardConfig.openingHours || '',
       mapsUrl,
-      upiId: cardConfig.upiId || targetWs?.upiId || '',
+      upiId: targetWs?.upiId || cardConfig.upiId || '',
       socialLinks: {
-        instagram: cardConfig.instagram || targetWs?.instagramLink || (user.instagramConfig?.username ? `https://instagram.com/${user.instagramConfig.username}` : ''),
-        youtube: cardConfig.youtube || targetWs?.youtubeLink || '',
-        facebook: cardConfig.facebook || targetWs?.facebookLink || '',
+        instagram: (targetWs ? (targetWs.instagramLink || targetWs.instagram) : '') || cardConfig.instagram || (activeIG?.username ? `https://instagram.com/${activeIG.username}` : ''),
+        youtube: (targetWs ? targetWs.youtubeLink : '') || cardConfig.youtube || '',
+        facebook: (targetWs ? (targetWs.facebookLink || targetWs.facebook) : '') || cardConfig.facebook || '',
         googleReview: targetWs?.googleBusinessLink || cardConfig.googleReview || cardConfig.googleReviewLink || (cardConfig.googlePlaceId ? `https://search.google.com/local/writereview?placeid=${cardConfig.googlePlaceId}` : ''),
-        website: cardConfig.website || targetWs?.website || targetWs?.externalApiUrl || user.externalApiUrl || ''
+        website: (targetWs ? (targetWs.website || targetWs.externalApiUrl) : '') || cardConfig.website || user.externalApiUrl || ''
       },
       products: cardProducts,
-      customLinks: Array.isArray(cardConfig.customLinks) ? cardConfig.customLinks : [],
+      customLinks: Array.isArray(targetWs?.customLinks) && targetWs.customLinks.length > 0
+        ? targetWs.customLinks
+        : (Array.isArray(cardConfig.customLinks) ? cardConfig.customLinks : []),
       featuredVideo: cardConfig.featuredVideo || '',
       isPremium: user.isPremium === true || user.role === 'owner' || user.role === 'superadmin'
     };
 
-    // 🚀 Auto-Fetch Published Posts & Reels (ZERO manual URL needed)
+    // 🚀 Auto-Fetch Fresh Published Posts & Reels (Live Meta Graph API first so CDN URLs never expire, with DB fallback)
     let recentMedia = [];
     try {
-      const posts = await Post.find({
-        userId: user._id,
-        status: 'published',
-        isDeleted: false
-      })
-      .sort({ publishedAt: -1, createdAt: -1 })
-      .limit(8)
-      .select('caption mediaUrls publishedAt platforms platformPostIds');
+      if (activeIG?.accessToken) {
+        const useNativeIg = activeIG.loginType === 'instagram_business_login' || activeIG.loginType === 'instagram_basic_display';
+        const igAccountId = activeIG.instagramBusinessAccountId || activeIG.instagramAccountId;
+        const igMediaUrl = useNativeIg
+          ? 'https://graph.instagram.com/v19.0/me/media'
+          : (igAccountId ? `https://graph.facebook.com/v19.0/${igAccountId}/media` : null);
 
-      if (posts && posts.length > 0) {
-        recentMedia = posts.map(p => ({
-          id: p._id,
-          caption: p.caption || '',
-          mediaUrl: p.mediaUrls && p.mediaUrls[0] ? p.mediaUrls[0].url : '',
-          mediaType: p.mediaUrls && p.mediaUrls[0] ? p.mediaUrls[0].type : 'image',
-          publishedAt: p.publishedAt || p.createdAt,
-          permalink: p.platformPostIds?.instagram ? `https://instagram.com/p/${p.platformPostIds.instagram}` : ''
-        }));
-      }
-
-      // If no local posts, but Meta Instagram Token is active, query Graph API safely
-      if (recentMedia.length === 0 && user.instagramConfig?.accessToken && user.instagramConfig?.instagramBusinessAccountId) {
-        try {
-          const igRes = await axios.get(
-            `https://graph.facebook.com/v21.0/${user.instagramConfig.instagramBusinessAccountId}/media`,
-            {
+        if (igMediaUrl) {
+          try {
+            const igRes = await axios.get(igMediaUrl, {
               params: {
                 fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp',
                 limit: 8,
-                access_token: user.instagramConfig.accessToken
+                access_token: activeIG.accessToken
               },
-              timeout: 3000
+              timeout: 4500
+            });
+            if (igRes.data?.data && Array.isArray(igRes.data.data)) {
+              recentMedia = igRes.data.data
+                .filter(item => item.media_url || item.thumbnail_url)
+                .map(item => ({
+                  id: item.id,
+                  caption: item.caption || '',
+                  mediaUrl: item.media_type === 'VIDEO' ? (item.thumbnail_url || item.media_url || '') : (item.media_url || item.thumbnail_url || ''),
+                  mediaType: item.media_type === 'VIDEO' ? 'video' : 'image',
+                  permalink: item.permalink || '',
+                  publishedAt: item.timestamp
+                }));
             }
-          );
-          if (igRes.data?.data && Array.isArray(igRes.data.data)) {
-            recentMedia = igRes.data.data.map(item => ({
-              id: item.id,
-              caption: item.caption || '',
-              mediaUrl: item.media_url || item.thumbnail_url || '',
-              mediaType: item.media_type === 'VIDEO' ? 'video' : 'image',
-              permalink: item.permalink || '',
-              publishedAt: item.timestamp
-            }));
+          } catch (metaErr) {
+            console.debug('Live IG media fetch fallback to DB:', metaErr.response?.data?.error?.message || metaErr.message);
           }
-        } catch (metaErr) {
-          // Fallback silently if Meta token expired or rate limited
+
+          // Refresh expired fbcdn profile picture if no custom Cloudinary logo set
+          if (!resolvedLogoUrl || /fbcdn\.net|cdninstagram\.com/i.test(resolvedLogoUrl)) {
+            try {
+              const profileEndpoint = useNativeIg
+                ? 'https://graph.instagram.com/v19.0/me'
+                : `https://graph.facebook.com/v19.0/${igAccountId}`;
+              const profRes = await axios.get(profileEndpoint, {
+                params: { fields: 'profile_picture_url', access_token: activeIG.accessToken },
+                timeout: 3000
+              });
+              if (profRes.data?.profile_picture_url) {
+                publicProfile.logoUrl = profRes.data.profile_picture_url;
+              }
+            } catch {
+              // Keep existing resolvedLogoUrl
+            }
+          }
+        }
+      }
+
+      if (recentMedia.length === 0) {
+        const postQuery = {
+          userId: user._id,
+          status: 'published',
+          isDeleted: { $ne: true }
+        };
+        if (targetWs?._id) {
+          postQuery.workspaceId = String(targetWs._id);
+        }
+        const posts = await Post.find(postQuery)
+          .sort({ publishedAt: -1, createdAt: -1 })
+          .limit(8)
+          .select('caption mediaUrls publishedAt platforms platformPostIds');
+
+        if (posts && posts.length > 0) {
+          recentMedia = posts
+            .filter(p => p.mediaUrls?.[0]?.url)
+            .map(p => ({
+              id: p._id,
+              caption: p.caption || '',
+              mediaUrl: p.mediaUrls[0].url,
+              mediaType: p.mediaUrls[0].type || 'image',
+              publishedAt: p.publishedAt || p.createdAt,
+              permalink: p.platformPostIds?.instagram ? `https://instagram.com/p/${p.platformPostIds.instagram}` : ''
+            }));
         }
       }
     } catch (postErr) {
       console.debug('Recent media auto-fetch skipped:', postErr.message);
     }
 
-    // 🚀 Auto-Fetch Latest YouTube Videos via public RSS feed (zero API key needed)
+    // 🚀 Auto-Fetch Latest YouTube Videos via public RSS feed + Single Video Link Support
     let recentYoutubeVideos = Array.isArray(cardConfig.youtubeVideos) ? cardConfig.youtubeVideos : [];
     const ytChannelUrl = publicProfile.socialLinks.youtube;
     if (recentYoutubeVideos.length === 0 && ytChannelUrl && /youtube\.com|youtu\.be/i.test(ytChannelUrl)) {
       try {
-        let ytChannelId = '';
-        const directMatch = ytChannelUrl.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]+)/i);
-        if (directMatch) {
-          ytChannelId = directMatch[1];
+        const singleVidMatch = ytChannelUrl.match(/(?:v=|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/);
+        if (singleVidMatch) {
+          const vid = singleVidMatch[1];
+          recentYoutubeVideos = [{
+            id: vid,
+            videoId: vid,
+            title: `${businessName} Featured Video`,
+            thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            url: `https://www.youtube.com/watch?v=${vid}`,
+            publishedAt: new Date().toISOString()
+          }];
         } else {
-          const pageRes = await axios.get(ytChannelUrl, {
-            timeout: 2200,
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-          }).catch(() => null);
-          const html = typeof pageRes?.data === 'string' ? pageRes.data : '';
-          const idMatch =
-            html.match(/"channelId":"(UC[a-zA-Z0-9_-]+)"/) ||
-            html.match(/<meta\s+itemprop="identifier"\s+content="(UC[a-zA-Z0-9_-]+)"/i);
-          if (idMatch) ytChannelId = idMatch[1];
-        }
+          let ytChannelId = '';
+          const directMatch = ytChannelUrl.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]+)/i);
+          if (directMatch) {
+            ytChannelId = directMatch[1];
+          } else {
+            const pageRes = await axios.get(ytChannelUrl, {
+              timeout: 5000,
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept-Language': 'en-US,en;q=0.9'
+              }
+            }).catch(() => null);
+            const html = typeof pageRes?.data === 'string' ? pageRes.data : '';
+            const idMatch =
+              html.match(/"channelId":"(UC[a-zA-Z0-9_-]+)"/) ||
+              html.match(/"externalId":"(UC[a-zA-Z0-9_-]+)"/) ||
+              html.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]+)/) ||
+              html.match(/<meta\s+itemprop="identifier"\s+content="(UC[a-zA-Z0-9_-]+)"/i);
+            if (idMatch) ytChannelId = idMatch[1];
+          }
 
-        if (ytChannelId) {
-          const rssRes = await axios.get(
-            `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(ytChannelId)}`,
-            { timeout: 2500 }
-          ).catch(() => null);
-          const xml = typeof rssRes?.data === 'string' ? rssRes.data : '';
-          if (xml) {
-            const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
-            recentYoutubeVideos = entries.slice(0, 8).map((entry) => {
-              const vid = (entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/) || [])[1] || '';
-              const title = (entry.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || 'YouTube Video';
-              const pub = (entry.match(/<published>([^<]+)<\/published>/) || [])[1] || '';
-              return vid
-                ? {
-                    id: vid,
-                    videoId: vid,
-                    title: title.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'"),
-                    thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-                    url: `https://www.youtube.com/watch?v=${vid}`,
-                    publishedAt: pub
-                  }
-                : null;
-            }).filter(Boolean);
+          if (ytChannelId) {
+            const rssRes = await axios.get(
+              `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(ytChannelId)}`,
+              { timeout: 4500 }
+            ).catch(() => null);
+            const xml = typeof rssRes?.data === 'string' ? rssRes.data : '';
+            if (xml) {
+              const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+              recentYoutubeVideos = entries.slice(0, 8).map((entry) => {
+                const vid = (entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/) || [])[1] || '';
+                const title = (entry.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || 'YouTube Video';
+                const pub = (entry.match(/<published>([^<]+)<\/published>/) || [])[1] || '';
+                return vid
+                  ? {
+                      id: vid,
+                      videoId: vid,
+                      title: title.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'"),
+                      thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+                      url: `https://www.youtube.com/watch?v=${vid}`,
+                      publishedAt: pub
+                    }
+                  : null;
+              }).filter(Boolean);
+            }
           }
         }
       } catch (ytErr) {

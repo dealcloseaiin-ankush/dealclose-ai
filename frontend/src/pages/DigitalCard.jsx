@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import { 
   Globe, MessageSquare, Clock,
   MapPin, Phone, CreditCard, ShoppingBag, ExternalLink, 
-  Sparkles, CheckCircle2, ShieldAlert, Star, Share2, Copy,
-  Download, Mail, Navigation, Play, Video, Tag, Check, ArrowRight, Zap
+  ShieldAlert, Star, Share2, Copy,
+  Download, Mail, Navigation, Play, Tag, Zap, QrCode, X, UserPlus, CheckCircle2
 } from 'lucide-react';
 
 const InstagramIcon = ({ className = 'w-5 h-5' }) => (
@@ -61,6 +61,11 @@ export default function DigitalCard() {
   const [isPremium, setIsPremium] = useState(false);
   const [activeWsId, setActiveWsId] = useState(null);
   const [vCardSaved, setVCardSaved] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+  const [failedMediaIds, setFailedMediaIds] = useState({});
+  const [activeYtVideo, setActiveYtVideo] = useState(null);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const leadFormRef = useRef(null);
   const isPreviewMode = new URLSearchParams(location.search).get('preview') === '1';
   
   // Smart Review Shield State (1-3 Stars vs 4-5 Stars)
@@ -128,16 +133,16 @@ export default function DigitalCard() {
               tagline: cardCfg.tagline || savedData.brandKit?.category || savedData.businessDescription || 'Welcome to our official digital hub',
               phone: targetWs?.phone || savedData.phone || savedData.ownerPhone || '',
               email: targetWs?.email || savedData.email || '',
-              logoUrl: savedData.brandKit?.logoUrl || cardCfg.avatarUrl || '',
-              address: cardCfg.address || savedData.brandKit?.address || '',
-              mapsUrl: cardCfg.mapsUrl || targetWs?.googleBusinessLink || cardCfg.googleBusiness || '',
-              upiId: cardCfg.upiId || targetWs?.upiId || `${cleanName}@upi`,
+              logoUrl: targetWs?.logoUrl || targetWs?.logo || savedData.brandKit?.logoUrl || savedData.logo || cardCfg.avatarUrl || savedData.instagramConfig?.profilePictureUrl || '',
+              address: targetWs?.address || cardCfg.address || savedData.brandKit?.address || '',
+              mapsUrl: targetWs?.mapsUrl || cardCfg.mapsUrl || targetWs?.googleBusinessLink || cardCfg.googleBusiness || '',
+              upiId: targetWs?.upiId || cardCfg.upiId || `${cleanName}@upi`,
               socialLinks: {
-                instagram: cardCfg.instagram || targetWs?.instagramLink || `https://instagram.com/${cleanName}`,
-                youtube: cardCfg.youtube || targetWs?.youtubeLink || `https://youtube.com/@${cleanName}`,
-                facebook: cardCfg.facebook || targetWs?.facebookLink || `https://facebook.com/${cleanName}`,
-                googleReview: targetWs?.googleBusinessLink || cardCfg.googleReview || `https://g.page/r/${cleanName}-review`,
-                website: cardCfg.website || targetWs?.externalApiUrl || savedData.externalApiUrl || ''
+                instagram: targetWs?.instagramLink || targetWs?.instagram || cardCfg.instagram || (savedData.instagramConfig?.username ? `https://instagram.com/${savedData.instagramConfig.username}` : ''),
+                youtube: targetWs?.youtubeLink || cardCfg.youtube || '',
+                facebook: targetWs?.facebookLink || targetWs?.facebook || cardCfg.facebook || '',
+                googleReview: targetWs?.googleBusinessLink || cardCfg.googleReview || '',
+                website: targetWs?.website || targetWs?.externalApiUrl || cardCfg.website || savedData.externalApiUrl || ''
               },
               products: Array.isArray(cardCfg.products) ? cardCfg.products : [],
               customLinks: targetWs?.customLinks || cardCfg.customLinks || [],
@@ -162,6 +167,7 @@ export default function DigitalCard() {
           setBusinessTypeBadge(cardData.businessType || '');
           setBusinessMapsUrl(cardData.mapsUrl || (cardData.address ? `https://maps.google.com/?q=${encodeURIComponent(cardData.address)}` : ''));
           setLogoUrl(cardData.logoUrl || '');
+          setLogoError(false);
           setCardLinks(cardData.socialLinks || {});
           setCustomLinks(cardData.customLinks || []);
           setProducts(cardData.products || []);
@@ -359,191 +365,201 @@ export default function DigitalCard() {
     setTimeout(() => setShareCopied(false), 2500);
   };
 
+  const businessInitials = (businessName || 'DC')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('') || 'DC';
+
+  const quickActions = [
+    businessPhone && {
+      key: 'call',
+      label: 'Call',
+      href: `tel:${businessPhone.replace(/[^0-9+]/g, '')}`,
+      icon: <Phone className="w-4 h-4" />,
+      tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25 hover:border-emerald-400/60',
+    },
+    businessPhone && {
+      key: 'whatsapp',
+      label: 'WhatsApp',
+      href: `https://wa.me/${businessPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`,
+      external: true,
+      icon: <MessageSquare className="w-4 h-4" />,
+      tone: 'text-green-400 bg-green-500/15 border-green-500/25 hover:border-green-400/60',
+    },
+    businessMapsUrl && {
+      key: 'map',
+      label: 'Location',
+      href: businessMapsUrl,
+      external: true,
+      icon: <Navigation className="w-4 h-4" />,
+      tone: 'text-sky-400 bg-sky-500/15 border-sky-500/25 hover:border-sky-400/60',
+    },
+    businessEmail && {
+      key: 'email',
+      label: 'Email',
+      href: `mailto:${businessEmail}`,
+      icon: <Mail className="w-4 h-4" />,
+      tone: 'text-purple-400 bg-purple-500/15 border-purple-500/25 hover:border-purple-400/60',
+    },
+  ].filter(Boolean);
+
   return (
-    <div className="min-h-screen bg-[#050508] text-white flex flex-col items-center py-6 px-3 sm:px-4 font-sans selection:bg-amber-500/30">
+    <div className="min-h-screen bg-[#05060a] text-white flex flex-col items-center py-4 sm:py-8 px-3 sm:px-4 font-sans selection:bg-emerald-500/30">
       {isPreviewMode && (
         <div className="w-full max-w-md mb-3 px-4 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold text-center">
           👁️ Customer Live Preview — Aapka Digital Visiting Card / Mini Website customer ko aisa dikhega
         </div>
       )}
-      <div className="w-full max-w-md bg-[#0e0e14] border border-gray-800 rounded-[32px] p-5 sm:p-7 shadow-2xl relative overflow-hidden space-y-6">
-        
-        {/* Background Ambient Glow */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-80 h-44 bg-gradient-to-r from-amber-500/20 via-purple-600/20 to-blue-600/20 blur-3xl pointer-events-none"></div>
+      <div className="w-full max-w-md bg-[#0c0d13] border border-white/10 rounded-[32px] shadow-[0_25px_70px_rgba(0,0,0,0.85)] relative overflow-hidden">
 
         {/* ─────────────────────────────────────────────────────────────
-            HEADER & NFC SMART BADGE
+            MODERN NFC COVER BANNER + FLOATING LOGO HERO (Popl / Blinq Style)
         ───────────────────────────────────────────────────────────── */}
-        <div className="relative z-10 text-center space-y-3">
-          
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[10px] font-black tracking-wider uppercase shadow-sm">
-            <Zap className="w-3 h-3 text-amber-400 animate-pulse" />
-            <span>NFC Smart Card Connected</span>
+        <div className="relative h-32 bg-gradient-to-br from-emerald-900/70 via-[#101827] to-amber-900/50 border-b border-white/10 overflow-hidden">
+          <div className="absolute -top-12 -right-10 w-44 h-44 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -bottom-10 -left-8 w-40 h-40 bg-amber-400/20 rounded-full blur-3xl pointer-events-none" />
+          <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-emerald-300 text-[10px] font-bold tracking-wide">
+              <Zap className="w-3 h-3 text-amber-400" />
+              <span>NFC Mini Website</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowQrModal(true)}
+                className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+                title="Show QR Code"
+              >
+                <QrCode className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyCardLink}
+                className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+                title="Copy Mini Website Link"
+              >
+                {shareCopied ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
+        </div>
 
-          {/* Logo or Brand Avatar */}
-          <div className="relative mx-auto w-24 h-24">
-            <div className="w-full h-full bg-gradient-to-tr from-amber-500 via-purple-600 to-blue-500 rounded-3xl p-1 shadow-2xl shadow-purple-950/40">
-              <div className="w-full h-full bg-[#111116] rounded-[22px] flex items-center justify-center overflow-hidden">
-                {logoUrl ? (
-                  <img src={logoUrl} alt={businessName} className="w-full h-full object-cover" />
+        <div className="px-5 sm:px-6 pb-7 space-y-5">
+          {/* Overlapping Crisp Logo Avatar */}
+          <div className="relative -mt-12 flex flex-col items-center text-center">
+            <div className="relative w-24 h-24 rounded-3xl bg-gradient-to-tr from-emerald-400 via-teal-400 to-amber-400 p-[2.5px] shadow-2xl">
+              <div className="w-full h-full rounded-[22px] bg-white flex items-center justify-center overflow-hidden">
+                {logoUrl && !logoError ? (
+                  <img
+                    src={logoUrl}
+                    alt={businessName}
+                    onError={() => setLogoError(true)}
+                    className="w-full h-full object-contain p-1"
+                  />
                 ) : (
-                  <span className="text-3xl font-black text-amber-400">🏢</span>
+                  <div className="w-full h-full bg-gradient-to-br from-[#131722] to-[#1e2638] flex items-center justify-center text-2xl font-black text-emerald-400 tracking-wider">
+                    {businessInitials}
+                  </div>
                 )}
               </div>
+              <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 text-black rounded-full border-2 border-[#0c0d13] flex items-center justify-center text-[11px] font-black shadow" title="Verified Business">
+                ✓
+              </div>
             </div>
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 rounded-full border-2 border-[#0e0e14] flex items-center justify-center text-[10px] font-bold" title="Online Active">
-              ✓
-            </div>
-          </div>
 
-          <div>
-            <div className="flex items-center justify-center gap-1.5">
-              <h1 className="text-2xl font-black tracking-tight text-white">{businessName}</h1>
-              <span className="text-amber-400 text-sm font-bold" title="Verified Business">✓</span>
-            </div>
-            
+            <h1 className="text-2xl font-black tracking-tight text-white mt-3">{businessName}</h1>
             {ownerName && (
               <p className="text-xs font-semibold text-gray-300 mt-0.5">
-                {ownerName} {designation && <span className="text-gray-500">• {designation}</span>}
+                {ownerName} {designation && <span className="text-emerald-400">• {designation}</span>}
               </p>
             )}
-
-            <p className="text-xs text-gray-400 mt-1 max-w-xs mx-auto leading-relaxed">
+            <p className="text-xs text-gray-400 mt-1.5 max-w-xs leading-relaxed">
               {businessTagline}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2.5">
               {businessTypeBadge && (
-                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-300">
+                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-gray-300">
                   {businessTypeBadge}
                 </span>
               )}
               {businessOpeningHours && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
                   <Clock className="w-3 h-3" /> {businessOpeningHours}
                 </span>
               )}
             </div>
           </div>
-        </div>
 
-        {/* ─────────────────────────────────────────────────────────────
-            QUICK ACTION BAR (CALL, WHATSAPP, DIRECTIONS, EMAIL)
-        ───────────────────────────────────────────────────────────── */}
-        <div className="grid grid-cols-4 gap-2 pt-1 pb-1">
-          {businessPhone && (
-            <a
-              href={`tel:${businessPhone.replace(/[^0-9+]/g, '')}`}
-              className="flex flex-col items-center justify-center p-2.5 bg-[#161622] hover:bg-emerald-950/60 border border-gray-800 hover:border-emerald-500/50 rounded-2xl transition-all active:scale-95 group shadow-sm"
-              title="Direct Call"
-            >
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <Phone className="w-5 h-5" />
-              </div>
-              <span className="text-[10px] font-bold text-gray-300 mt-1.5">Call</span>
-            </a>
-          )}
-
-          {businessPhone && (
-            <a
-              href={`https://wa.me/${businessPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex flex-col items-center justify-center p-2.5 bg-[#161622] hover:bg-emerald-950/60 border border-gray-800 hover:border-emerald-500/50 rounded-2xl transition-all active:scale-95 group shadow-sm"
-              title="Chat on WhatsApp"
-            >
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <MessageSquare className="w-5 h-5 fill-emerald-400/20" />
-              </div>
-              <span className="text-[10px] font-bold text-gray-300 mt-1.5">WhatsApp</span>
-            </a>
-          )}
-
-          {businessMapsUrl ? (
-            <a
-              href={businessMapsUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex flex-col items-center justify-center p-2.5 bg-[#161622] hover:bg-blue-950/60 border border-gray-800 hover:border-blue-500/50 rounded-2xl transition-all active:scale-95 group shadow-sm"
-              title="Open Location in Google Maps"
-            >
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <Navigation className="w-5 h-5" />
-              </div>
-              <span className="text-[10px] font-bold text-gray-300 mt-1.5">Navigate</span>
-            </a>
-          ) : (
-            <div className="flex flex-col items-center justify-center p-2.5 bg-[#161622]/40 border border-gray-900 rounded-2xl opacity-40">
-              <div className="w-10 h-10 rounded-xl bg-gray-800/40 text-gray-500 flex items-center justify-center">
-                <Navigation className="w-5 h-5" />
-              </div>
-              <span className="text-[10px] font-bold text-gray-500 mt-1.5">Navigate</span>
+          {/* ─────────────────────────────────────────────────────────────
+              PRIMARY CONVERSION ZONE: SAVE CONTACT + EXCHANGE INFO + QUICK ACTIONS
+          ───────────────────────────────────────────────────────────── */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={handleSaveContactToPhone}
+                className="col-span-3 py-3.5 px-3 bg-white hover:bg-gray-100 text-black font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-xl transition-all active:scale-98 cursor-pointer"
+              >
+                <Download className="w-4 h-4 stroke-[2.5]" />
+                <span>Save Contact</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => leadFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                className="col-span-2 py-3.5 px-3 bg-[#171923] hover:bg-[#1f2230] border border-white/15 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 transition-all active:scale-98 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4 text-emerald-400" />
+                <span>Connect</span>
+              </button>
             </div>
-          )}
+            {vCardSaved && (
+              <p className="text-[11px] text-center text-emerald-400 font-bold">
+                ✓ Contact file (.vcf) downloaded! Tap it to save directly to phonebook.
+              </p>
+            )}
 
-          {businessEmail ? (
-            <a
-              href={`mailto:${businessEmail}`}
-              className="flex flex-col items-center justify-center p-2.5 bg-[#161622] hover:bg-purple-950/60 border border-gray-800 hover:border-purple-500/50 rounded-2xl transition-all active:scale-95 group shadow-sm"
-              title="Send Email"
-            >
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <Mail className="w-5 h-5" />
+            {quickActions.length > 0 && (
+              <div className={`grid gap-2 pt-1 ${quickActions.length === 4 ? 'grid-cols-4' : quickActions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {quickActions.map((act) => (
+                  <a
+                    key={act.key}
+                    href={act.href}
+                    target={act.external ? '_blank' : undefined}
+                    rel={act.external ? 'noreferrer' : undefined}
+                    className={`flex flex-col items-center justify-center py-2.5 px-2 bg-[#14161f] border rounded-2xl transition-all active:scale-95 ${act.tone}`}
+                  >
+                    <div className="mb-1">{act.icon}</div>
+                    <span className="text-[10px] font-bold text-gray-200">{act.label}</span>
+                  </a>
+                ))}
               </div>
-              <span className="text-[10px] font-bold text-gray-300 mt-1.5">Email</span>
-            </a>
-          ) : (
-            <div className="flex flex-col items-center justify-center p-2.5 bg-[#161622]/40 border border-gray-900 rounded-2xl opacity-40">
-              <div className="w-10 h-10 rounded-xl bg-gray-800/40 text-gray-500 flex items-center justify-center">
-                <Mail className="w-5 h-5" />
-              </div>
-              <span className="text-[10px] font-bold text-gray-500 mt-1.5">Email</span>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
-        {/* ─────────────────────────────────────────────────────────────
-            💾 PRIMARY CTA: 1-TAP SAVE CONTACT TO PHONE (.VCF)
-        ───────────────────────────────────────────────────────────── */}
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={handleSaveContactToPhone}
-            className="w-full py-3.5 px-4 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/40 transition-all active:scale-98 cursor-pointer"
-          >
-            <Download className="w-5 h-5 stroke-[2.5]" />
-            <span>💾 1-Tap Save Contact to Phone</span>
-          </button>
-          
-          {vCardSaved && (
-            <p className="text-[11px] text-center text-emerald-400 font-bold animate-bounce">
-              ✓ Contact file downloaded! Check your Contacts app to confirm save.
-            </p>
-          )}
-        </div>
-
-        {/* Mini Website Section Navigation Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-[11px] font-bold">
-          {[
-            { id: 'all', label: '✨ Full Mini Site' },
-            { id: 'catalog', label: '🛍️ Catalog' },
-            { id: 'media', label: '📸 IG & YouTube' },
-            { id: 'location', label: '📍 Shop & Google' }
-          ].map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveMiniSection(tab.id)}
-              className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all border ${
-                activeMiniSection === tab.id
-                  ? 'bg-amber-500 text-black border-amber-400 shadow'
-                  : 'bg-[#14141d] text-gray-300 border-gray-800 hover:border-gray-600'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          {/* Mini Website Section Navigation Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-[11px] font-bold">
+            {[
+              { id: 'all', label: '✨ Full Mini Site' },
+              { id: 'media', label: '📸 IG & YouTube' },
+              { id: 'location', label: '📍 Shop & Google' },
+              { id: 'catalog', label: '🛍️ Catalog' }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveMiniSection(tab.id)}
+                className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all border cursor-pointer ${
+                  activeMiniSection === tab.id
+                    ? 'bg-emerald-500 text-black border-emerald-400 shadow'
+                    : 'bg-[#14161f] text-gray-300 border-white/10 hover:border-white/25'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
         {/* ─────────────────────────────────────────────────────────────
             🛍️ WHAT WE SELL / FEATURED PRODUCTS & WHATSAPP CATALOG
@@ -672,15 +688,17 @@ export default function DigitalCard() {
                         className="w-36 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-pink-500/60 group shadow-md flex flex-col"
                       >
                         <div className="relative h-40 w-full bg-gray-900 overflow-hidden">
-                          {post.mediaUrl ? (
+                          {post.mediaUrl && !failedMediaIds[post.id || idx] ? (
                             <img
                               src={post.mediaUrl}
                               alt={post.caption || 'Instagram post'}
+                              onError={() => setFailedMediaIds(prev => ({ ...prev, [post.id || idx]: true }))}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-gray-900 text-pink-400 text-2xl">
-                              📸
+                            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-pink-950/60 to-purple-950/60 text-pink-300 text-xs font-bold gap-1 p-2 text-center">
+                              <InstagramIcon className="w-6 h-6" />
+                              <span>View on IG</span>
                             </div>
                           )}
                           {post.mediaType === 'video' && (
@@ -730,12 +748,11 @@ export default function DigitalCard() {
                 {recentYoutubeVideos && recentYoutubeVideos.length > 0 ? (
                   <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-2">
                     {recentYoutubeVideos.slice(0, 8).map((vid, idx) => (
-                      <a
+                      <button
                         key={vid.id || idx}
-                        href={vid.url || cardLinks?.youtube || '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-52 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-red-500/60 group shadow-md flex flex-col"
+                        type="button"
+                        onClick={() => setActiveYtVideo(vid)}
+                        className="w-52 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-red-500/60 group shadow-md flex flex-col text-left cursor-pointer"
                       >
                         <div className="relative h-28 w-full bg-gray-900 overflow-hidden">
                           <img
@@ -744,7 +761,7 @@ export default function DigitalCard() {
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                            <div className="w-9 h-9 rounded-full bg-red-600/95 flex items-center justify-center text-white shadow-lg">
+                            <div className="w-9 h-9 rounded-full bg-red-600/95 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
                               <Play className="w-4 h-4 fill-white text-white ml-0.5" />
                             </div>
                           </div>
@@ -752,7 +769,7 @@ export default function DigitalCard() {
                         <div className="p-2 text-[10px] font-bold text-gray-200 line-clamp-2 leading-snug">
                           {vid.title || 'Watch Video'}
                         </div>
-                      </a>
+                      </button>
                     ))}
                   </div>
                 ) : (
@@ -1114,7 +1131,7 @@ export default function DigitalCard() {
         {/* ─────────────────────────────────────────────────────────────
             CUSTOMER LEAD CAPTURE FORM (NAME, WHATSAPP NO, CITY)
         ───────────────────────────────────────────────────────────── */}
-        <div className="border-t border-gray-800/80 pt-5 space-y-3">
+        <div ref={leadFormRef} className="border-t border-gray-800/80 pt-5 space-y-3">
           <div className="text-center">
             <h3 className="text-sm font-bold text-white">Save My Contact & Get Special Offers</h3>
             <p className="text-[10px] text-gray-400">Enter your details to receive discount coupons & updates</p>
@@ -1196,7 +1213,64 @@ export default function DigitalCard() {
           </button>
         </div>
 
+        </div>
       </div>
+
+      {/* Inline YouTube Player Modal (Linq Style) */}
+      {activeYtVideo && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setActiveYtVideo(null)}>
+          <div className="w-full max-w-md bg-[#11131b] border border-white/15 rounded-3xl overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+              <span className="text-xs font-bold text-white truncate pr-3">{activeYtVideo.title || 'YouTube Video'}</span>
+              <button type="button" onClick={() => setActiveYtVideo(null)} className="text-gray-400 hover:text-white p-1">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                title={activeYtVideo.title || 'YouTube Video'}
+                src={`https://www.youtube.com/embed/${activeYtVideo.videoId || activeYtVideo.id}?autoplay=1`}
+                allow="autoplay; encrypted-media"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
+            </div>
+            <div className="p-3 flex justify-end">
+              <a
+                href={activeYtVideo.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-bold text-red-400 hover:underline flex items-center gap-1"
+              >
+                Open in YouTube App <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Scannable QR Code Modal (Popl / Blinq Style) */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowQrModal(false)}>
+          <div className="w-full max-w-xs bg-[#11131b] border border-emerald-500/40 rounded-3xl p-5 text-center space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-300">Scan NFC / Mini Website QR</span>
+              <button type="button" onClick={() => setShowQrModal(false)} className="text-gray-400 hover:text-white p-1">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-white p-3 rounded-2xl inline-block">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(window.location.href)}`}
+                alt="Digital Card QR"
+                className="w-44 h-44"
+              />
+            </div>
+            <p className="text-xs font-bold text-white">{businessName}</p>
+            <p className="text-[10px] text-gray-400">Any smartphone camera can scan this to open &amp; save your contact.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

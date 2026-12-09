@@ -203,7 +203,10 @@ export default function Settings() {
         igAccessToken: savedData.instagramConfig?.accessToken || '',
         igAccountId: savedData.instagramConfig?.instagramBusinessAccountId || '', // ✅ FIX: Use the correct field 'instagramBusinessAccountId' from the backend schema.
           fbPageId: savedData.instagramConfig?.facebookPageId || prevConfig.fbPageId,
-          brandKit: savedData.brandKit || prevConfig.brandKit || {},
+          brandKit: {
+            ...(savedData.brandKit || prevConfig.brandKit || {}),
+            logoUrl: savedData.brandKit?.logoUrl || savedData.logo || savedData.digitalCardConfig?.avatarUrl || prevConfig.brandKit?.logoUrl || '',
+          },
           businessName: savedData.brandKit?.businessName || savedData.businessName || '',
           ownerPhone: savedData.brandKit?.phone || savedData.ownerPhone || '',
           // 🎴 Smart Digital Card & NFC Visiting Card fields
@@ -381,6 +384,7 @@ export default function Settings() {
           youtube: config.youtubeLink,
           googleReview: config.googleReviewLink,
           website: config.websiteLink,
+          avatarUrl: finalLogoUrl || config.brandKit?.logoUrl || '',
           ownerName: config.ownerName || '',
           designation: config.designation || '',
           address: config.address || '',
@@ -388,6 +392,7 @@ export default function Settings() {
           upiId: config.upiId || '',
           products: config.products || []
         },
+        logoUrl: finalLogoUrl || config.brandKit?.logoUrl || '',
         discountConfig: {
           percentage: config.discountPercentage,
           code: config.discountCode,
@@ -587,6 +592,36 @@ export default function Settings() {
                   <option key={index} value={`ws_${index}`}>🏢 {ws.name || `Branch ${index + 1}`}</option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const branchName = window.prompt('Naye Sub-Branch / Business ka naam daalein (e.g. NewPropertyHub, Branch 2):');
+                  if (branchName === null) return;
+                  const clean = branchName.trim();
+                  if (!clean) return;
+                  const existing = config.workspaces || [];
+                  const mainLower = (config.businessName || '').trim().toLowerCase();
+                  if (clean.toLowerCase() === mainLower || existing.some(w => (w.name || '').trim().toLowerCase() === clean.toLowerCase())) {
+                    return alert(`"${clean}" naam ka branch pehle se maujood hai!`);
+                  }
+                  const slug = clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+                  const nextWs = {
+                    name: clean,
+                    description: 'Branch / Sub-store',
+                    email: '',
+                    website: slug ? `https://${slug}.in` : '',
+                    externalApiUrl: slug ? `https://${slug}.in` : '',
+                    whatsappConfig: {},
+                    instagramConfig: {}
+                  };
+                  setConfig({ ...config, workspaces: [...existing, nextWs] });
+                  setActiveWorkspace(`ws_${existing.length}`);
+                  alert(`✅ Branch "${clean}" add ho gaya! Neeche details bhar ke "Save Settings" zaroor dabayein.`);
+                }}
+                className="px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded-lg text-xs font-bold transition-all cursor-pointer"
+              >
+                + Add Sub-Branch
+              </button>
             </div>
             <p className="text-gray-400 md:text-lg">Manage your APIs, AI Rules, and Branches securely.</p>
           </div>
@@ -1368,7 +1403,11 @@ export default function Settings() {
                     <h2 className="text-2xl font-bold text-white flex items-center gap-3">
                       <Briefcase className="text-blue-500" /> {activeWs.name || 'Unnamed Branch'}
                     </h2>
-                    <button type="button" onClick={() => { removeWorkspace(wsIndex); setActiveWorkspace('main'); }} className="text-rose-400 hover:text-white flex items-center gap-1 text-sm font-bold bg-rose-500/10 hover:bg-rose-600 px-4 py-2 rounded-xl transition-all shadow-md">
+                    <button type="button" onClick={() => {
+                      if (!window.confirm(`Kya aap sach me "${activeWs.name || 'this branch'}" ko delete karna chahte hain?`)) return;
+                      removeWorkspace(wsIndex);
+                      setActiveWorkspace('main');
+                    }} className="text-rose-400 hover:text-white flex items-center gap-1 text-sm font-bold bg-rose-500/10 hover:bg-rose-600 px-4 py-2 rounded-xl transition-all shadow-md">
                       <Trash2 size={16}/> Delete This Branch
                     </button>
                   </div>
@@ -1412,6 +1451,12 @@ export default function Settings() {
                          <input type="text" value={getUsername(activeWs.facebook, 'https://facebook.com/')} onChange={(e) => handleWorkspaceSocialChange(wsIndex, 'facebook', 'https://facebook.com/', e)} placeholder="pagename" className="w-full bg-transparent p-2 text-white text-xs outline-none" />
                        </div>
                      </div>
+                     <input type="text" value={activeWs.youtubeLink || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'youtubeLink', e.target.value)} placeholder="▶️ YouTube Channel / Video URL" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" />
+                     <input type="text" value={activeWs.googleBusinessLink || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'googleBusinessLink', e.target.value)} placeholder="⭐ Google Review / Business Profile Link" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" />
+                     <input type="text" value={activeWs.mapsUrl || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'mapsUrl', e.target.value)} placeholder="🗺️ Google Maps Directions URL" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" />
+                     <input type="text" value={activeWs.upiId || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'upiId', e.target.value)} placeholder="💸 Branch UPI ID (e.g. shop@okaxis)" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" />
+                     <input type="text" value={activeWs.address || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'address', e.target.value)} placeholder="📍 Branch Shop / Office Address" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none md:col-span-2" />
+                     <input type="text" value={activeWs.logoUrl || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'logoUrl', e.target.value)} placeholder="🖼️ Branch Logo URL (Cloudinary / Public Image URL)" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none md:col-span-2" />
                   </div>
 
                   {/* Branch AI Knowledge */}
