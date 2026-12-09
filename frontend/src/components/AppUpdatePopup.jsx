@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { RefreshCw, Download, Sparkles, X, Loader2 } from 'lucide-react';
+import { RefreshCw, Download, X, Loader2 } from 'lucide-react';
 import {
   fetchAppUpdateStatus,
   applyWebUpdate,
@@ -9,8 +9,9 @@ import {
 
 export default function AppUpdatePopup() {
   const [apkUpdate, setApkUpdate] = useState(null);
-  const [webUpdate, setWebUpdate] = useState(false);
+  const [webUpdate, setWebUpdate] = useState(null); // { serverBuildId }
   const [isUpdating, setIsUpdating] = useState(false);
+  const [countdown, setCountdown] = useState(null);
   const [dismissedKey, setDismissedKey] = useState(() => {
     try {
       return sessionStorage.getItem('dealclose_update_snoozed') || '';
@@ -19,11 +20,25 @@ export default function AppUpdatePopup() {
     }
   });
   const swRegRef = useRef(null);
+  const autoTriggeredApkRef = useRef(false);
 
   const checkForUpdates = useCallback(async () => {
     const status = await fetchAppUpdateStatus();
     if (status.swRegistration) swRegRef.current = status.swRegistration;
-    if (status.webUpdateAvailable) setWebUpdate(true);
+
+    if (status.webUpdateAvailable) {
+      const targetBuild = String(status.serverBuildId || 'latest');
+      let alreadyAutoApplied = false;
+      try {
+        alreadyAutoApplied = sessionStorage.getItem('dealclose_auto_reloaded_build') === targetBuild;
+      } catch {
+        alreadyAutoApplied = false;
+      }
+      if (!alreadyAutoApplied) {
+        setWebUpdate({ serverBuildId: targetBuild });
+      }
+    }
+
     if (status.apkUpdateAvailable) {
       setApkUpdate({
         installedVersion: status.current.installedApkVersion,
@@ -35,50 +50,128 @@ export default function AppUpdatePopup() {
   }, []);
 
   useEffect(() => {
-    const initialTimer = setTimeout(checkForUpdates, 2500);
-    const intervalId = setInterval(checkForUpdates, 5 * 60 * 1000);
+    const initialTimer = setTimeout(checkForUpdates, 1500);
+    const intervalId = setInterval(checkForUpdates, 2 * 60 * 1000);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         checkForUpdates();
       }
     };
+    const onControllerChange = () => {
+      try {
+        if (sessionStorage.getItem('dealclose_sw_reloaded') === '1') return;
+        sessionStorage.setItem('dealclose_sw_reloaded', '1');
+      } catch {
+        // Ignore storage errors
+      }
+      window.location.reload();
+    };
+
     window.addEventListener('focus', checkForUpdates);
     document.addEventListener('visibilitychange', onFocusOrVisible);
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    }
 
     return () => {
       clearTimeout(initialTimer);
       clearInterval(intervalId);
       window.removeEventListener('focus', checkForUpdates);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
     };
   }, [checkForUpdates]);
 
   const activeUpdateKey = apkUpdate
     ? `apk_${apkUpdate.latestVersion}`
     : webUpdate
-      ? 'web_latest'
+      ? `web_${webUpdate.serverBuildId}`
       : '';
 
-  if (!activeUpdateKey || dismissedKey === activeUpdateKey) return null;
+  const isVisible = Boolean(activeUpdateKey && dismissedKey !== activeUpdateKey);
 
-  const handleApplyApkUpdate = () => {
+  const handleApplyApkUpdate = useCallback(() => {
     if (!apkUpdate) return;
+    try {
+      localStorage.setItem('dealclose_apk_auto_prompted_ver', String(apkUpdate.latestVersion));
+    } catch {
+      // Ignore storage errors
+    }
     setIsUpdating(true);
     triggerApkDownloadOrInstall(apkUpdate.apkUrl, apkUpdate.latestVersion, () => {
       setIsUpdating(false);
     });
-  };
+  }, [apkUpdate]);
 
-  const handleApplyWebUpdate = async () => {
+  const handleApplyWebUpdate = useCallback(async () => {
     setIsUpdating(true);
+    try {
+      if (webUpdate?.serverBuildId) {
+        sessionStorage.setItem('dealclose_auto_reloaded_build', String(webUpdate.serverBuildId));
+      }
+    } catch {
+      // Ignore storage errors
+    }
     await applyWebUpdate(swRegRef.current);
-  };
+  }, [webUpdate]);
+
+  // Automatic 3-second countdown update for Desktop & Mobile Web PWA
+  useEffect(() => {
+    if (!isVisible || apkUpdate || !webUpdate || isUpdating) {
+      setCountdown(null);
+      return;
+    }
+
+    setCountdown(3);
+    const interval = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          clearInterval(interval);
+          handleApplyWebUpdate();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isVisible, apkUpdate, webUpdate, isUpdating, handleApplyWebUpdate]);
+
+  // Auto-trigger silent APK download once per new version inside Native Android APK
+  useEffect(() => {
+    if (!isVisible || !apkUpdate || autoTriggeredApkRef.current) return;
+    let lastAttempted = '';
+    try {
+      lastAttempted = localStorage.getItem('dealclose_apk_auto_prompted_ver') || '';
+    } catch {
+      lastAttempted = '';
+    }
+    if (lastAttempted === String(apkUpdate.latestVersion)) return;
+
+    autoTriggeredApkRef.current = true;
+    const t = setTimeout(() => {
+      handleApplyApkUpdate();
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [isVisible, apkUpdate, handleApplyApkUpdate]);
+
+  if (!isVisible) return null;
 
   const handleDismiss = () => {
+    setCountdown(null);
     setDismissedKey(activeUpdateKey);
     try {
       sessionStorage.setItem('dealclose_update_snoozed', activeUpdateKey);
+      if (webUpdate?.serverBuildId) {
+        sessionStorage.setItem('dealclose_auto_reloaded_build', String(webUpdate.serverBuildId));
+      }
+      if (apkUpdate?.latestVersion) {
+        localStorage.setItem('dealclose_apk_auto_prompted_ver', String(apkUpdate.latestVersion));
+      }
     } catch {
       // Ignore storage errors
     }
@@ -92,12 +185,14 @@ export default function AppUpdatePopup() {
         </div>
         <div className="flex-1 min-w-0">
           <h4 className="text-white font-bold text-sm">
-            {apkUpdate ? 'Naya Android App Update Aaya Hai!' : 'Naya App Version Ready Hai!'}
+            {apkUpdate ? 'Android App Auto-Update!' : 'Auto-Updating DealClose AI...'}
           </h4>
           <p className="text-gray-300 text-xs mt-0.5 leading-relaxed">
             {apkUpdate
-              ? `Aapka version v${apkUpdate.installedVersion} hai — Naya v${apkUpdate.latestVersion} download karke turant update karein.`
-              : 'Desktop / Mobile web app me naye features aur bug fixes aa gaye hain. Update Now dabayein.'}
+              ? `Version v${apkUpdate.installedVersion} → Naya v${apkUpdate.latestVersion} automatically download ho raha hai.`
+              : countdown !== null
+                ? `Naya update ready hai — ${countdown}s me app apne aap update ho jayega.`
+                : 'Desktop / Mobile web app me naye features aur bug fixes aa gaye hain.'}
           </p>
         </div>
         <button
@@ -125,7 +220,7 @@ export default function AppUpdatePopup() {
           ) : (
             <>
               {apkUpdate ? <Download size={14} /> : <RefreshCw size={14} />}
-              <span>{apkUpdate ? `Download Update (v${apkUpdate.latestVersion})` : 'Update Now 🔄'}</span>
+              <span>{apkUpdate ? `Install Update (v${apkUpdate.latestVersion})` : `Abhi Update Karein${countdown ? ` (${countdown}s)` : ''}`}</span>
             </>
           )}
         </button>

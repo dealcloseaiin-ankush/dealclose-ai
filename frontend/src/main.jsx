@@ -93,6 +93,22 @@ window.addEventListener('unhandledrejection', (e) => {
   }
 });
 
+// Automatically reload Desktop/Web PWA when a new Service Worker takes control
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    try {
+      if (sessionStorage.getItem('dealclose_sw_reloaded') === '1') return;
+      sessionStorage.setItem('dealclose_sw_reloaded', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    swRefreshing = true;
+    window.location.reload();
+  });
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <GlobalErrorBoundary>

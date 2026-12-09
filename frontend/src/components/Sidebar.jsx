@@ -186,7 +186,7 @@ export default function Sidebar() {
         ))}
       </nav>
       
-      <div className={`p-4 border-t border-gray-800 ${isCollapsed ? 'flex justify-center' : 'space-y-2'}`}>
+      <div className={`p-4 border-t border-gray-800 ${isCollapsed ? 'flex flex-col items-center gap-2' : 'space-y-2'}`}>
         <div className={`flex items-center ${isCollapsed ? 'justify-center p-0 bg-transparent border-none' : 'gap-3 px-3 py-2.5 rounded-xl bg-[#111] border border-gray-800'}`}>
           <div className="w-9 h-9 rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold text-sm shadow-lg shadow-purple-500/30 shrink-0">
             {user?.fullName ? user.fullName.substring(0, 2).toUpperCase() : 'SA'}
@@ -199,15 +199,38 @@ export default function Sidebar() {
             </div>
           )}
         </div>
-        {!isCollapsed && (() => {
+        {(() => {
           const v = getInstalledAppInfo();
+          if (isCollapsed) {
+            return (
+              <Link
+                to="/settings"
+                title={`DealClose AI (${v.isNativeApk ? `v${v.installedApkVersion}` : v.shortBuildTag}) • Auto-Update ON`}
+                className="w-9 h-9 rounded-xl bg-white p-0.5 flex items-center justify-center border border-gray-700 hover:border-emerald-400 transition-colors overflow-hidden shadow"
+              >
+                <img src="/logo.png" alt="DealClose AI" className="w-full h-full object-contain rounded-lg" />
+              </Link>
+            );
+          }
           return (
             <Link
               to="/settings"
-              className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0d0d14] border border-gray-800/80 hover:border-indigo-500/40 text-[10px] text-gray-400 hover:text-white transition-colors"
+              className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#0d0d14] border border-gray-800/90 hover:border-emerald-500/50 text-[10px] text-gray-300 hover:text-white transition-colors"
             >
-              <span className="font-mono">{v.isNativeApk ? `APK v${v.installedApkVersion}` : v.shortBuildTag}</span>
-              <span className="text-indigo-400 font-bold">Check Update</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-white p-0.5 shrink-0 overflow-hidden shadow-sm">
+                  <img src="/logo.png" alt="DealClose AI" className="w-full h-full object-contain" />
+                </div>
+                <div className="truncate">
+                  <div className="font-bold text-white leading-tight">DealClose AI</div>
+                  <div className="font-mono text-[9px] text-gray-400 truncate">
+                    {v.isNativeApk ? `APK v${v.installedApkVersion}` : v.shortBuildTag}
+                  </div>
+                </div>
+              </div>
+              <span className="text-[9px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded-full font-bold shrink-0">
+                Auto-Sync
+              </span>
             </Link>
           );
         })()}
