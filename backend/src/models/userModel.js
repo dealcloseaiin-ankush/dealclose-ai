@@ -179,6 +179,18 @@ const userSchema = new Schema({
       ownerBusinessId: { type: String }
     },
     instagramConfig: instagramConfigSchema, // ✅ USE: Using the new comprehensive schema
+  metaAdsConfig: {
+    pixelId: { type: String, default: '' },
+    accessToken: { type: String, default: '' },
+    adAccountId: { type: String, default: '' },
+    adAccountName: { type: String, default: '' },
+    currency: { type: String, default: 'INR' },
+    pageId: { type: String, default: '' },
+    pageName: { type: String, default: '' },
+    tokenExpiresAt: { type: Date },
+    grantedPermissions: [{ type: String }],
+    lastSyncedAt: { type: Date }
+  },
     // --- Separate AI Brain for each Workspace ---
     aiName: { type: String, default: '' }, // Custom AI Agent Name for this workspace (falls back to main aiName)
     businessDescription: { type: String, default: '' }, // AI Training Data
@@ -238,6 +250,18 @@ const userSchema = new Schema({
     ownerBusinessId: { type: String }
   },
   instagramConfig: instagramConfigSchema, // ✅ USE: Using the new comprehensive schema
+  metaAdsConfig: {
+    pixelId: { type: String, default: '' },
+    accessToken: { type: String, default: '' },
+    adAccountId: { type: String, default: '' },
+    adAccountName: { type: String, default: '' },
+    currency: { type: String, default: 'INR' },
+    pageId: { type: String, default: '' },
+    pageName: { type: String, default: '' },
+    tokenExpiresAt: { type: Date },
+    grantedPermissions: [{ type: String }],
+    lastSyncedAt: { type: Date }
+  },
   // Server-side, 10-minute state for the account picker. It is never sent in profile responses.
   pendingInstagramConnection: {
     workspaceId: { type: String },

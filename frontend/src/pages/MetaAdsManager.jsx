@@ -1,33 +1,72 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
-import { DollarSign, Users, Loader, PlusCircle } from 'lucide-react';
+import { DollarSign, Users, Loader, PlusCircle, Sparkles, RefreshCw, TrendingUp } from 'lucide-react';
+import MetaConnectButton from '../components/MetaConnectButton';
 
 const MetaAdsManager = () => {
   const [adAccounts, setAdAccounts] = useState([]);
+  const [availablePages, setAvailablePages] = useState([]);
+  const [selectedAdAccountId, setSelectedAdAccountId] = useState('');
+  const [selectedPageId, setSelectedPageId] = useState('');
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [loadingAudience, setLoadingAudience] = useState(false);
+  const [savingSelection, setSavingSelection] = useState(false);
+  const [analytics, setAnalytics] = useState(null);
 
   // Form state for creating a new audience
   const [audienceName, setAudienceName] = useState('');
   const [leadStatus, setLeadStatus] = useState('converted');
 
-  useEffect(() => {
-    const fetchAdAccounts = async () => {
-      try {
-        setLoadingAccounts(true);
-        const { data } = await api.get('/meta-ads/accounts');
-        if (data.success) {
-          setAdAccounts(data.accounts);
-        }
-      } catch (error) {
-        toast.error(error.response?.data?.message || 'Failed to fetch Ad Accounts.');
-      } finally {
-        setLoadingAccounts(false);
+  const fetchMetaAdsData = useCallback(async () => {
+    try {
+      setLoadingAccounts(true);
+      const [accRes, analyticsRes] = await Promise.all([
+        api.get('/meta-ads/accounts'),
+        api.get('/meta-ads/analytics').catch(() => ({ data: {} })),
+      ]);
+      if (accRes.data?.success) {
+        setAdAccounts(accRes.data.accounts || []);
+        setSelectedAdAccountId(accRes.data.config?.adAccountId || accRes.data.accounts?.[0]?.id || '');
+        setSelectedPageId(accRes.data.config?.pageId || '');
       }
-    };
-    fetchAdAccounts();
+      if (analyticsRes.data?.success) {
+        setAnalytics(analyticsRes.data.analytics);
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to fetch Ad Accounts.');
+    } finally {
+      setLoadingAccounts(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchMetaAdsData();
+  }, [fetchMetaAdsData]);
+
+  const handleSaveSelection = async () => {
+    setSavingSelection(true);
+    try {
+      const matchedAcc = adAccounts.find((a) => a.id === selectedAdAccountId || a.account_id === selectedAdAccountId);
+      const matchedPage = availablePages.find((p) => p.id === selectedPageId);
+      const { data } = await api.post('/users/settings/meta-ads-select', {
+        adAccountId: selectedAdAccountId,
+        adAccountName: matchedAcc?.name,
+        currency: matchedAcc?.currency || 'INR',
+        pageId: selectedPageId,
+        pageName: matchedPage?.name,
+      });
+      if (data?.success) {
+        toast.success('Ad Account & Page selection saved!');
+        fetchMetaAdsData();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save selection.');
+    } finally {
+      setSavingSelection(false);
+    }
+  };
 
   const handleCreateAudience = async (e) => {
     e.preventDefault();
@@ -55,33 +94,116 @@ const MetaAdsManager = () => {
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 bg-gray-50 min-h-screen">
-      <h1 className="text-3xl font-bold text-gray-900 mb-6">Meta Ads Center</h1>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900">Meta Ads Center</h1>
+          <p className="text-sm text-gray-600 mt-1">Connect Meta Ad Accounts, sync CRM audiences, and track ROI / Cost Per Lead (CPL).</p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            to="/campaigns"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm"
+          >
+            <Sparkles size={16} /> Open AI Ads Studio & ROI
+          </Link>
+          <div className="w-64">
+            <MetaConnectButton
+              platform="meta-ads"
+              buttonText={adAccounts.length > 0 ? 'Reconnect Meta Ads' : 'Connect Meta Ads via Facebook'}
+              onSuccess={(data) => {
+                if (data?.availableAdAccounts) setAdAccounts(data.availableAdAccounts);
+                if (data?.availablePages) setAvailablePages(data.availablePages);
+                toast.success(data?.message || 'Meta Ads Connected!');
+                fetchMetaAdsData();
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Live Summary KPI Strip */}
+      {analytics && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+            <p className="text-xs text-gray-500 font-semibold uppercase">30d Ad Spend</p>
+            <p className="text-2xl font-bold text-gray-900 mt-1">₹{Number(analytics.adSpend || 0).toLocaleString('en-IN')}</p>
+          </div>
+          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+            <p className="text-xs text-gray-500 font-semibold uppercase">Meta Ad Leads</p>
+            <p className="text-2xl font-bold text-green-600 mt-1">{analytics.leads || 0}</p>
+          </div>
+          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+            <p className="text-xs text-gray-500 font-semibold uppercase">Cost Per Lead (CPL)</p>
+            <p className="text-2xl font-bold text-amber-600 mt-1">₹{analytics.costPerLead || 0}</p>
+          </div>
+          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+            <p className="text-xs text-gray-500 font-semibold uppercase flex items-center gap-1"><TrendingUp size={13} /> ROI / ROAS</p>
+            <p className="text-2xl font-bold text-indigo-600 mt-1">{analytics.roiPercent || 0}% ({analytics.roas || 0}x)</p>
+          </div>
+        </div>
+      )}
 
       {/* Ad Accounts Section */}
       <div className="mb-8">
-        <h2 className="text-xl font-semibold text-gray-800 mb-4">Your Ad Accounts</h2>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-xl font-semibold text-gray-800">Your Ad Accounts</h2>
+          <button type="button" onClick={fetchMetaAdsData} className="text-xs text-blue-600 hover:underline flex items-center gap-1">
+            <RefreshCw size={12} /> Refresh
+          </button>
+        </div>
         {loadingAccounts ? (
           <div className="text-center p-4">
             <Loader className="animate-spin inline-block" />
             <p>Fetching Ad Accounts...</p>
           </div>
         ) : adAccounts.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {adAccounts.map(account => (
-              <div key={account.id} className="bg-white p-6 rounded-lg shadow-md">
-                <h3 className="font-bold text-gray-900">{account.name}</h3>
-                <p className="text-sm text-gray-500">ID: {account.account_id}</p>
-                <div className="mt-4 flex items-center text-2xl font-bold text-green-600">
-                  <DollarSign size={24} className="mr-2" />
-                  {/* Balance is returned in minor currency units (e.g., paise), so divide by 100 */}
-                  <span>{(parseFloat(account.balance) / 100).toLocaleString('en-IN', { style: 'currency', currency: account.currency })}</span>
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-4">
+              {adAccounts.map(account => (
+                <div
+                  key={account.id || account.account_id}
+                  onClick={() => setSelectedAdAccountId(account.id || `act_${account.account_id}`)}
+                  className={`bg-white p-6 rounded-lg shadow-md cursor-pointer border-2 transition-all ${
+                    selectedAdAccountId === account.id || selectedAdAccountId === `act_${account.account_id}`
+                      ? 'border-blue-600'
+                      : 'border-transparent hover:border-gray-300'
+                  }`}
+                >
+                  <h3 className="font-bold text-gray-900">{account.name}</h3>
+                  <p className="text-sm text-gray-500">ID: {account.id || `act_${account.account_id}`}</p>
+                  <div className="mt-4 flex items-center text-2xl font-bold text-green-600">
+                    <DollarSign size={24} className="mr-2" />
+                    {/* Balance is returned in minor currency units (e.g., paise), so divide by 100 */}
+                    <span>{(parseFloat(account.balance || 0) / 100).toLocaleString('en-IN', { style: 'currency', currency: account.currency || 'INR' })}</span>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex flex-col sm:flex-row gap-3 items-end">
+              {availablePages.length > 0 && (
+                <div className="flex-1 w-full">
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Active Facebook Page for Ads</label>
+                  <select value={selectedPageId} onChange={(e) => setSelectedPageId(e.target.value)} className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm">
+                    <option value="">Select Facebook Page...</option>
+                    {availablePages.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveSelection}
+                disabled={savingSelection}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-md disabled:opacity-50"
+              >
+                {savingSelection ? 'Saving...' : 'Use Selected Ad Account'}
+              </button>
+            </div>
+          </>
         ) : (
           <div className="text-center p-6 bg-white rounded-lg shadow-md">
-            <p className="text-gray-600">No Ad Accounts found. Please ensure your Meta account is connected in Settings and has `ads_read` permission.</p>
+            <p className="text-gray-600">No Ad Accounts found. Click <b>Connect Meta Ads via Facebook</b> above (requires `ads_read` & `ads_management` permissions in Meta App Review) or set Ad Account ID in Settings.</p>
           </div>
         )}
       </div>

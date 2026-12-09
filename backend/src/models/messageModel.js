@@ -13,7 +13,7 @@ const messageSchema = new Schema({
   // This was a critical missing field. Without it, the retention policy couldn't
   // apply different TTLs for WhatsApp vs. Instagram, and the data was inconsistent.
   channel: {
-    type: String, enum: ['whatsapp', 'instagram_dm', 'instagram_comment'],
+    type: String, enum: ['whatsapp', 'instagram_dm', 'instagram_comment', 'facebook_messenger'],
   },
   sentBy: { type: String, enum: ['ai', 'auto-reply', 'staff', 'customer', 'owner_app', 'system', 'crm_broadcast'], required: true }, // Kisne bheja
   timestamp: { type: Date, default: Date.now },

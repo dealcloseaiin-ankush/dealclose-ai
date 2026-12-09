@@ -226,3 +226,424 @@ exports.createCustomAudience = async (adAccountId, accessToken, audienceName, de
     throw error;
   }
 };
+
+const GRAPH_BASE = 'https://graph.facebook.com/v19.0';
+
+const normalizeAdAccountId = (adAccountId = '') => {
+  const clean = String(adAccountId || '').trim();
+  if (!clean) return '';
+  return clean.startsWith('act_') ? clean : `act_${clean}`;
+};
+
+const extractMetaErrorMessage = (error) => {
+  const metaErr = error?.response?.data?.error;
+  if (!metaErr) return error?.message || 'Unknown Meta API error';
+  const detail = metaErr.error_user_msg || metaErr.message || error.message;
+  const code = metaErr.code ? ` (Code ${metaErr.code})` : '';
+  return `${detail}${code}`;
+};
+
+const extractLeadsFromActions = (actions = []) => {
+  if (!Array.isArray(actions)) return 0;
+  const leadActionTypes = new Set([
+    'lead',
+    'onsite_conversion.lead_grouped',
+    'offsite_conversion.fb_pixel_lead',
+    'onsite_conversion.messaging_conversation_started_7d',
+    'contact_total',
+  ]);
+  return actions.reduce((sum, item) => {
+    if (leadActionTypes.has(item.action_type)) {
+      return sum + (Number(item.value) || 0);
+    }
+    return sum;
+  }, 0);
+};
+
+// 7. Send Facebook Page Messenger Reply
+exports.sendFacebookMessengerReply = async (pageAccessToken, pageId, recipientId, messageText) => {
+  if (!pageAccessToken || !pageId || !recipientId) {
+    throw new Error('Missing Facebook Page token, pageId, or recipientId.');
+  }
+  try {
+    const response = await axios.post(
+      `${GRAPH_BASE}/${pageId}/messages`,
+      {
+        recipient: { id: recipientId },
+        messaging_type: 'RESPONSE',
+        message: { text: messageText },
+      },
+      { params: { access_token: pageAccessToken } }
+    );
+    return response.data;
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+// 8. Search Meta Geo Locations for Targeting
+exports.searchGeoLocations = async (accessToken, locationNames = []) => {
+  const geoLocations = {};
+  const cities = [];
+  const countries = [];
+
+  for (const rawQuery of (locationNames || []).slice(0, 6)) {
+    const q = String(rawQuery || '').trim();
+    if (!q) continue;
+    try {
+      const { data } = await axios.get(`${GRAPH_BASE}/search`, {
+        params: {
+          type: 'adgeolocation',
+          location_types: JSON.stringify(['city', 'region', 'country']),
+          q,
+          limit: 1,
+          access_token: accessToken,
+        },
+        timeout: 8000,
+      });
+      const match = data?.data?.[0];
+      if (!match) continue;
+      if (match.type === 'city') {
+        cities.push({ key: match.key, radius: 25, distance_unit: 'kilometer' });
+      } else if (match.type === 'country') {
+        countries.push(match.country_code || match.key);
+      } else if (match.type === 'region') {
+        geoLocations.regions = geoLocations.regions || [];
+        geoLocations.regions.push({ key: match.key });
+      }
+    } catch (err) {
+      console.warn(`⚠️ [Meta Geo Search] Skipped "${q}":`, extractMetaErrorMessage(err));
+    }
+  }
+
+  if (cities.length > 0) geoLocations.cities = cities;
+  if (countries.length > 0) geoLocations.countries = [...new Set(countries)];
+  if (!geoLocations.cities && !geoLocations.regions && !geoLocations.countries) {
+    geoLocations.countries = ['IN'];
+  }
+  return geoLocations;
+};
+
+// 9. Search Meta Detailed Interests
+exports.searchInterests = async (accessToken, interestNames = []) => {
+  const resolved = [];
+  const seen = new Set();
+
+  for (const rawInterest of (interestNames || []).slice(0, 5)) {
+    const q = String(rawInterest || '').trim();
+    if (!q) continue;
+    try {
+      const { data } = await axios.get(`${GRAPH_BASE}/search`, {
+        params: {
+          type: 'adinterest',
+          q,
+          limit: 1,
+          access_token: accessToken,
+        },
+        timeout: 8000,
+      });
+      const match = data?.data?.[0];
+      if (match?.id && !seen.has(match.id)) {
+        seen.add(match.id);
+        resolved.push({ id: match.id, name: match.name });
+      }
+    } catch (err) {
+      console.warn(`⚠️ [Meta Interest Search] Skipped "${q}":`, extractMetaErrorMessage(err));
+    }
+  }
+  return resolved;
+};
+
+// 10. Upload Ad Image from URL to Meta Ad Account
+exports.uploadAdImageFromUrl = async (adAccountId, accessToken, imageUrl) => {
+  if (!imageUrl) return null;
+  const actId = normalizeAdAccountId(adAccountId);
+  try {
+    const imgResp = await axios.get(imageUrl, { responseType: 'arraybuffer', timeout: 15000 });
+    const base64Bytes = Buffer.from(imgResp.data).toString('base64');
+    const uploadResp = await axios.post(`${GRAPH_BASE}/${actId}/adimages`, {
+      bytes: base64Bytes,
+      access_token: accessToken,
+    });
+    const imagesObj = uploadResp.data?.images || {};
+    const firstKey = Object.keys(imagesObj)[0];
+    return firstKey ? imagesObj[firstKey].hash : null;
+  } catch (error) {
+    console.warn('⚠️ [Meta AdImage Upload] Failed:', extractMetaErrorMessage(error));
+    return null;
+  }
+};
+
+// 11. End-to-End Campaign -> AdSet -> Creative -> Ad Launch on Meta
+exports.launchFullMetaAdCampaign = async ({
+  adAccountId,
+  accessToken,
+  pageId,
+  instagramAccountId = '',
+  campaignName,
+  objective = 'OUTCOME_LEADS',
+  status = 'PAUSED',
+  dailyBudgetInr = 500,
+  headline,
+  primaryText,
+  description = '',
+  hashtags = [],
+  callToAction = 'LEARN_MORE',
+  destinationUrl = '',
+  mediaUrl = '',
+  ageMin = 18,
+  ageMax = 55,
+  gender = 'All',
+  locations = [],
+  interests = [],
+  customAudienceIds = [],
+}) => {
+  const actId = normalizeAdAccountId(adAccountId);
+  if (!actId || !accessToken) {
+    throw new Error('Meta Ad Account ID and Access Token are required.');
+  }
+  if (!pageId) {
+    throw new Error('Connected Facebook Page ID is required to publish Meta Ads.');
+  }
+
+  try {
+    const safeStatus = status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED';
+    const validObjectives = new Set([
+      'OUTCOME_AWARENESS',
+      'OUTCOME_TRAFFIC',
+      'OUTCOME_ENGAGEMENT',
+      'OUTCOME_LEADS',
+      'OUTCOME_SALES',
+    ]);
+    const safeObjective = validObjectives.has(objective) ? objective : 'OUTCOME_TRAFFIC';
+
+    // Step 1: Create Campaign
+    const campaignRes = await axios.post(`${GRAPH_BASE}/${actId}/campaigns`, {
+      name: campaignName || `DealClose AI - ${new Date().toLocaleDateString('en-IN')}`,
+      objective: safeObjective,
+      status: safeStatus,
+      special_ad_categories: [],
+      access_token: accessToken,
+    });
+    const metaCampaignId = campaignRes.data?.id;
+    if (!metaCampaignId) throw new Error('Meta did not return a Campaign ID.');
+
+    // Step 2: Resolve Targeting & Create Ad Set
+    const geoLocations = await exports.searchGeoLocations(accessToken, locations);
+    const resolvedInterests = await exports.searchInterests(accessToken, interests);
+
+    const targeting = {
+      geo_locations: geoLocations,
+      age_min: Math.max(18, Math.min(65, Number(ageMin) || 18)),
+      age_max: Math.max(18, Math.min(65, Number(ageMax) || 55)),
+    };
+    if (targeting.age_max < targeting.age_min) targeting.age_max = targeting.age_min;
+    if (gender === 'Men') targeting.genders = [1];
+    if (gender === 'Women') targeting.genders = [2];
+    if (resolvedInterests.length > 0) {
+      targeting.flexible_spec = [{ interests: resolvedInterests }];
+    }
+    if (Array.isArray(customAudienceIds) && customAudienceIds.length > 0) {
+      targeting.custom_audiences = customAudienceIds.map((id) => ({ id }));
+    }
+
+    const budgetMinorUnits = Math.max(100, Math.round(Number(dailyBudgetInr) || 500)) * 100;
+    const adSetRes = await axios.post(`${GRAPH_BASE}/${actId}/adsets`, {
+      name: `${campaignName || 'DealClose'} - AdSet`,
+      campaign_id: metaCampaignId,
+      daily_budget: budgetMinorUnits,
+      billing_event: 'IMPRESSIONS',
+      optimization_goal: 'LINK_CLICKS',
+      bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
+      targeting,
+      status: safeStatus,
+      access_token: accessToken,
+    });
+    const metaAdSetId = adSetRes.data?.id;
+    if (!metaAdSetId) throw new Error('Meta did not return an Ad Set ID.');
+
+    // Step 3: Build Ad Creative
+    const hashtagStr = Array.isArray(hashtags) && hashtags.length > 0
+      ? `\n\n${hashtags.map((h) => (String(h).startsWith('#') ? h : `#${h}`)).join(' ')}`
+      : '';
+    const fullMessage = `${primaryText || ''}${hashtagStr}`.trim();
+    const fallbackUrl = destinationUrl || `https://facebook.com/${pageId}`;
+    const imageHash = mediaUrl ? await exports.uploadAdImageFromUrl(actId, accessToken, mediaUrl) : null;
+
+    const linkData = {
+      message: fullMessage,
+      link: fallbackUrl,
+      name: headline || campaignName || 'Special Offer',
+      description: description || 'Tap below to connect with us directly.',
+      call_to_action: {
+        type: callToAction || 'LEARN_MORE',
+        value: { link: fallbackUrl },
+      },
+    };
+    if (imageHash) {
+      linkData.image_hash = imageHash;
+    } else if (mediaUrl) {
+      linkData.picture = mediaUrl;
+    }
+
+    const objectStorySpec = {
+      page_id: pageId,
+      link_data: linkData,
+    };
+    if (instagramAccountId) {
+      objectStorySpec.instagram_actor_id = instagramAccountId;
+    }
+
+    const creativeRes = await axios.post(`${GRAPH_BASE}/${actId}/adcreatives`, {
+      name: `${campaignName || 'DealClose'} - Creative`,
+      object_story_spec: objectStorySpec,
+      access_token: accessToken,
+    });
+    const metaCreativeId = creativeRes.data?.id;
+    if (!metaCreativeId) throw new Error('Meta did not return an Ad Creative ID.');
+
+    // Step 4: Create Ad
+    const adRes = await axios.post(`${GRAPH_BASE}/${actId}/ads`, {
+      name: `${campaignName || 'DealClose'} - Ad`,
+      adset_id: metaAdSetId,
+      creative: { creative_id: metaCreativeId },
+      status: safeStatus,
+      access_token: accessToken,
+    });
+    const metaAdId = adRes.data?.id;
+
+    return {
+      success: true,
+      metaCampaignId,
+      metaAdSetId,
+      metaCreativeId,
+      metaAdId,
+      metaStatus: safeStatus,
+      resolvedLocations: geoLocations,
+      resolvedInterests,
+    };
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+// 12. Fetch Campaign Insights (Spend, Impressions, Clicks, Leads, CPL, CTR, CPC)
+exports.getCampaignInsightsAndAnalytics = async (adAccountId, accessToken, datePreset = 'last_30d') => {
+  const actId = normalizeAdAccountId(adAccountId);
+  if (!actId || !accessToken) {
+    throw new Error('Meta Ad Account ID and Access Token are required.');
+  }
+  try {
+    const { data } = await axios.get(`${GRAPH_BASE}/${actId}/campaigns`, {
+      params: {
+        fields: `id,name,status,objective,daily_budget,created_time,insights.date_preset(${datePreset}){spend,impressions,reach,clicks,ctr,cpc,cpm,actions,cost_per_action_type}`,
+        limit: 50,
+        access_token: accessToken,
+      },
+      timeout: 15000,
+    });
+
+    const campaigns = (data?.data || []).map((camp) => {
+      const ins = camp.insights?.data?.[0] || {};
+      const spend = Number(ins.spend || 0);
+      const impressions = Number(ins.impressions || 0);
+      const reach = Number(ins.reach || 0);
+      const clicks = Number(ins.clicks || 0);
+      const ctr = Number(ins.ctr || 0);
+      const cpc = Number(ins.cpc || 0);
+      const cpm = Number(ins.cpm || 0);
+      const leadsCount = extractLeadsFromActions(ins.actions);
+      const cpl = leadsCount > 0 ? Number((spend / leadsCount).toFixed(2)) : 0;
+
+      return {
+        metaCampaignId: camp.id,
+        name: camp.name,
+        status: camp.status,
+        objective: camp.objective,
+        dailyBudget: camp.daily_budget ? Number(camp.daily_budget) / 100 : 0,
+        createdTime: camp.created_time,
+        spend,
+        impressions,
+        reach,
+        clicks,
+        ctr,
+        cpc,
+        cpm,
+        leadsCount,
+        cpl,
+      };
+    });
+
+    return campaigns;
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+// 13. Fetch a single Meta Lead Ad submission by leadgen_id
+exports.fetchLeadByLeadgenId = async (leadgenId, accessToken) => {
+  try {
+    const { data } = await axios.get(`${GRAPH_BASE}/${leadgenId}`, {
+      params: {
+        fields: 'id,created_time,field_data,ad_id,adset_id,campaign_id,form_id',
+        access_token: accessToken,
+      },
+      timeout: 10000,
+    });
+    return data;
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+// 14. Fetch all recent Lead Ads from Page Leadgen Forms
+exports.fetchPageLeadgenLeads = async (pageId, accessToken) => {
+  try {
+    const formsRes = await axios.get(`${GRAPH_BASE}/${pageId}/leadgen_forms`, {
+      params: { fields: 'id,name,leads_count,status', limit: 25, access_token: accessToken },
+      timeout: 10000,
+    });
+    const forms = formsRes.data?.data || [];
+    const collectedLeads = [];
+
+    for (const form of forms) {
+      const leadsRes = await axios.get(`${GRAPH_BASE}/${form.id}/leads`, {
+        params: {
+          fields: 'id,created_time,field_data,ad_id,adset_id,campaign_id,campaign_name,ad_name',
+          limit: 50,
+          access_token: accessToken,
+        },
+        timeout: 10000,
+      });
+      for (const lead of leadsRes.data?.data || []) {
+        collectedLeads.push({ ...lead, formId: form.id, formName: form.name });
+      }
+    }
+    return collectedLeads;
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+// 15. Create Lookalike Audience from an existing Custom Audience
+exports.createLookalikeAudience = async (adAccountId, accessToken, sourceAudienceId, name, country = 'IN', ratio = 0.01) => {
+  const actId = normalizeAdAccountId(adAccountId);
+  try {
+    const { data } = await axios.post(`${GRAPH_BASE}/${actId}/customaudiences`, {
+      name: name || `Lookalike (${Math.round(ratio * 100)}%)`,
+      subtype: 'LOOKALIKE',
+      origin_audience_id: sourceAudienceId,
+      lookalike_spec: JSON.stringify({
+        type: 'similarity',
+        country: String(country || 'IN').toUpperCase(),
+        ratio: Number(ratio) || 0.01,
+      }),
+      access_token: accessToken,
+    });
+    return { success: true, audienceId: data.id };
+  } catch (error) {
+    throw new Error(extractMetaErrorMessage(error));
+  }
+};
+
+exports.normalizeAdAccountId = normalizeAdAccountId;

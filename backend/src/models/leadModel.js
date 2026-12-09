@@ -101,6 +101,12 @@ const leadSchema = new Schema({
     default: 'customer' 
   },
   tags: [{ type: String }],
+  metaAdId: { type: String, default: '' },
+  metaCampaignId: { type: String, default: '' },
+  metaCampaignName: { type: String, default: '' },
+  metaAdSetId: { type: String, default: '' },
+  metaLeadgenId: { type: String, default: '' },
+  metaFormId: { type: String, default: '' },
 
   // --- Call AI & Telephony 5-Bucket Tracking ---
   callingBucket: {

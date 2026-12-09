@@ -2,12 +2,30 @@ const mongoose = require('mongoose');
 
 const campaignSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  workspaceId: { type: String, default: 'main' },
   prompt: { type: String, required: true },
   mode: { type: String, enum: ['automatic', 'manual'], default: 'automatic' },
+  sourcePostId: { type: String, default: '' },
+  mediaUrl: { type: String, default: '' },
+  mediaType: { type: String, enum: ['image', 'video', 'none'], default: 'image' },
+  objective: { type: String, default: 'OUTCOME_LEADS' },
+  adAccountId: { type: String, default: '' },
+  metaCampaignId: { type: String, default: '' },
+  metaAdSetId: { type: String, default: '' },
+  metaCreativeId: { type: String, default: '' },
+  metaAdId: { type: String, default: '' },
+  metaLeadFormId: { type: String, default: '' },
+  metaStatus: { type: String, default: 'DRAFT' },
+  dailyBudget: { type: Number, default: 500 },
+  currency: { type: String, default: 'INR' },
+  callToAction: { type: String, default: 'LEARN_MORE' },
+  destinationUrl: { type: String, default: '' },
+  hashtags: [{ type: String }],
   targeting: {
     country: String,
     state: String,
     city: String,
+    locations: [String],
     ageMin: Number,
     ageMax: Number,
     gender: String,
@@ -17,13 +35,46 @@ const campaignSchema = new mongoose.Schema({
   generatedAd: {
     headline: String,
     primaryText: String,
+    description: String,
     audience: String,
     budget: String,
+    dailyBudgetInr: Number,
+    objective: String,
+    callToAction: String,
+    destinationUrl: String,
+    hashtags: [String],
+    ageMin: Number,
+    ageMax: Number,
+    gender: String,
+    locations: [String],
+    interests: [String],
     imageIdea: String,
     aiExplanation: String,
-    refinementQuestions: [String]
+    refinementQuestions: [String],
+    readyToSubmit: { type: Boolean, default: false }
   },
-  status: { type: String, enum: ['draft', 'published'], default: 'draft' }
+  chatHistory: [{
+    role: { type: String, enum: ['user', 'ai'] },
+    text: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
+  metrics: {
+    spend: { type: Number, default: 0 },
+    impressions: { type: Number, default: 0 },
+    reach: { type: Number, default: 0 },
+    clicks: { type: Number, default: 0 },
+    ctr: { type: Number, default: 0 },
+    cpc: { type: Number, default: 0 },
+    cpm: { type: Number, default: 0 },
+    leadsCount: { type: Number, default: 0 },
+    cpl: { type: Number, default: 0 },
+    conversions: { type: Number, default: 0 },
+    revenue: { type: Number, default: 0 },
+    roiPercent: { type: Number, default: 0 },
+    roas: { type: Number, default: 0 },
+    lastSyncedAt: { type: Date }
+  },
+  status: { type: String, enum: ['draft', 'published', 'active', 'paused', 'failed'], default: 'draft' }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Campaign', campaignSchema);

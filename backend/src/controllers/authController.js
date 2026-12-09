@@ -1063,6 +1063,160 @@ exports.instagramConnectSelected = async (req, res) => {
     res.status(500).json({ success: false, message: errorMessage });
   }
 };
+
+/**
+ * @desc    Connect Meta Ads Account & Facebook Pages via Facebook Login
+ * @route   POST /api/users/settings/meta-ads-connect
+ */
+exports.metaAdsConnect = async (req, res) => {
+  const { authCode, pixelId } = req.body;
+  const userId = req.user?._id || req.user?.id;
+
+  if (!authCode) {
+    return res.status(400).json({ success: false, message: 'Authorization token/code is required.' });
+  }
+
+  try {
+    const { accessToken: longLivedToken, expiresIn } = await getLongLivedAccessToken(authCode).catch((e) => {
+      console.warn('getLongLivedAccessToken (Meta Ads) fallback:', e.message);
+      return { accessToken: authCode, expiresIn: 3600 };
+    });
+    const tokenExpiresAt = new Date(Date.now() + (expiresIn || 3600) * 1000);
+
+    let grantedPermissions = [];
+    try {
+      const { data: debugResp } = await axios.get('https://graph.facebook.com/debug_token', {
+        params: {
+          input_token: longLivedToken,
+          access_token: `${META_APP_ID}|${META_APP_SECRET}`,
+        },
+        timeout: 10000,
+      });
+      grantedPermissions = debugResp?.data?.scopes || [];
+    } catch (e) {
+      console.warn('⚠️ [Meta Ads Connect] debug_token check skipped:', e.message);
+    }
+
+    let adAccounts = [];
+    try {
+      const { data: adAccResp } = await axios.get('https://graph.facebook.com/v19.0/me/adaccounts', {
+        params: {
+          fields: 'id,account_id,name,currency,account_status,balance',
+          limit: 50,
+          access_token: longLivedToken,
+        },
+        timeout: 12000,
+      });
+      adAccounts = adAccResp?.data || [];
+    } catch (e) {
+      console.warn('⚠️ [Meta Ads Connect] Could not list adaccounts:', e.response?.data?.error?.message || e.message);
+    }
+
+    let pages = [];
+    try {
+      const { data: pagesResp } = await axios.get('https://graph.facebook.com/v19.0/me/accounts', {
+        params: {
+          fields: 'id,name,access_token,instagram_business_account{id,username}',
+          limit: 50,
+          access_token: longLivedToken,
+        },
+        timeout: 12000,
+      });
+      pages = pagesResp?.data || [];
+    } catch (e) {
+      console.warn('⚠️ [Meta Ads Connect] Could not list pages:', e.response?.data?.error?.message || e.message);
+    }
+
+    const existingUser = await User.findById(userId).lean();
+    const firstAdAccount = adAccounts[0];
+    const firstPage = pages[0];
+
+    const updatedMetaAdsConfig = {
+      ...(existingUser?.metaAdsConfig || {}),
+      accessToken: longLivedToken,
+      tokenExpiresAt,
+      grantedPermissions,
+      pixelId: pixelId || existingUser?.metaAdsConfig?.pixelId || '',
+      adAccountId: firstAdAccount?.id || existingUser?.metaAdsConfig?.adAccountId || '',
+      adAccountName: firstAdAccount?.name || existingUser?.metaAdsConfig?.adAccountName || '',
+      currency: firstAdAccount?.currency || existingUser?.metaAdsConfig?.currency || 'INR',
+      pageId: firstPage?.id || existingUser?.metaAdsConfig?.pageId || existingUser?.instagramConfig?.facebookPageId || '',
+      pageName: firstPage?.name || existingUser?.metaAdsConfig?.pageName || '',
+      lastSyncedAt: new Date(),
+    };
+
+    await User.updateOne({ _id: userId }, { $set: { metaAdsConfig: updatedMetaAdsConfig } });
+
+    return res.status(200).json({
+      success: true,
+      message: adAccounts.length > 0
+        ? `Meta Ads connected! Found ${adAccounts.length} Ad Account(s) and ${pages.length} Page(s).`
+        : 'Meta token connected! Select or enter your Ad Account ID in Meta Ads Center.',
+      metaAdsConfig: {
+        adAccountId: updatedMetaAdsConfig.adAccountId,
+        adAccountName: updatedMetaAdsConfig.adAccountName,
+        currency: updatedMetaAdsConfig.currency,
+        pageId: updatedMetaAdsConfig.pageId,
+        pageName: updatedMetaAdsConfig.pageName,
+        pixelId: updatedMetaAdsConfig.pixelId,
+        grantedPermissions,
+      },
+      availableAdAccounts: adAccounts,
+      availablePages: pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        instagramAccountId: p.instagram_business_account?.id || '',
+        instagramUsername: p.instagram_business_account?.username || '',
+      })),
+    });
+  } catch (error) {
+    console.error('❌ Meta Ads Connect Error:', error.response?.data || error.message);
+    return res.status(500).json({
+      success: false,
+      message: error.response?.data?.error?.message || error.message || 'Failed to connect Meta Ads.',
+    });
+  }
+};
+
+/**
+ * @desc    Save selected Ad Account, Facebook Page, and Pixel ID for Meta Ads
+ * @route   POST /api/users/settings/meta-ads-select
+ */
+exports.metaAdsSelectAccount = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { adAccountId, adAccountName, currency, pageId, pageName, pixelId } = req.body;
+
+    const existingUser = await User.findById(userId).lean();
+    if (!existingUser) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const normalizedActId = adAccountId
+      ? (String(adAccountId).startsWith('act_') ? String(adAccountId).trim() : `act_${String(adAccountId).trim()}`)
+      : existingUser.metaAdsConfig?.adAccountId || '';
+
+    const updateSet = {
+      'metaAdsConfig.adAccountId': normalizedActId,
+      'metaAdsConfig.adAccountName': adAccountName ?? existingUser.metaAdsConfig?.adAccountName ?? '',
+      'metaAdsConfig.currency': currency || existingUser.metaAdsConfig?.currency || 'INR',
+      'metaAdsConfig.pageId': pageId ?? existingUser.metaAdsConfig?.pageId ?? '',
+      'metaAdsConfig.pageName': pageName ?? existingUser.metaAdsConfig?.pageName ?? '',
+    };
+    if (pixelId !== undefined) {
+      updateSet['metaAdsConfig.pixelId'] = pixelId;
+    }
+
+    await User.updateOne({ _id: userId }, { $set: updateSet });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Meta Ads account selection saved!',
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
 // @desc    Register a New User (Standard Email/Password)
 // @route   POST /api/users/register
 exports.register = async (req, res) => {

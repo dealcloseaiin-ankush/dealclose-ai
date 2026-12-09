@@ -371,6 +371,10 @@ exports.handleInstagramWebhook = async (req, res) => {
                   incomingWorkspaceId = 'main';
               }
 
+              const isFacebookMessenger = body.object === 'page' && igPageId && String(igPageId) === String(igAccountId);
+              const dmChannel = isFacebookMessenger ? 'facebook_messenger' : 'instagram_dm';
+              const dmCustomerKey = isFacebookMessenger ? `FB_${senderId}` : `IG_${senderId}`;
+
               let realName = `IG User ${senderId.slice(-4)}`;
               if (igToken) {
                 try {
@@ -1005,23 +1009,27 @@ with whatever information is available (leave budget field empty/null if not pro
                     let deliveryStatus = 'sent';
                     let displayMsg = responseMessage;
                     try {
-                      if (igToken) await metaAdsService.sendInstagramDM(igToken, senderId, responseMessage, loginType);
+                      if (isFacebookMessenger && igToken && igPageId) {
+                        await metaAdsService.sendFacebookMessengerReply(igToken, igPageId, senderId, responseMessage);
+                      } else if (igToken) {
+                        await metaAdsService.sendInstagramDM(igToken, senderId, responseMessage, loginType);
+                      }
                     } catch (sendErr) {
                       deliveryStatus = 'failed';
-                      displayMsg += `\n\n[⚠️ Failed to Send IG DM: ${sendErr.message}]`;
+                      displayMsg += `\n\n[⚠️ Failed to Send ${isFacebookMessenger ? 'FB Messenger' : 'IG DM'}: ${sendErr.message}]`;
                     }
                     
                     await Message.create({
                       userId: user._id,
                       workspaceId: incomingWorkspaceId,
-                      customerPhone: `IG_${senderId}`,
+                      customerPhone: dmCustomerKey,
                       messageText: displayMsg,
                       direction: 'outgoing',
                       status: deliveryStatus,
                       sentBy: 'ai',
                       timestamp: new Date(),
-                      channel: 'instagram_dm',
-                      expiresAt: getMessageExpiry(user, 'instagram_dm', 'ai')
+                      channel: dmChannel,
+                      expiresAt: getMessageExpiry(user, dmChannel, 'ai')
                     });
                   }
 
@@ -1042,6 +1050,58 @@ with whatever information is available (leave budget field empty/null if not pro
               }
             }
           }
+        }
+
+        // ==========================================
+        // 1b. HANDLE META LEAD ADS WEBHOOK (leadgen)
+        // ==========================================
+        if (body.object === 'page' && entry.changes && entry.changes[0]?.field === 'leadgen') {
+          const leadVal = entry.changes[0].value || {};
+          const leadgenId = leadVal.leadgen_id;
+          const pageIdForLead = leadVal.page_id || igAccountId;
+          try {
+            const leadOwner = await User.findOne({
+              $or: [
+                { 'instagramConfig.facebookPageId': pageIdForLead },
+                { 'metaAdsConfig.pageId': pageIdForLead },
+                { 'workspaces.instagramConfig.facebookPageId': pageIdForLead },
+                { 'workspaces.metaAdsConfig.pageId': pageIdForLead },
+              ],
+            }).lean();
+            if (leadOwner && leadgenId) {
+              const pageAccessToken = leadOwner.metaAdsConfig?.accessToken || leadOwner.instagramConfig?.accessToken;
+              const fetchedLead = pageAccessToken ? await metaAdsService.fetchLeadByLeadgenId(leadgenId, pageAccessToken).catch(() => ({})) : {};
+              const fieldsMap = {};
+              for (const f of fetchedLead.field_data || []) {
+                fieldsMap[String(f.name || '').toLowerCase()] = Array.isArray(f.values) ? f.values[0] : '';
+              }
+              const phone = (fieldsMap.phone_number || fieldsMap.phone || fieldsMap.mobile || '').replace(/\D/g, '');
+              const leadName = fieldsMap.full_name || fieldsMap.name || `Meta Lead ${String(leadgenId).slice(-4)}`;
+              const email = fieldsMap.email || '';
+              const exists = await Lead.findOne({ userId: leadOwner._id, metaLeadgenId: leadgenId });
+              if (!exists) {
+                await Lead.create({
+                  userId: leadOwner._id,
+                  name: leadName,
+                  phoneNumber: phone || `META_${leadgenId}`,
+                  email,
+                  source: 'Meta Lead Ad',
+                  status: 'new',
+                  metaAdId: leadVal.ad_id || fetchedLead.ad_id || '',
+                  metaCampaignId: fetchedLead.campaign_id || '',
+                  metaAdSetId: fetchedLead.adset_id || '',
+                  metaLeadgenId: leadgenId,
+                  metaFormId: leadVal.form_id || fetchedLead.form_id || '',
+                  createdBy: leadOwner._id,
+                  timeline: [{ eventType: 'Meta Lead Ad Captured', description: `Real-time Meta Lead Ad submission (Form: ${leadVal.form_id || 'N/A'})`, timestamp: new Date() }],
+                });
+                if (leadOwner.metaAdsConfig?.pixelId && pageAccessToken && phone) {
+                  metaAdsService.sendConversionEvent(leadOwner.metaAdsConfig.pixelId, pageAccessToken, phone, 'Lead').catch(() => {});
+                }
+              }
+            }
+          } catch (leadErr) { console.error('❌ [Meta Leadgen Webhook] Error:', leadErr.message); }
+          continue;
         }
 
         // ==========================================

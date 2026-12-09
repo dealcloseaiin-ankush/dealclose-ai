@@ -31,6 +31,7 @@ export default function Settings() {
     ownerPhone: '',
     metaPixelId: '',
     metaAccessToken: '',
+    metaAdAccountId: '',
     externalApiUrl: '',
     externalApiToken: '',
     externalApiSearchUrl: '',
@@ -191,6 +192,7 @@ export default function Settings() {
           aiRules: savedData.aiRules || '',
           metaPixelId: savedData.metaAdsConfig?.pixelId || prevConfig.metaPixelId,
           metaAccessToken: savedData.metaAdsConfig?.accessToken || prevConfig.metaAccessToken,
+          metaAdAccountId: savedData.metaAdsConfig?.adAccountId || prevConfig.metaAdAccountId,
           externalApiUrl: savedData.externalApiUrl || prevConfig.externalApiUrl,
           externalApiToken: savedData.externalApiToken || prevConfig.externalApiToken,
           externalApiSearchUrl: savedData.externalApiSearchUrl || prevConfig.externalApiSearchUrl,
@@ -393,7 +395,8 @@ export default function Settings() {
         },
         metaAdsConfig: {
           pixelId: config.metaPixelId,
-          accessToken: config.metaAccessToken
+          accessToken: config.metaAccessToken,
+          adAccountId: config.metaAdAccountId
         },
         instagramConfig: {
           accessToken: config.igAccessToken,
@@ -1179,8 +1182,24 @@ export default function Settings() {
                   <div className="bg-[#111111] p-6 rounded-2xl shadow-xl border border-gray-800">
                     <h2 className="text-xl font-semibold text-blue-400 mb-4">🎯 Meta Pixel & Ads API</h2>
                     <div className="space-y-4">
+                      <MetaConnectButton
+                        platform="meta-ads"
+                        buttonText={config.metaAdAccountId ? `Reconnect Meta Ads (${config.metaAdAccountId})` : 'Connect Meta Ads via Facebook'}
+                        onSuccess={(data) => {
+                          if (data?.metaAdsConfig) {
+                            setConfig(prev => ({
+                              ...prev,
+                              metaAdAccountId: data.metaAdsConfig.adAccountId || prev.metaAdAccountId,
+                              metaPixelId: data.metaAdsConfig.pixelId || prev.metaPixelId,
+                              fbPageId: data.metaAdsConfig.pageId || prev.fbPageId,
+                            }));
+                          }
+                          alert(data?.message || 'Meta Ads Connected!');
+                        }}
+                      />
+                      <input type="text" name="metaAdAccountId" value={config.metaAdAccountId} onChange={handleChange} className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" placeholder="Ad Account ID (e.g. act_123456789)" />
                       <input type="text" name="metaPixelId" value={config.metaPixelId} onChange={handleChange} className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" placeholder="Pixel ID" />
-                      <input type="password" name="metaAccessToken" value={config.metaAccessToken} onChange={handleChange} className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" placeholder="CAPI Access Token" />
+                      <input type="password" name="metaAccessToken" value={config.metaAccessToken} onChange={handleChange} className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-blue-500 outline-none" placeholder="Ads / CAPI Access Token" />
                     </div>
                   </div>
                 </div>

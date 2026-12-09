@@ -138,14 +138,27 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
         override_default_response_type: true
       };
     } else if (platform === 'instagram' && variant === 'facebook') {
-      // FLOW 1: Facebook Login for Business (Page-linked IG) — bilkul waisa hi
+      // FLOW 1: Facebook Login for Business (Page-linked IG + Facebook Page Post/Messenger base)
       fbLoginConfig = {
         ...fbLoginConfig,
         scope: [
           'business_management',
           'instagram_basic',
           'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_insights', 'instagram_manage_messages',
-          'pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'pages_messaging'
+          'pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'pages_manage_posts', 'pages_messaging'
+        ].join(',')
+      };
+    } else if (platform === 'meta-ads') {
+      // FLOW 3: Meta Ads Manager & Lead Ads OAuth (Marketing API)
+      fbLoginConfig = {
+        ...fbLoginConfig,
+        scope: [
+          'ads_read',
+          'ads_management',
+          'business_management',
+          'pages_show_list',
+          'pages_read_engagement',
+          'leads_retrieval'
         ].join(',')
       };
     }
@@ -184,6 +197,16 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
                onSuccess({ availableAccounts: res.data.availableAccounts, authCode });
              }
              return;
+          }
+
+          if (platform === 'meta-ads' && res.data.success) {
+            if (onSuccess) {
+              onSuccess(res.data);
+            } else {
+              alert(res.data.message || 'Meta Ads connected successfully!');
+              window.location.reload();
+            }
+            return;
           }
 
           if (res.data.success) {

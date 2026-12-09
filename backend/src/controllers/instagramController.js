@@ -330,16 +330,39 @@ exports.getPostAutomations = async (req, res) => {
   }
 };
 
-// @desc    Publish a post to Instagram
+// @desc    Publish a post to Instagram and/or Facebook Page
 // @route   POST /api/instagram/publish
 exports.publishPost = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { caption, workspaceId } = req.body;
+    const { caption, workspaceId, imageUrl: providedImageUrl, platforms: rawPlatforms } = req.body;
+
+    let selectedPlatforms = { instagram: true, facebook: false };
+    if (rawPlatforms) {
+      try {
+        const parsed = typeof rawPlatforms === 'string' ? JSON.parse(rawPlatforms) : rawPlatforms;
+        if (Array.isArray(parsed)) {
+          selectedPlatforms = {
+            instagram: parsed.includes('instagram'),
+            facebook: parsed.includes('facebook'),
+          };
+        } else if (parsed && typeof parsed === 'object') {
+          selectedPlatforms = {
+            instagram: Boolean(parsed.instagram),
+            facebook: Boolean(parsed.facebook),
+          };
+        }
+      } catch (e) {
+        console.warn('⚠️ Invalid platforms payload in publishPost:', e.message);
+      }
+    }
+    if (!selectedPlatforms.instagram && !selectedPlatforms.facebook) {
+      selectedPlatforms.instagram = true;
+    }
 
     const fileToUpload = req.file || (req.files && (req.files.find?.(f => f.fieldname === 'image' || f.fieldname === 'media') || req.files[0])) || req.files?.media?.[0];
-    if (!fileToUpload) {
-      return res.status(400).json({ success: false, message: 'Image file is required.' });
+    if (!fileToUpload && !providedImageUrl) {
+      return res.status(400).json({ success: false, message: 'Image or media URL is required.' });
     }
 
     const user = await User.findById(userId).lean();
@@ -354,52 +377,80 @@ exports.publishPost = async (req, res) => {
     const igConfig = selectedWorkspace ? selectedWorkspace.instagramConfig : user.instagramConfig;
     const accessToken = igConfig?.accessToken;
     // 🚀 FIX: Use the correct account ID field for publishing.
-    const igAccountId = igConfig?.instagramBusinessAccountId || igConfig?.instagramAccountId || igConfig?.accountId; // This was already correct, ensuring it stays.
+    const igAccountId = igConfig?.instagramBusinessAccountId || igConfig?.instagramAccountId || igConfig?.accountId;
+    const facebookPageId = igConfig?.facebookPageId;
     // 🚀 FIX: Extract loginType to use the correct API domain.
     const loginType = igConfig?.loginType || 'facebook_business';
-    if (!accessToken || !igAccountId) {
+
+    if (selectedPlatforms.instagram && (!accessToken || !igAccountId)) {
       return res.status(400).json({ success: false, message: 'Instagram is not connected for this workspace.' });
     }
+    if (selectedPlatforms.facebook && (!accessToken || !facebookPageId)) {
+      return res.status(400).json({ success: false, message: 'Facebook Page is not linked. Please connect via "Connect via Facebook" in Settings.' });
+    }
 
-    // 1. Upload image to get a public URL
-    let imageUrl = null;
-    try {
-      const result = await cloudinary.uploader.upload(fileToUpload.path, { resource_type: 'auto' });
-      imageUrl = result.secure_url;
-      if (fs.existsSync(fileToUpload.path)) {
-        fs.unlinkSync(fileToUpload.path); // Delete local file after upload
+    // 1. Upload media to get a public URL (if file uploaded)
+    let mediaUrl = providedImageUrl || null;
+    let isVideo = Boolean(mediaUrl && (/\.(mp4|mov|webm|m4v)/i.test(mediaUrl) || mediaUrl.includes('/video/upload/')));
+    if (fileToUpload) {
+      try {
+        const result = await cloudinary.uploader.upload(fileToUpload.path, { resource_type: 'auto' });
+        mediaUrl = result.secure_url;
+        isVideo = result.resource_type === 'video' || Boolean(fileToUpload.mimetype?.startsWith('video'));
+        if (fs.existsSync(fileToUpload.path)) {
+          fs.unlinkSync(fileToUpload.path); // Delete local file after upload
+        }
+      } catch (uploadError) {
+        console.error('Cloudinary Upload Error:', uploadError);
+        return res.status(500).json({ success: false, message: 'Failed to upload media to cloud storage.' });
       }
-    } catch (uploadError) {
-      console.error('Cloudinary Upload Error:', uploadError);
-      return res.status(500).json({ success: false, message: 'Failed to upload image to cloud storage.' });
     }
-    if (!imageUrl) {
-      return res.status(500).json({ success: false, message: 'Failed to upload image to cloud storage.' });
+    if (!mediaUrl) {
+      return res.status(500).json({ success: false, message: 'Failed to resolve media URL.' });
     }
 
-    // 2. Publish using the new robust service
-    // 🐛 FIX: The service function is named `publishInstagramMedia`, not `publishImagePost`.
-    // This was causing a TypeError on manual publish attempts.
-    // ✅ FIX: Pass the loginType to the service function.
-    const result = await instagramService.publishInstagramMedia(igAccountId, accessToken, imageUrl, 'IMAGE', caption, loginType);
+    let postUrl = null;
+    let instagramPostId = null;
+    let facebookPostId = null;
 
-    // 🚀 FIX: Use the correct domain to fetch the permalink based on login type.
-    // Hardcoding graph.facebook.com fails for native Instagram connections.
-    const useInstagramDomain = loginType === 'instagram_business_login' || loginType === 'instagram_basic_display';
-    const permalinkUrl = useInstagramDomain
-      ? `https://graph.instagram.com/v19.0/${result.postId}`
-      : `https://graph.facebook.com/v19.0/${result.postId}`;
-    
-    // 3. Get the permalink for the new post
-    const permalinkResponse = await axios.get(permalinkUrl, {
-      params: { fields: 'permalink', access_token: accessToken }
+    // 2a. Publish to Instagram if selected
+    if (selectedPlatforms.instagram) {
+      const mediaTypeParam = isVideo ? 'video' : 'IMAGE';
+      const result = await instagramService.publishInstagramMedia(igAccountId, accessToken, mediaUrl, mediaTypeParam, caption, loginType);
+      instagramPostId = result.postId;
+
+      const useInstagramDomain = loginType === 'instagram_business_login' || loginType === 'instagram_basic_display';
+      const permalinkUrl = useInstagramDomain
+        ? `https://graph.instagram.com/v19.0/${result.postId}`
+        : `https://graph.facebook.com/v19.0/${result.postId}`;
+
+      const permalinkResponse = await axios.get(permalinkUrl, {
+        params: { fields: 'permalink', access_token: accessToken }
+      }).catch(() => null);
+      postUrl = permalinkResponse?.data?.permalink || null;
+    }
+
+    // 2b. Publish to Facebook Page if selected
+    if (selectedPlatforms.facebook) {
+      const fbRes = isVideo
+        ? await instagramService.publishFacebookVideo(facebookPageId, accessToken, mediaUrl, caption)
+        : await instagramService.publishFacebookPhoto(facebookPageId, accessToken, mediaUrl, caption);
+      facebookPostId = fbRes.postId;
+      if (!postUrl && facebookPostId) {
+        postUrl = `https://facebook.com/${facebookPostId}`;
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: 'Post published successfully!',
+      postUrl,
+      instagramPostId,
+      facebookPostId,
     });
 
-
-    res.status(201).json({ success: true, message: 'Post published successfully!', postUrl: permalinkResponse.data.permalink });
-
   } catch (error) {
-    console.error('Instagram Publish Controller Error:', error.message);
+    console.error('Instagram/Facebook Publish Controller Error:', error.message);
     res.status(500).json({ success: false, message: error.message || 'Failed to publish post.' });
   }
 };
