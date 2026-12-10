@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api'; // Import our Axios instance
-import { Eye, EyeOff, Shield, Plus, Trash2, Briefcase, CheckCircle, Edit, Zap, Database, Upload, Palette, Type } from 'lucide-react';
+import { Eye, EyeOff, Shield, Plus, Trash2, Briefcase, CheckCircle, Edit, Zap, Database, Upload, Palette, Type, Wallet } from 'lucide-react';
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import AppVersionCard from '../components/AppVersionCard';
@@ -1695,6 +1696,26 @@ export default function Settings() {
                     Preview {isMain ? 'Main Business' : activeWs?.name} Digital Card ↗
                   </a>
                 </div>
+              </div>
+            </div>
+
+            {/* WALLET & BILLING SHORTCUT */}
+            <div className="bg-[#111111] p-6 rounded-2xl shadow-xl border border-purple-500/30 relative overflow-hidden mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Wallet size={20} className="text-purple-400" /> DealClose Wallet, AI Credits &amp; Plans
+                </h2>
+                <p className="text-xs text-gray-400 mt-1">
+                  Razorpay se AI Token Wallet recharge karein, subscriptions activate karein, aur Meta conversation usage dekhein.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Link to="/wallet" className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-xl shadow">
+                  💳 Open Wallet &amp; Recharge
+                </Link>
+                <Link to="/billing" className="px-4 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-bold rounded-xl">
+                  📊 AI Billing Logs
+                </Link>
               </div>
             </div>
 

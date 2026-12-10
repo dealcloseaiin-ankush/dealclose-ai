@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { DollarSign, Cpu, Clock, AlertTriangle, Sliders, CheckCircle, BarChart3 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -87,7 +88,7 @@ const BillingPage = () => {
           </div>
         </div>
 
-        <div className="bg-[#111] border border-gray-800 p-5 rounded-2xl shadow-xl">
+        <div className="bg-[#111] border border-gray-800 p-5 rounded-2xl shadow-xl flex flex-col justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="bg-amber-500/10 p-2.5 rounded-xl"><Sliders className="h-5 w-5 text-amber-400" /></div>
             <div>
@@ -95,6 +96,9 @@ const BillingPage = () => {
               <p className="text-xl font-bold text-amber-400 font-mono">₹{(summary.walletBalance || 0).toFixed(2)}</p>
             </div>
           </div>
+          <Link to="/wallet" className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300">
+            ⚡ Recharge Wallet / Plans →
+          </Link>
         </div>
       </div>
 

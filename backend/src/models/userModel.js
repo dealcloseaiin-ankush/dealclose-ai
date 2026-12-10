@@ -102,12 +102,24 @@ const userSchema = new Schema({
     default: null // Staff ke case me yahan owner ki ID hogi
   },
   isPremium: { type: Boolean, default: false },
+  activePlan: { type: String, default: 'free' },
+  planExpiresAt: { type: Date, default: null },
   walletBalance: { type: Number, default: 0 },
   totalAiCost: { type: Number, default: 0 },
   aiCredits: { type: Number, default: 100 }, // Starting with 100 Free AI Replies
   freeAiTokens: { type: Number, default: 50000 }, // 50,000 Free AI Tokens upon registration
   totalAiTokensUsed: { type: Number, default: 0 }, // Total AI tokens consumed lifetime
   referralCode: { type: String, unique: true, sparse: true }, // E.g., 'SCALIO-AB12'
+  walletTransactions: [{
+    id: { type: String },
+    type: { type: String, enum: ['credit', 'debit'], default: 'credit' },
+    amount: { type: Number, required: true },
+    creditsAdded: { type: Number, default: 0 },
+    description: { type: String, default: '' },
+    paymentId: { type: String, default: '' },
+    orderId: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now }
+  }],
   referredBy: { type: String }, // Code of the user who referred them
   discountAvailable: { type: Boolean, default: false }, // 20% off on next billing
   apiKey: { type: String, unique: true, sparse: true },

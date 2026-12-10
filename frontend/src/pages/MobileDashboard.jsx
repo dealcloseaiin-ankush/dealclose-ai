@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { 
   MessageSquare, LayoutDashboard, ShoppingBag, Sparkles, Menu,
   Send, Phone, PhoneCall, Image as ImageIcon, FileText, MoreVertical, 
@@ -15,7 +16,8 @@ import {
   Store,
   Battery,
   Mic,
-  MicOff
+  MicOff,
+  Wallet
 } from 'lucide-react';
 import api from '../services/api';
 import toast from 'react-hot-toast';
@@ -4765,6 +4767,20 @@ export default function MobileDashboard() {
                       <div className="text-[10px] text-gray-400 font-normal">Logo, API & AI brain</div>
                     </div>
                   </button>
+
+                  {/* Tool 10: Wallet & Razorpay Recharge */}
+                  <RouterLink
+                    to="/wallet"
+                    className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all block"
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
+                      <Wallet size={16} />
+                    </div>
+                    <div>
+                      <div className="text-white font-bold">Wallet &amp; Recharge</div>
+                      <div className="text-[10px] text-purple-300 font-normal">AI Tokens &amp; Plans</div>
+                    </div>
+                  </RouterLink>
 
                 </div>
 
