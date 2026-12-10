@@ -100,15 +100,18 @@ const DashboardAIAssistant = ({ onAiAction, activeWorkspaceId }) => {
       const data = response.data;
 
       if (data.success) {
-        setMessages((prev) => [...prev, { role: 'ai', content: data.reply }]);
-        if (data.actionTaken && data.payload) {
-          let toastMessage = 'AI has updated your settings!';
+        setMessages((prev) => [...prev, { role: 'ai', content: data.reply, actionTaken: data.actionTaken, payload: data.payload }]);
+        if (data.actionTaken) {
+          let toastMessage = 'AI has executed your command!';
           if (data.actionTaken === 'profile_updated') toastMessage = 'AI has updated your business profile!';
           if (data.actionTaken === 'rules_updated') toastMessage = 'AI has learned your new rules!';
           if (data.actionTaken === 'flow_created') toastMessage = 'AI has built a new automation flow!';
           if (data.actionTaken === 'template_drafted') toastMessage = 'AI has drafted the template for you!';
-          
-          if (onAiAction) {
+          if (data.actionTaken === 'post_generated' || data.actionTaken === 'post_published') toastMessage = 'AI ne aapka post banakar queue kar diya ✅';
+          if (data.actionTaken === 'sim_call_started') toastMessage = 'SIM Gateway se AI call start ho gayi 📞';
+          if (data.actionTaken === 'product_added') toastMessage = 'Product Catalog me add ho gaya 📦';
+
+          if (onAiAction && data.payload) {
             onAiAction(data.actionTaken, data.payload);
           }
 
@@ -153,6 +156,14 @@ const DashboardAIAssistant = ({ onAiAction, activeWorkspaceId }) => {
                 <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[85%] p-3 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-blue-600 text-white rounded-br-none shadow-sm' : 'bg-white border border-gray-200 text-gray-800 rounded-bl-none shadow-sm'}`}>
                     <FormattedMessage content={msg.content} isUser={msg.role === 'user'} />
+                    {msg.payload?.imageUrl && (
+                      <div className="mt-2 border-t border-gray-200 pt-2 space-y-1">
+                        <img src={msg.payload.imageUrl} alt="Generated Post" className="w-full max-h-44 object-contain rounded-lg bg-black" />
+                        <div className="text-[10px] font-bold text-emerald-700">
+                          {msg.payload.post ? '✅ Scheduled in Auto-Poster' : '✅ Image & Caption Ready'}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

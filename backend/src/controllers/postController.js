@@ -1077,3 +1077,42 @@ Do not include any conversational filler, markdown code fences, or text outside 
     return res.status(500).json({ success: false, message: 'Failed to bulk schedule posts.', error: error.message });
   }
 };
+
+// @desc    2-Mode AI Studio Post Generator (Shop Showcase OR Product-Focused, with real photo upload or Replicate AI)
+// @route   POST /api/posts/ai-studio-generate
+exports.generateAiModePost = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+
+    const { generateBusinessAiPost } = require('../services/aiPostGeneratorService');
+
+    let uploadedUrl = req.body.productImageUrl || '';
+    if (Array.isArray(req.files) && req.files.length > 0 && req.files[0].buffer) {
+      const uploaded = await uploadToCloudinary(req.files[0].buffer, { folder: 'dealclose_ai_posts' });
+      uploadedUrl = uploaded?.secure_url || uploaded?.url || uploadedUrl;
+    }
+
+    const result = await generateBusinessAiPost({
+      userId,
+      workspaceId: req.body.workspaceId || 'main',
+      mode: req.body.mode === 'product' ? 'product' : 'shop',
+      productName: req.body.productName || '',
+      productPrice: req.body.productPrice || '',
+      productImageUrl: uploadedUrl,
+      useUploadedImage: req.body.useUploadedImage !== 'false' && req.body.useUploadedImage !== false,
+      offerText: req.body.offerText || '',
+      customPrompt: req.body.customPrompt || '',
+      language: req.body.language || 'Hinglish',
+      platforms: req.body.platforms || ['instagram', 'facebook'],
+      autoPublish: req.body.autoPublish === true || req.body.autoPublish === 'true',
+      autoSchedule: req.body.autoSchedule === true || req.body.autoSchedule === 'true',
+      scheduledAt: req.body.scheduledAt || null
+    });
+
+    return res.status(200).json({ success: true, ...result });
+  } catch (error) {
+    console.error('AI Studio Mode Generate Error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'AI post generation failed.' });
+  }
+};

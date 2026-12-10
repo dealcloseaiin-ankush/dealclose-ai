@@ -57,6 +57,14 @@ const userSchema = new Schema({
     type: String,
     default: '',
   },
+  area: {
+    type: String,
+    default: '',
+  },
+  category: {
+    type: String,
+    default: '',
+  },
   password: {
     type: String,
     required: false,

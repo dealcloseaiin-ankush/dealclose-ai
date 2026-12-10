@@ -27,6 +27,9 @@ import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 import AppVersionCard from '../components/AppVersionCard';
+import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
+import AiContentPostingHub from '../components/AiContentPostingHub';
+import AiCopilotChatPanel from '../components/AiCopilotChatPanel';
 import { triggerApkDownloadOrInstall, getInstalledAppInfo, DEFAULT_APK_URL, PROXY_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import {
@@ -97,9 +100,11 @@ export default function MobileDashboard() {
   const [setupOwnerName, setSetupOwnerName] = useState('');
   const [setupShopName, setSetupShopName] = useState('');
   const [setupPhone, setSetupPhone] = useState('');
-  const [setupCategory, setSetupCategory] = useState('🛒 Kirana / Retail Store');
+  const [setupCategory, setSetupCategory] = useState('Building Materials & Hardware');
   const [customBusinessType, setCustomBusinessType] = useState('');
   const [setupCity, setSetupCity] = useState('');
+  const [setupArea, setSetupArea] = useState('');
+  const [setupTopProducts, setSetupTopProducts] = useState([]);
   const [setupAddress, setSetupAddress] = useState('');
   const [setupOpeningHours, setSetupOpeningHours] = useState('10:00 AM - 9:00 PM (Mon - Sun)');
   const [setupPincode, setSetupPincode] = useState('');
@@ -1727,7 +1732,7 @@ export default function MobileDashboard() {
       }
 
       const finalBusinessType =
-        setupCategory === '🏢 Other Business' && customBusinessType.trim()
+        (setupCategory === 'Other' || setupCategory === '🏢 Other Business') && customBusinessType.trim()
           ? customBusinessType.trim()
           : setupCategory;
 
@@ -1737,10 +1742,12 @@ export default function MobileDashboard() {
         businessName: setupShopName.trim(),
         phone: cleanDigits,
         city: setupCity.trim(),
-        address: setupAddress.trim() || setupCity.trim(),
+        area: setupArea.trim(),
+        address: [setupArea.trim(), setupCity.trim(), setupAddress.trim()].filter(Boolean).join(', '),
         openingHours: setupOpeningHours.trim(),
         pincode: setupPincode.trim(),
         businessCategory: finalBusinessType,
+        topProducts: setupTopProducts,
         otpVerified: requireWhatsappOtp ? true : false,
         ...(otpProofToken ? { otpToken: otpProofToken } : {})
       });
@@ -3320,34 +3327,39 @@ export default function MobileDashboard() {
                             />
                           </div>
 
-                          <div>
-                            <label className="text-[10px] font-bold text-gray-300 block mb-1">Business Type / Category *</label>
-                            <select
-                              value={setupCategory}
-                              onChange={(e) => setSetupCategory(e.target.value)}
-                              className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-emerald-300 outline-none focus:border-emerald-500 font-semibold text-[11px]"
-                            >
-                              <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail Store</option>
-                              <option value="👕 Clothes / Boutique">👕 Clothes / Fashion Boutique</option>
-                              <option value="🔧 Hardware & Sanitary">🔧 Hardware, Pipes &amp; Sanitary</option>
-                              <option value="⚡ Electricals & Electronics">⚡ Electricals &amp; Mobiles</option>
-                              <option value="🏢 Real Estate & Builders">🏢 Real Estate / Property</option>
-                              <option value="🏥 Healthcare / Clinic">🏥 Clinic / Salon / Service</option>
-                              <option value="🍕 Restaurant / Cafe">🍕 Restaurant / Cafe / Bakery</option>
-                              <option value="💍 Jewellery Showroom">💍 Jewellery &amp; Gold</option>
-                              <option value="🏢 Other Business">🏢 Other Business (Custom)</option>
-                            </select>
-                            {setupCategory === '🏢 Other Business' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-300 block mb-1">City (Shahar) *</label>
                               <input
                                 type="text"
                                 required
-                                placeholder="Apne business ka type likhein (e.g. Furniture, Gym)"
-                                value={customBusinessType}
-                                onChange={(e) => setCustomBusinessType(e.target.value)}
-                                className="mt-1.5 w-full bg-[#12121a] border border-emerald-500/40 rounded-xl p-2 text-white placeholder-gray-500 outline-none text-[11px]"
+                                placeholder="e.g. Sarangarh"
+                                value={setupCity}
+                                onChange={(e) => setSetupCity(e.target.value)}
+                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-semibold"
                               />
-                            )}
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-300 block mb-1">Area / Market</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Main Road"
+                                value={setupArea}
+                                onChange={(e) => setSetupArea(e.target.value)}
+                                className="w-full bg-[#12121a] border border-gray-800 rounded-xl p-2 text-white placeholder-gray-600 outline-none focus:border-emerald-500 text-[11px] font-semibold"
+                              />
+                            </div>
                           </div>
+
+                          <BusinessTypeTilePicker
+                            selectedCategory={setupCategory}
+                            customCategory={customBusinessType}
+                            onCategoryChange={setSetupCategory}
+                            onCustomCategoryChange={setCustomBusinessType}
+                            products={setupTopProducts}
+                            onProductsChange={setSetupTopProducts}
+                            compact
+                          />
 
                           {requireWhatsappOtp && otpSentStage && (
                             <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-2.5 space-y-1.5">
@@ -4258,261 +4270,11 @@ export default function MobileDashboard() {
         {/* ════════════════════════════════════════════════════════════
             TAB 4: POSTS & SOCIAL PUBLISHER (1-TAP DIRECT ACCESS)
         ════════════════════════════════════════════════════════════ */}
+        {/* ════════════════════════════════════════════════════════════
+            TAB 4: REAL 2-MODE AI CONTENT & AUTO-POSTING HUB
+        ════════════════════════════════════════════════════════════ */}
         {activeTab === 'posts' && (
-          <div className="space-y-3 animate-fade-in pb-6">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-black text-white">Social Posts &amp; Publisher</h2>
-                <p className="text-[10px] text-gray-400">Instagram, Facebook &amp; WhatsApp Channel Broadcast</p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => {
-                    triggerHaptic();
-                    setOnboardStep(3);
-                    setActiveTab('dashboard');
-                  }}
-                  className="px-2.5 py-1.5 bg-gradient-to-r from-rose-600 to-amber-500 text-white text-[11px] font-black rounded-xl flex items-center gap-1 shadow-md"
-                >
-                  <Camera size={12} /> Photo→Reel
-                </button>
-                <button
-                  onClick={() => {
-                    try {
-                      try { triggerHaptic(); } catch (e) {}
-                      const newBatchItem = {
-                        id: 'pb_' + Date.now(),
-                        title: '⚡ 1-Click Festive Creative (AI Batch)',
-                        image: '✨',
-                        caption: `🔥 Special Promotion at ${(profileData?.businessName || 'DealClose AI')}! Flat 20% Discount. Reply or DM "OFFER" to claim.`,
-                        scheduledTime: 'Today 6:00 PM'
-                      };
-                      setCustomAiPostBatches([newBatchItem, ...(Array.isArray(customAiPostBatches) ? customAiPostBatches : [])]);
-                      alert('New AI Post Batch Generated for your store! 🤖✨');
-                    } catch (err) {
-                      console.error('Create batch error:', err);
-                    }
-                  }}
-                  className="px-2.5 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white text-[11px] font-black rounded-xl flex items-center gap-1 shadow-md"
-                >
-                  <Sparkles size={12} /> + AI Batch
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 bg-[#0e0e14] p-1 rounded-2xl border border-gray-800 text-[11px] font-bold shadow-inner">
-              <button
-                onClick={() => setPostTab('prebuild')}
-                className={`py-1.5 rounded-xl transition-all ${postTab === 'prebuild' ? 'bg-purple-600 text-white shadow-md' : 'text-gray-400'}`}
-              >
-                ⚡ Pre-Built
-              </button>
-              <button
-                onClick={() => setPostTab('custom_create')}
-                className={`py-1.5 rounded-xl transition-all ${postTab === 'custom_create' ? 'bg-pink-600 text-white shadow-md' : 'text-gray-400'}`}
-              >
-                ✍️ Create Custom
-              </button>
-              <button
-                onClick={() => setPostTab('live_scheduled')}
-                className={`py-1.5 rounded-xl transition-all ${postTab === 'live_scheduled' ? 'bg-teal-600 text-white shadow-md' : 'text-gray-400'}`}
-              >
-                📊 Live & Batch
-              </button>
-            </div>
-
-            {postTab === 'prebuild' && (
-              <div className="space-y-2.5 animate-fade-in">
-                {(!customAiPostBatches || customAiPostBatches.length === 0) ? (
-                  <div className="bg-[#0e0e14] border border-gray-800 p-6 rounded-2xl text-center space-y-3 shadow-sm">
-                    <div className="w-12 h-12 rounded-2xl bg-purple-500/10 text-purple-400 flex items-center justify-center mx-auto border border-purple-500/30">
-                      <Sparkles size={22} />
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-black text-white">Generate AI Post Creatives for {(profileData?.businessName || 'DealClose AI')}</h3>
-                      <p className="text-[10px] text-gray-400 max-w-xs mx-auto mt-1">
-                        Tap below to generate 3 tailored social media creatives with captions & hashtags for this business.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => {
-                        try {
-                          try { triggerHaptic(); } catch (e) {}
-                          const isRealEstate = ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('property') || ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('estate') || ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('realty');
-                          const generated = isRealEstate ? [
-                            { id: 'pb_' + Date.now() + '_1', title: '🏡 Luxury 2 & 3 BHK Launch Teaser', image: '🏙️', caption: `✨ New Launch in Prime Location!\nPremium 2 & 3 BHK Apartments with 25+ Luxury Amenities.\n\n📍 Prime Location with 0% Brokerage.\n👉 Comment "VISIT" to get exclusive brochure & pricing on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
-                            { id: 'pb_' + Date.now() + '_2', title: '🎯 Weekend Free Site Visit Drive', image: '🚗', caption: `Weekend Special Site Visit Tour!\nFree Cab Pickup & Drop facility available for family visits.\n\n📅 Saturday & Sunday 11:00 AM onwards.\n👉 Comment "PASS" to get your VIP site visit pass.`, scheduledTime: 'Every Saturday 11:00 AM' },
-                            { id: 'pb_' + Date.now() + '_3', title: '💰 Ready-to-Move Plots & Villa Offers', image: '🏡', caption: `Limited Time Investment Opportunity!\nGated township plots with bank loan approval up to 80%.\n\n👉 Comment "PRICE" or tap link in bio for instant rate chart.`, scheduledTime: 'Mon & Thu 5:00 PM' }
-                          ] : [
-                            { id: 'pb_' + Date.now() + '_1', title: `✨ Special Offer - ${(profileData?.businessName || 'DealClose AI')}`, image: '🛍️', caption: `✨ Exclusive Launch at ${(profileData?.businessName || 'DealClose AI')}!\nFlat 20% OFF on all new arrivals this week.\n\n👉 Comment "PRICE" to get instant DM & catalog on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
-                            { id: 'pb_' + Date.now() + '_2', title: `🎉 Weekend Mega Showcase`, image: '🎉', caption: `Sunday Mega Showcase at ${(profileData?.businessName || 'DealClose AI')}!\nVisit store or order online with free doorstep delivery.\n\n👉 Comment "OFFER" to claim your voucher.`, scheduledTime: 'Every Saturday 11:00 AM' }
-                          ];
-                          setCustomAiPostBatches(generated);
-                        } catch (err) {
-                          console.error('Generate error:', err);
-                        }
-                      }}
-                      className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-xs rounded-xl inline-flex items-center gap-1.5 shadow-lg"
-                    >
-                      <Sparkles size={13} />
-                      <span>Generate AI Posts Now ⚡</span>
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <p className="text-[10px] text-gray-400">AI Creatives for <strong>{(profileData?.businessName || 'DealClose AI')}</strong>:</p>
-                      <button
-                        onClick={() => setCustomAiPostBatches([])}
-                        className="text-[10px] text-gray-400 hover:text-red-400"
-                      >
-                        Clear
-                      </button>
-                    </div>
-
-                    {(customAiPostBatches || []).map(tpl => (
-                      <div key={tpl.id} className="bg-[#0e0e14] border border-gray-800 hover:border-purple-500/50 p-3.5 rounded-2xl space-y-2.5 shadow-md">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xl">{tpl.image}</span>
-                            <span className="font-bold text-xs text-white">{tpl.title}</span>
-                          </div>
-                          <span className="text-[10px] bg-purple-950 text-purple-300 font-mono px-2 py-0.5 rounded-full border border-purple-500/40">
-                            ● Ready to Post
-                          </span>
-                        </div>
-
-                        <div className="bg-black/60 p-2.5 rounded-xl border border-gray-800 text-xs text-gray-200 leading-relaxed whitespace-pre-line font-sans">
-                          {tpl.caption}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            onClick={async () => {
-                              try {
-                                try { triggerHaptic(); } catch (e) {}
-                                await api.post('/posts/publish-instant', {
-                                  title: tpl.title,
-                                  caption: tpl.caption,
-                                  imageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c',
-                                  workspaceId: activeWorkspaceId
-                                }).catch(() => {});
-                                alert(`Success! "${tpl.title}" published to social feed! 🚀`);
-                              } catch (e) {
-                                alert(`Published "${tpl.title}" to social feed! 🚀`);
-                              }
-                            }}
-                            className="py-2.5 bg-gradient-to-r from-pink-600 to-rose-600 hover:from-pink-500 hover:to-rose-500 text-white font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1"
-                          >
-                            <span>1-Click Publish 🚀</span>
-                          </button>
-                          <button
-                            onClick={() => {
-                              try {
-                                try { triggerHaptic(); } catch (e) {}
-                                setScheduledPosts([{ id: 'sp_' + Date.now(), title: tpl.title, image: tpl.image, caption: tpl.caption, platform: 'Instagram & Facebook', date: 'Tomorrow 6:00 PM', status: 'SCHEDULED' }, ...(Array.isArray(scheduledPosts) ? scheduledPosts : [])]);
-                                setPostTab('live_scheduled');
-                                alert(`Scheduled: "${tpl.title}" for tomorrow evening! 📅`);
-                              } catch (err) {
-                                console.error('Schedule batch error:', err);
-                              }
-                            }}
-                            className="py-2.5 bg-gray-900 hover:bg-gray-800 border border-gray-700 text-purple-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1"
-                          >
-                            <span>Schedule Batch 📅</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-
-            {postTab === 'custom_create' && (
-              <form onSubmit={(e) => {
-                e.preventDefault();
-                try {
-                  try { triggerHaptic(); } catch (e) {}
-                  if (!customPost.caption) return;
-                  setScheduledPosts([{ id: 'sp_' + Date.now(), title: customPost.title || 'Custom Post', image: '📸', caption: customPost.caption, platform: 'Instagram & Facebook', date: customPost.date, status: 'SCHEDULED' }, ...(Array.isArray(scheduledPosts) ? scheduledPosts : [])]);
-                  setCustomPost({ title: '', caption: '', date: 'Tomorrow 5:00 PM' });
-                  setPostTab('live_scheduled');
-                  alert('Post successfully scheduled! 🚀');
-                } catch (err) {
-                  console.error('Custom post submit error:', err);
-                }
-              }} className="space-y-2.5 text-xs animate-fade-in">
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400">Post Title / Topic:</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Weekend Flash Sale"
-                    value={customPost.title}
-                    onChange={(e) => setCustomPost({ ...customPost, title: e.target.value })}
-                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400">Caption & Hashtags:</label>
-                  <textarea
-                    rows={4}
-                    placeholder="Type post caption or ask AI to write..."
-                    value={customPost.caption}
-                    onChange={(e) => setCustomPost({ ...customPost, caption: e.target.value })}
-                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400">Schedule Date & Time:</label>
-                  <input
-                    type="text"
-                    value={customPost.date}
-                    onChange={(e) => setCustomPost({ ...customPost, date: e.target.value })}
-                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none"
-                  />
-                </div>
-                <button type="submit" className="w-full py-2.5 bg-pink-600 text-white font-bold rounded-xl shadow-md">
-                  Schedule Post 📅
-                </button>
-              </form>
-            )}
-
-            {postTab === 'live_scheduled' && (
-              <div className="space-y-2 animate-fade-in">
-                {(!scheduledPosts || scheduledPosts.length === 0) ? (
-                  <div className="p-6 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2">
-                    <Send size={24} className="text-pink-400 mx-auto" />
-                    <div className="text-xs font-bold text-white">No Scheduled Posts Yet</div>
-                    <p className="text-[10px] text-gray-400">Pick from AI Templates or create a custom post to schedule!</p>
-                    <button onClick={() => setPostTab('prebuild')} className="px-3 py-1.5 bg-pink-600 text-white font-bold text-xs rounded-xl">
-                      Browse AI Post Templates ✨
-                    </button>
-                  </div>
-                ) : (
-                  (scheduledPosts || []).map(sp => (
-                    <div key={sp.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl space-y-1.5 shadow-sm">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span>{sp.image}</span>
-                          <span className="font-bold text-xs text-white">{sp.title}</span>
-                        </div>
-                        <span className="text-[10px] bg-emerald-950 text-emerald-300 font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                          {sp.status}
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-400">{sp.caption}</p>
-                      <div className="text-[10px] text-gray-500 font-mono flex items-center justify-between pt-1">
-                        <span>{sp.platform}</span>
-                        <span>Scheduled for: {sp.date}</span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
+          <AiContentPostingHub activeWorkspaceId={activeWorkspaceId} profileData={profileData} />
         )}
 
         {/* ════════════════════════════════════════════════════════════
@@ -4749,8 +4511,8 @@ export default function MobileDashboard() {
                       </span>
                     </div>
                     <div>
-                      <div className="text-white font-bold">AI Assistant</div>
-                      <div className="text-[10px] text-teal-400 font-normal">Kill Switches & Chat</div>
+                      <div className="text-white font-bold">AI Copilot 🎙️</div>
+                      <div className="text-[10px] text-teal-400 font-normal">Voice Post, Call &amp; Controls</div>
                     </div>
                   </button>
 
@@ -5848,19 +5610,24 @@ export default function MobileDashboard() {
               </div>
             )}
 
-            {/* SUB-SCREEN 5.8: 🧠 AI SMART ASSISTANT & STORE BRAIN */}
+            {/* SUB-SCREEN 5.8: 🧠 AI VOICE/CHAT COPILOT & STORE BRAIN */}
             {menuSubScreen === 'ai_assistant' && (
-              <div className="space-y-3 animate-fade-in flex flex-col h-[74vh]">
+              <div className="space-y-3 animate-fade-in pb-6">
+                <AiCopilotChatPanel
+                  activeWorkspaceId={activeWorkspaceId}
+                  onAiAction={() => fetchLiveBackendData?.()}
+                />
+
                 <div className="bg-[#0e0e14] border border-teal-500/30 rounded-2xl p-3 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Sparkles size={16} className="text-teal-400" />
-                    <span className="text-xs font-bold text-white">AI Smart Assistant ({(profileData?.businessName || 'DealClose AI')})</span>
+                    <span className="text-xs font-bold text-white">AI Channels ({(profileData?.businessName || 'DealClose AI')})</span>
                   </div>
                   <button
                     onClick={() => setMenuSubScreen('settings_ai_training')}
                     className="px-2.5 py-1 bg-teal-600 hover:bg-teal-500 text-white font-bold text-[10px] rounded-lg shadow-md flex items-center gap-1"
                   >
-                    <Edit3 size={11} /> + Train Store AI
+                    <Edit3 size={11} /> + Edit Store Profile
                   </button>
                 </div>
 
@@ -9412,8 +9179,8 @@ export default function MobileDashboard() {
               : 'text-gray-400 hover:text-gray-200'
           }`}
         >
-          <Calendar size={17} />
-          <span>Posts</span>
+          <Sparkles size={17} />
+          <span>AI Posts</span>
           {activeTab === 'posts' && <span className="w-1 h-1 rounded-full bg-teal-400 animate-pulse mt-0.5"></span>}
         </button>
 

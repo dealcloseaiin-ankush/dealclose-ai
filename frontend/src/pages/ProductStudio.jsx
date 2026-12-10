@@ -169,18 +169,40 @@ export default function ProductStudio() {
   const { user } = useAuth();
   const { activeWorkspaceId } = useWorkspaceStore();
 
+  const queryParams = new URLSearchParams(location.search);
+  const firstUserProd = Array.isArray(user?.digitalCardConfig?.products) && user.digitalCardConfig.products.length > 0
+    ? user.digitalCardConfig.products[0]
+    : null;
+  const initialImg =
+    location.state?.productImage ||
+    queryParams.get('image') ||
+    firstUserProd?.image ||
+    user?.brandKit?.logoUrl ||
+    '/logo.png';
+  const initialTitle =
+    location.state?.productName ||
+    queryParams.get('name') ||
+    firstUserProd?.name ||
+    user?.businessName ||
+    'Premium Product';
+  const rawPrice =
+    location.state?.productPrice ||
+    queryParams.get('price') ||
+    firstUserProd?.price ||
+    '';
+
   // State
-  const [productImage, setProductImage] = useState(location.state?.productImage || '/logo.png');
+  const [productImage, setProductImage] = useState(initialImg);
   const [selectedBg, setSelectedBg] = useState(STUDIO_BACKGROUNDS[0]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
   
   // Custom Overlays & Text
   const [showTextTools, setShowTextTools] = useState(false);
-  const [productTitle, setProductTitle] = useState(location.state?.productName || 'Premium Product');
-  const [priceText, setPriceText] = useState(location.state?.productPrice ? `₹${location.state.productPrice}` : '₹999');
-  const [badgeText, setBadgeText] = useState('✨ 40% OFF');
-  const [ctaText, setCtaText] = useState('📲 Order on WhatsApp');
+  const [productTitle, setProductTitle] = useState(initialTitle);
+  const [priceText, setPriceText] = useState(rawPrice ? (String(rawPrice).startsWith('₹') ? rawPrice : `₹${rawPrice}`) : '₹999');
+  const [badgeText, setBadgeText] = useState(user?.discountConfig?.code ? `✨ CODE: ${user.discountConfig.code}` : '✨ Best Seller');
+  const [ctaText, setCtaText] = useState(user?.ownerPhone ? `📲 WhatsApp: ${user.ownerPhone}` : '📲 Order on WhatsApp');
   
   const [showTitle, setShowTitle] = useState(true);
   const [showPrice, setShowPrice] = useState(true);

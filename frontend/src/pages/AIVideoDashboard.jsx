@@ -1,14 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Image, Video, Music, LayoutTemplate, Play, Download, Loader2, Home, User, ImageIcon } from 'lucide-react';
-import toast from 'react-hot-toast'; // Make sure this is installed
+import { Image, Video, Music, LayoutTemplate, Play, Download, Loader2, Home, User, ImageIcon, Sparkles } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../services/api';
-import { useAuth } from '../hooks/useAuth'; // Import Auth to show user info
+import { useAuth } from '../hooks/useAuth';
 
 export default function AIVideoDashboard() {
-  const { user } = useAuth() || {}; // Get logged-in user
+  const { user } = useAuth() || {};
+  const bName = user?.businessName || 'My Business';
+  const bCat = user?.category || user?.brandKit?.category || user?.businessDescription || 'Local Store';
+  const bLoc = [user?.area, user?.city].filter(Boolean).join(', ') || 'India';
+  const topProd = Array.isArray(user?.digitalCardConfig?.products) && user.digitalCardConfig.products.length > 0
+    ? user.digitalCardConfig.products[0]
+    : null;
+
   const [activeTab, setActiveTab] = useState('image'); // image, video, audio, templates
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() =>
+    topProd?.name
+      ? `Commercial studio product ad for ${topProd.name} by ${bName} (${bCat}) in ${bLoc}, ultra realistic, bright lighting, 8k`
+      : `Modern commercial showcase poster for ${bName}, ${bCat} in ${bLoc}, inviting showroom aesthetic, 8k photography`
+  );
+  const [audioText, setAudioText] = useState(() =>
+    `${bName} (${bLoc}) par shandar offer! ${topProd?.name ? `${topProd.name} ab best rate par uplabdh hai.` : 'Aaj hi visit karein!'}`
+  );
+  const [audioResultUrl, setAudioResultUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [generatedAsset, setGeneratedAsset] = useState(null);
   
@@ -246,6 +261,22 @@ export default function AIVideoDashboard() {
               <p className="text-gray-400 text-sm mb-6">Describe the scene to generate an ultra-realistic starting frame for your video.</p>
               
               <form onSubmit={handleGenerateImage} className="mb-8">
+                <div className="flex flex-wrap gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setPrompt(`Modern commercial showroom & brand showcase banner for ${bName} (${bCat}) in ${bLoc}, warm trustworthy lighting, 8k`)}
+                    className="px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold cursor-pointer"
+                  >
+                    🏪 Dukaan Brand Prompt Prefill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrompt(`High resolution commercial product poster of ${topProd?.name || bCat}${topProd?.price ? ` (${topProd.price})` : ''}, sold by ${bName} in ${bLoc}, clean studio lighting, 8k`)}
+                    className="px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold cursor-pointer"
+                  >
+                    📦 {topProd?.name ? `${topProd.name} Prompt` : 'Product Prompt Prefill'}
+                  </button>
+                </div>
                 <textarea 
                   value={prompt} onChange={(e) => setPrompt(e.target.value)}
                   className="w-full bg-[#111] border border-gray-700 rounded-xl p-4 text-white focus:border-pink-500 outline-none resize-none mb-4"
@@ -284,18 +315,82 @@ export default function AIVideoDashboard() {
             </div>
           )}
 
+          {activeTab === 'audio' && (
+            <div className="animate-fade-in">
+              <h2 className="text-2xl font-bold mb-2">AI Voiceover &amp; Audio Generator</h2>
+              <p className="text-gray-400 text-sm mb-6">Apni Reel ya Ad ke liye turant AI Voiceover script likhein aur audio generate karein.</p>
+              <textarea
+                value={audioText}
+                onChange={(e) => setAudioText(e.target.value)}
+                rows="3"
+                className="w-full bg-[#111] border border-gray-700 rounded-xl p-4 text-white focus:border-indigo-500 outline-none resize-none mb-4"
+                placeholder="Apna ad script ya Hindi/Hinglish voiceover line likhein..."
+              />
+              <button
+                type="button"
+                disabled={loading || !audioText.trim()}
+                onClick={async () => {
+                  setLoading(true);
+                  try {
+                    const { data } = await api.post('/video/generate-audio', { text: audioText });
+                    if (data?.url) {
+                      setAudioResultUrl(data.url);
+                      toast.success('AI Voiceover audio ready ✅');
+                    }
+                  } catch (err) {
+                    toast.error(err?.response?.data?.message || 'Voiceover error');
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="px-8 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow-lg disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+              >
+                {loading ? <Loader2 className="animate-spin" size={18} /> : <Music size={18} />}
+                <span>Generate Voiceover Audio</span>
+              </button>
+              {audioResultUrl && (
+                <div className="mt-4 p-4 rounded-xl bg-[#111] border border-indigo-500/40">
+                  <audio controls src={audioResultUrl} className="w-full" />
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === 'templates' && (
             <div className="animate-fade-in">
-              <h2 className="text-2xl font-bold mb-2">Pre-built Video Templates</h2>
-              <p className="text-gray-400 text-sm mb-6">Just upload your logo or product image into these trending templates to create instant marketing videos.</p>
-              <div className="grid grid-cols-3 gap-4">
-                {[1,2,3].map(i => (
-                  <div key={i} className="bg-[#111] border border-gray-800 rounded-xl aspect-video relative group cursor-pointer hover:border-orange-500 transition-colors">
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/40 group-hover:bg-black/20 transition-all">
-                      <Play className="text-white/70 group-hover:text-white group-hover:scale-110 transition-transform" size={32} />
+              <h2 className="text-2xl font-bold mb-2">Pre-built Video &amp; Ad Templates</h2>
+              <p className="text-gray-400 text-sm mb-6">Kisi bhi template par click karein — aapke business ({bName}) ke hisaab se prompt load ho jayega.</p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[
+                  {
+                    title: '🏪 Showroom / Store Showcase',
+                    promptText: `Modern welcoming retail store interior and exterior of ${bName} (${bCat}) in ${bLoc}, warm sunlight, commercial photography, 8k`
+                  },
+                  {
+                    title: `📦 ${topProd?.name || 'Best Seller'} Launch`,
+                    promptText: `Premium studio commercial close-up of ${topProd?.name || bCat} on marble podium with warm glow, ${bName} branding feel, 8k`
+                  },
+                  {
+                    title: '🎉 Festival / Special Offer Banner',
+                    promptText: `Festive Indian retail promotion display for ${bName} (${bCat}) in ${bLoc}, golden bokeh lights, vibrant luxury aesthetic, 8k`
+                  }
+                ].map((tpl, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => {
+                      setPrompt(tpl.promptText);
+                      setActiveTab('image');
+                      toast.success(`"${tpl.title}" prompt loaded! Generate daba kar visual banayein.`);
+                    }}
+                    className="bg-[#111] border border-gray-800 rounded-xl p-5 text-left group cursor-pointer hover:border-orange-500 transition-colors flex flex-col justify-between min-h-[120px]"
+                  >
+                    <Play className="text-orange-400 group-hover:scale-110 transition-transform" size={26} />
+                    <div className="mt-3">
+                      <div className="text-sm font-bold text-white">{tpl.title}</div>
+                      <div className="text-[11px] text-gray-400 mt-1 line-clamp-2">{tpl.promptText}</div>
                     </div>
-                    <span className="absolute bottom-2 left-2 text-xs font-bold bg-black/60 px-2 py-1 rounded">Promo Style {i}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

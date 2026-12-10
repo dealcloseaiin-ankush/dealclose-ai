@@ -5,6 +5,7 @@ import { Eye, EyeOff, Shield, Plus, Trash2, Briefcase, CheckCircle, Edit, Zap, D
 import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import AppVersionCard from '../components/AppVersionCard';
+import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
 
 export default function Settings() {
   const [waNumberModalWs, setWaNumberModalWs] = useState(null);
@@ -28,6 +29,10 @@ export default function Settings() {
     acceptCollabs: false,
     businessDescription: '',
     businessName: '',
+    city: '',
+    area: '',
+    category: '',
+    aiName: 'DealClose AI',
     aiRules: '',
     ownerPhone: '',
     metaPixelId: '',
@@ -189,6 +194,9 @@ export default function Settings() {
           aiAgentEnabled: savedData.aiAgentEnabled !== false,
           acceptCollabs: savedData.acceptCollabs || false,
           aiName: savedData.aiName || 'DealClose AI',
+          city: savedData.city || '',
+          area: savedData.area || '',
+          category: savedData.category || savedData.brandKit?.category || '',
           businessDescription: savedData.businessDescription || '',
           aiRules: savedData.aiRules || '',
           metaPixelId: savedData.metaAdsConfig?.pixelId || prevConfig.metaPixelId,
@@ -374,6 +382,11 @@ export default function Settings() {
       const payload = {
         aiAgentEnabled: config.aiAgentEnabled,
         acceptCollabs: config.acceptCollabs,
+        aiName: config.aiName,
+        city: config.city,
+        area: config.area,
+        category: config.category,
+        topProducts: config.products || [],
         businessDescription: config.businessDescription,
         aiRules: config.aiRules,
         businessName: config.businessName,
@@ -742,6 +755,26 @@ export default function Settings() {
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-300 mb-2">City (Shahar)</label>
+                          <input type="text" name="city" value={config.city || ''} onChange={handleChange} placeholder="e.g. Sarangarh, Raipur" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-xl p-3 text-white focus:border-purple-500 outline-none" />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-300 mb-2">Area / Locality / Market</label>
+                          <input type="text" name="area" value={config.area || ''} onChange={handleChange} placeholder="e.g. Main Road, Pandri" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-xl p-3 text-white focus:border-purple-500 outline-none" />
+                        </div>
+                      </div>
+
+                      <div className="mb-6 bg-[#13131b] border border-gray-800 rounded-2xl p-4">
+                        <BusinessTypeTilePicker
+                          selectedCategory={config.category || ''}
+                          onCategoryChange={(cat) => setConfig((prev) => ({ ...prev, category: cat }))}
+                          products={config.products || []}
+                          onProductsChange={(prods) => setConfig((prev) => ({ ...prev, products: prods }))}
+                        />
+                      </div>
+
                       {/* Social Links for Main Business */}
                       <div className="mb-6 p-4 bg-[#1a1a1a] border border-gray-800 rounded-xl">
                         <label className="block text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">Main Business Links</label>
@@ -759,6 +792,7 @@ export default function Settings() {
                               <input type="text" value={getUsername(config.facebookLink, 'https://facebook.com/')} onChange={(e) => handleSocialLinkChange('facebookLink', 'https://facebook.com/', e)} placeholder="page_name" className="w-full bg-transparent p-2 text-white text-sm outline-none" />
                             </div>
                           </div>
+                          <input type="text" name="youtubeLink" value={config.youtubeLink || ''} onChange={handleChange} placeholder="▶️ YouTube Channel URL" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-purple-500 outline-none md:col-span-2" />
                           <div className="relative">
                             <div className="flex gap-2">
                               <input 

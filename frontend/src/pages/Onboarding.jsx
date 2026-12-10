@@ -5,6 +5,7 @@ import { Sparkles, CheckCircle2, Camera, Send, Download, QrCode, ArrowRight } fr
 import api from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 import MetaConnectButton from '../components/MetaConnectButton';
+import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
 
 const InstagramIcon = ({ size = 20, className = '' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -25,12 +26,15 @@ export default function Onboarding() {
     return user ? 2 : 1;
   });
 
-  // Step 1: Account & Business Identity
+  // Step 1: Account & Business Identity (Single Source of Truth)
   const [ownerName, setOwnerName] = useState(user?.fullName || '');
   const [businessName, setBusinessName] = useState(user?.businessName || '');
   const [phone, setPhone] = useState(user?.ownerPhone || user?.phone || '');
-  const [businessType, setBusinessType] = useState(user?.businessDescription || '🛒 Kirana / Retail Store');
+  const [businessType, setBusinessType] = useState(user?.category || user?.businessDescription || 'Building Materials & Hardware');
   const [customBusinessType, setCustomBusinessType] = useState('');
+  const [city, setCity] = useState(user?.city || '');
+  const [area, setArea] = useState(user?.area || '');
+  const [topProducts, setTopProducts] = useState(Array.isArray(user?.digitalCardConfig?.products) ? user.digitalCardConfig.products : []);
   const [requireOtp, setRequireOtp] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -107,7 +111,7 @@ export default function Onboarding() {
         otpProofToken = vRes.data.otpToken || '';
       }
 
-      const finalType = businessType === '🏢 Other Business' && customBusinessType.trim()
+      const finalType = (businessType === 'Other' || businessType === '🏢 Other Business') && customBusinessType.trim()
         ? customBusinessType.trim()
         : businessType;
 
@@ -115,15 +119,22 @@ export default function Onboarding() {
         fullName: ownerName.trim(),
         businessName: businessName.trim(),
         phone: cleanPhone,
-        address: address.trim(),
+        city: city.trim(),
+        area: area.trim(),
+        address: [area.trim(), city.trim(), address.trim()].filter(Boolean).join(', '),
         openingHours: openingHours.trim(),
         businessCategory: finalType,
+        topProducts,
         otpVerified: requireOtp,
         ...(otpProofToken ? { otpToken: otpProofToken } : {})
       });
 
       if (data?.token && data?.user) {
         await login(data.token, data.user);
+        if (topProducts.length > 0 && !productName) {
+          setProductName(topProducts[0].name || '');
+          setProductPrice(topProducts[0].price || '');
+        }
         toast.success(`🎉 Account ready! ₹${data.welcomeCreditInr || 10} Welcome Trial & 3 Free AI Reels unlocked!`);
         setStep(2);
       }
@@ -276,27 +287,32 @@ export default function Onboarding() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-300 mb-1">Business / Shop Name *</label>
-              <input type="text" required value={businessName} onChange={e => setBusinessName(e.target.value)} placeholder="e.g. Verma Hardware & Paints" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white outline-none focus:border-emerald-500" />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-300 mb-1">Business / Shop Name *</label>
+                <input type="text" required value={businessName} onChange={e => setBusinessName(e.target.value)} placeholder="e.g. Verma Hardware & Paints" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white outline-none focus:border-emerald-500" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-gray-300 mb-1">City *</label>
+                  <input type="text" required value={city} onChange={e => setCity(e.target.value)} placeholder="e.g. Sarangarh" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white outline-none focus:border-emerald-500" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-300 mb-1">Area / Market</label>
+                  <input type="text" value={area} onChange={e => setArea(e.target.value)} placeholder="e.g. Main Road" className="w-full bg-black border border-gray-700 rounded-xl p-3 text-white outline-none focus:border-emerald-500" />
+                </div>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-300 mb-1">Business Type *</label>
-              <select value={businessType} onChange={e => setBusinessType(e.target.value)} className="w-full bg-black border border-gray-700 rounded-xl p-3 text-emerald-300 outline-none focus:border-emerald-500">
-                <option value="🛒 Kirana / Retail Store">🛒 Kirana / Retail Store</option>
-                <option value="👕 Clothes / Boutique">👕 Clothes / Fashion Boutique</option>
-                <option value="🔧 Hardware & Sanitary">🔧 Hardware, Pipes &amp; Sanitary</option>
-                <option value="⚡ Electricals & Electronics">⚡ Electricals &amp; Mobiles</option>
-                <option value="🏢 Real Estate & Builders">🏢 Real Estate / Property</option>
-                <option value="🏥 Healthcare / Clinic">🏥 Clinic / Salon / Service</option>
-                <option value="🍕 Restaurant / Cafe">🍕 Restaurant / Cafe</option>
-                <option value="🏢 Other Business">🏢 Other Business (Custom)</option>
-              </select>
-              {businessType === '🏢 Other Business' && (
-                <input type="text" required value={customBusinessType} onChange={e => setCustomBusinessType(e.target.value)} placeholder="Apna business type likhein..." className="mt-2 w-full bg-black border border-emerald-500/40 rounded-xl p-3 text-white outline-none" />
-              )}
-            </div>
+            <BusinessTypeTilePicker
+              selectedCategory={businessType}
+              customCategory={customBusinessType}
+              onCategoryChange={setBusinessType}
+              onCustomCategoryChange={setCustomBusinessType}
+              products={topProducts}
+              onProductsChange={setTopProducts}
+              compact
+            />
 
             {requireOtp && otpSent && (
               <div className="space-y-2">

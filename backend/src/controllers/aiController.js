@@ -354,7 +354,8 @@ exports.handleDashboardAssistant = async (req, res) => {
     let effectiveBusinessDesc = user.businessDescription || '';
     let effectiveAiRules = user.aiRules || '';
     let effectiveAiName = user.aiName || 'DealClose AI';
-    let effectiveCity = user.brandKit?.city || user.brandKit?.address || user.address || '';
+    let effectiveCity = [user.area, user.city].filter(Boolean).join(', ') || user.brandKit?.city || user.brandKit?.address || user.address || '';
+    const topProductsList = (user.digitalCardConfig?.products || []).map(p => p.name ? `${p.name}${p.price ? ` (${p.price})` : ''}` : '').filter(Boolean);
 
     if (activeWsId && activeWsId !== 'main' && user.workspaces && Array.isArray(user.workspaces)) {
       const matchedWs = user.workspaces.find(w => w._id?.toString() === String(activeWsId) || w.id === String(activeWsId));
@@ -386,7 +387,9 @@ Owner Name: ${user.fullName || user.name || 'Store Owner'}
 Email: ${user.email}
 Phone / Admin Mobile: ${user.ownerPhone || user.phone || 'N/A'}
 Store / Business Name: ${effectiveBusinessName}
-Location / City: ${effectiveCity || 'India'}
+Category / Business Type: ${user.category || user.brandKit?.category || 'General Business'}
+Location / Area & City: ${effectiveCity || 'India'}
+Top-Selling Products: ${topProductsList.join(', ') || 'Not listed yet'}
 Business Profile & Products/Services:
 ${effectiveBusinessDesc || 'Automations, CRM, social media, and customer growth'}
 
@@ -441,12 +444,23 @@ ${onboardingChecklist}
 5. NO CODE BLOCKS / BACKTICKS: NEVER wrap captions, posts, or content in triple backticks or code blocks. Write everything as clean, beautiful normal text with emojis so it looks natural and easy to read.
 6. NO PLACEHOLDER BRACKETS: NEVER use brackets like [Client Name], [Customer Name], [Link], [Product]. Always use real, realistic examples (e.g. "Ramesh Trading Co.") or write complete, ready-to-post copy directly!
 7. NO UNAUTHORIZED DISCOUNTS (STRICT BUSINESS RULE): The business margin belongs exclusively to the store owner! NEVER assume, invent, or promise arbitrary discounts (e.g. "20% OFF", "Flat ₹500 OFF", "30% Festival Discount") in marketing plans, captions, scripts, or badges unless the owner explicitly specified it in their prompt or business profile. If the owner has not specified an offer, focus strictly on high-converting Value Hooks (e.g. "100% Genuine Quality", "Best Wholesale Price", "Same Day Express Delivery", "Expert Fitting Service") and suggest politely: "(Agar aap is par koi special discount ya scheme chalana chahte hain, toh batayein - main add kar doonga)".
-8. SMART ADVISORY & SYSTEM CAPABILITY GUIDANCE: If the owner asks about QR codes, barcodes, loyalty passes, customer reviews, WhatsApp setup (with or without API), or business growth, educate them on the exact DealClose AI tools above and guide them step-by-step on how to use them!`;
+8. SMART ADVISORY & SYSTEM CAPABILITY GUIDANCE: If the owner asks about QR codes, barcodes, loyalty passes, customer reviews, WhatsApp setup (with or without API), or business growth, educate them on the exact DealClose AI tools above and guide them step-by-step on how to use them!
+9. EXECUTABLE VOICE / CHAT COPILOT COMMANDS (VERY IMPORTANT):
+   When the user explicitly asks you to DO one of these 3 real actions right now, include ONE single-line JSON command inside <CMD>...</CMD> tags at the end of your helpful Hinglish message:
+   - Create / Schedule / Publish a Social Media Post (Shop Showcase or Product-Focused):
+     <CMD>{"action":"create_or_schedule_post","mode":"product","productName":"Cement","offerText":"","scheduleAt":"","autoPublish":false,"customPrompt":""}</CMD>
+     (Set "mode":"shop" for brand/store post or "product" for product post; set "autoPublish":true if they say "abhi post/publish karo"; set "scheduleAt" ISO datetime if they specify date/time, or empty string to schedule next slot if they say "schedule karo", or "scheduleOnly":false for draft/preview!)
+   - Trigger an AI Phone Call to a customer / number via Android SIM Gateway:
+     <CMD>{"action":"start_sim_call","phoneOrName":"9876543210","customGoal":"Payment reminder / follow up"}</CMD>
+   - Add a new Top-Selling Product to the store catalog & Digital Card:
+     <CMD>{"action":"add_product","name":"TMT Sariya","price":"₹62/kg","description":"Best strength steel bars"}</CMD>
+   ONLY output <CMD>...</CMD> when the user asks you to actually perform/create/schedule/call/save that action!`;
 
     const aiMessage = await aiService.generateDashboardAssistantResponse(message, systemContext, userId);
 
     let responseMessage = "";
     let actionTaken = null;
+    let actionPayload = null;
 
     if (aiMessage.tool_calls && aiMessage.tool_calls.length > 0) {
       for (const toolCall of aiMessage.tool_calls) {
@@ -629,8 +643,94 @@ ${onboardingChecklist}
         } catch (e) { console.log("Failed to parse IVR command", e.message); }
     }
 
+    // CATCH COPILOT <CMD>{...}</CMD> COMMANDS (Post Generate/Schedule, SIM Call, Add Product)
+    const cmdMatch = responseTextString && responseTextString.match(/<CMD>([\s\S]*?)<\/CMD>/i);
+    if (cmdMatch && cmdMatch[1]) {
+      const cleanHumanReply = responseTextString.replace(/<CMD>[\s\S]*?<\/CMD>/gi, '').trim();
+      try {
+        const cmd = JSON.parse(cmdMatch[1].trim());
+        if (cmd.action === 'create_or_schedule_post') {
+          const { generateBusinessAiPost } = require('../services/aiPostGeneratorService');
+          const shouldSchedule = Boolean(cmd.scheduleAt) || /schedule|lagao|laga do|post kar/i.test(message);
+          const shouldPublishNow = Boolean(cmd.autoPublish);
+          const generated = await generateBusinessAiPost({
+            userId,
+            workspaceId: activeWsId || 'main',
+            mode: cmd.mode === 'product' ? 'product' : 'shop',
+            productName: cmd.productName || '',
+            offerText: cmd.offerText || '',
+            customPrompt: cmd.customPrompt || message,
+            autoPublish: shouldPublishNow,
+            autoSchedule: shouldSchedule || shouldPublishNow,
+            scheduledAt: cmd.scheduleAt || null
+          });
+          actionTaken = shouldPublishNow ? 'post_published' : 'post_generated';
+          actionPayload = generated;
+          const timeLabel = generated.post?.scheduledAt
+            ? new Date(generated.post.scheduledAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+            : 'Preview Ready';
+          responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}✅ **AI Post Ready (${generated.mode === 'product' ? 'Product Post' : 'Shop Post'}) — ${timeLabel}!**\n\n${generated.caption}`;
+        } else if (cmd.action === 'start_sim_call') {
+          const GatewayDevice = require('../models/gatewayDeviceModel');
+          const device = await GatewayDevice.findOne({ userId, isOnline: true });
+          const rawTarget = String(cmd.phoneOrName || '').trim();
+          let targetPhone = rawTarget.replace(/\D/g, '').length >= 10 ? rawTarget.replace(/\D/g, '').slice(-10) : '';
+          let matchedLeadName = '';
+          if (!targetPhone && rawTarget) {
+            const matchedLead = await Lead.findOne({
+              userId,
+              name: { $regex: new RegExp(rawTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
+              phoneNumber: { $exists: true, $ne: '' }
+            }).lean();
+            if (matchedLead?.phoneNumber) {
+              targetPhone = String(matchedLead.phoneNumber).replace(/\D/g, '').slice(-10);
+              matchedLeadName = matchedLead.name || '';
+            }
+          }
+          if (!device) {
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ SIM Gateway phone abhi online nahi dikh raha hai. DealClose Mobile App me **SIM Gateway ON** karke dobara bolein, ya target number: **${targetPhone || rawTarget}** check karein.`;
+          } else if (!targetPhone) {
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ Kis phone number par call lagani hai woh clear nahi mila ("${rawTarget}"). Kripya 10-digit mobile number bol kar ya likh kar bolein.`;
+          } else {
+            const callId = `CALL_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            device.currentCall = {
+              callId,
+              contactId: 'AI_COPILOT',
+              phoneNumber: targetPhone,
+              roleId: 'general',
+              customGoal: String(cmd.customGoal || message).slice(0, 300),
+              simSlot: 1,
+              startedAt: new Date(),
+              status: 'dialing'
+            };
+            await device.save();
+            actionTaken = 'sim_call_started';
+            actionPayload = { callId, phoneNumber: targetPhone, leadName: matchedLeadName, device: device.deviceName };
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}📞 **Call Triggered!** Aapke phone (${device.deviceName}) se **${matchedLeadName ? `${matchedLeadName} (${targetPhone})` : targetPhone}** par SIM AI call lag rahi hai.\n🎯 Goal: ${device.currentCall.customGoal}`;
+          }
+        } else if (cmd.action === 'add_product' && cmd.name) {
+          const existingProds = Array.isArray(user.digitalCardConfig?.products) ? user.digitalCardConfig.products : [];
+          const newProd = {
+            name: String(cmd.name).trim(),
+            price: String(cmd.price || '').trim(),
+            description: String(cmd.description || '').trim(),
+            image: ''
+          };
+          const filtered = existingProds.filter((p) => String(p.name || '').toLowerCase() !== newProd.name.toLowerCase());
+          const updatedProducts = [newProd, ...filtered].slice(0, 20);
+          await User.findByIdAndUpdate(userId, { $set: { 'digitalCardConfig.products': updatedProducts } });
+          actionTaken = 'product_added';
+          actionPayload = newProd;
+          responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}✅ Product **"${newProd.name}"**${newProd.price ? ` (${newProd.price})` : ''} aapke Business Catalog & Digital Card me save ho gaya hai!`;
+        }
+      } catch (cmdErr) {
+        console.warn('Copilot CMD execution warning:', cmdErr.message);
+        responseMessage = cleanHumanReply || responseTextString;
+      }
+    }
+
     const finalReplyText = typeof responseMessage === 'string' ? responseMessage : (responseMessage?.content || "Hello! How can I help you manage your dashboard today?");
-    res.status(200).json({ success: true, reply: finalReplyText, actionTaken });
+    res.status(200).json({ success: true, reply: finalReplyText, actionTaken, payload: actionPayload });
   } catch (error) {
     console.error('Dashboard Assistant Error:', error);
     res.status(500).json({ success: false, reply: 'Oops, something went wrong while processing your request.' });

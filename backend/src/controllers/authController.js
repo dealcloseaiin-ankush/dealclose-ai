@@ -101,10 +101,17 @@ const compareLoginPassword = async (inputPassword, storedPassword) => {
 };
 
 // 🔥 HELPER: Magic Onboarding - Auto-create default flows based on business type
-const autoCreateDefaultFlow = async (userId, businessDescription, businessName) => {
+const autoCreateDefaultFlow = async (userId, businessDescription, businessName, city = '', area = '', topProducts = []) => {
     try {
         const isInfluencer = /influencer|creator|collab|vlogger|youtuber|artist|model/i.test(businessDescription || '');
         const isRealEstate = /property|real estate|flat|plot|builder|broker|realtor/i.test(businessDescription || '');
+        const locationLabel = [area, city].filter(Boolean).join(', ');
+        const shopWithLoc = locationLabel ? `${businessName || 'our store'} (${locationLabel})` : (businessName || 'our store');
+        const productNames = (Array.isArray(topProducts) ? topProducts : [])
+          .map((p) => (typeof p === 'string' ? p : p?.name || ''))
+          .filter(Boolean)
+          .slice(0, 3);
+        const productText = productNames.length > 0 ? productNames.join(', ') : 'best-selling items';
 
         if (isInfluencer) {
             // Check if Creator flow already exists
@@ -156,17 +163,17 @@ const autoCreateDefaultFlow = async (userId, businessDescription, businessName) 
                 await Flow.create({ userId, workspaceId: 'main', platform: 'instagram', name: "Instagram Property Inquiry Flow", flowData: igFlowData });
             }
         } else {
-            // General / E-Commerce / SaaS Business
+            // General / E-Commerce / Retail / Service Business
             const existingWA = await Flow.findOne({ userId, platform: 'whatsapp' });
             if (!existingWA) {
                 const waFlowData = {
                     nodes: [
-                      { id: '1', type: 'trigger', data: { triggerType: 'keyword', keyword: 'hi, hello, price, info, catalog, order, support' }, position: { x: 400, y: 50 } },
-                      { id: '2', type: 'askQuestion', data: { question: `Welcome to ${businessName || 'our business'}! 👋 To serve you better, please reply with your Full Name and City.`, replyType: 'open' }, position: { x: 400, y: 160 } },
-                      { id: '3', type: 'menu', data: { message: 'Thanks {{name}}! What would you like to do today?', opt1: 'Explore Products 📦', opt2: 'Customer Support 🎧', opt3: 'Talk to Sales 📞' }, position: { x: 400, y: 310 } },
-                      { id: '4', type: 'message', data: { message: 'Great! Here is our catalog/website details. Let us know what you need!' }, position: { x: 100, y: 500 } },
-                      { id: '5', type: 'message', data: { message: 'Please drop your query here, and our support team will assist you.' }, position: { x: 400, y: 500 } },
-                      { id: '6', type: 'message', data: { message: 'Our sales expert has been notified and will contact you shortly!' }, position: { x: 700, y: 500 } }
+                      { id: '1', type: 'trigger', data: { triggerType: 'keyword', keyword: 'hi, hello, price, rate, info, catalog, order, support' }, position: { x: 400, y: 50 } },
+                      { id: '2', type: 'askQuestion', data: { question: `Namaste! Welcome to *${shopWithLoc}* 👋 Hamare paas ${productText} uplabdh hain. Aapka Good Name aur kis cheez ka rate/details chahiye?`, replyType: 'open' }, position: { x: 400, y: 160 } },
+                      { id: '3', type: 'menu', data: { message: 'Dhanyavaad {{name}}! Batayein hum aapki kaise madad karein?', opt1: 'Best Price & Catalog 📦', opt2: 'Shop Timing & Location 📍', opt3: 'Talk to Owner / Sales 📞' }, position: { x: 400, y: 310 } },
+                      { id: '4', type: 'message', data: { message: `Great! Hamare *${shopWithLoc}* me ${productText} best rate par milte hain. Apni requirement likh dein — turant quote mil jayega!` }, position: { x: 100, y: 500 } },
+                      { id: '5', type: 'message', data: { message: `📍 Humara store *${shopWithLoc}* me hai. Visit karne se pehle message ya call zaroor karein!` }, position: { x: 400, y: 500 } },
+                      { id: '6', type: 'message', data: { message: 'Bilkul! Hamari team aapko jaldi call / WhatsApp karegi 📞' }, position: { x: 700, y: 500 } }
                     ],
                     edges: [ { id: 'e1-2', source: '1', target: '2' }, { id: 'e2-3', source: '2', target: '3', sourceHandle: 'replied' }, { id: 'e3-4', source: '3', target: '4', sourceHandle: 'opt_0' }, { id: 'e3-5', source: '3', target: '5', sourceHandle: 'opt_1' }, { id: 'e3-6', source: '3', target: '6', sourceHandle: 'opt_2' } ]
                 };
@@ -177,12 +184,12 @@ const autoCreateDefaultFlow = async (userId, businessDescription, businessName) 
             if (!existingIG) {
                 const igFlowData = {
                     nodes: [
-                      { id: '1', type: 'trigger', data: { triggerType: 'keyword', keyword: 'hi, hello, price, offer, discount, buy, catalog, link' }, position: { x: 400, y: 50 } },
-                      { id: '2', type: 'menu', data: { message: `Welcome to ${businessName || 'our store'}! 🎉 How can we help you today?`, opt1: 'Get Discount Coupon 🎁', opt2: 'Browse Catalog 🛍️', opt3: 'Customer Support 💬' }, position: { x: 400, y: 160 } },
-                      { id: '3', type: 'message', data: { message: '🎉 Here is your special 15% discount coupon: *WELCOME15*! Use it on our website during checkout.' }, position: { x: 100, y: 350 } },
-                      { id: '4', type: 'message', data: { message: '🌐 Browse our complete collection and prices here: [Your Store Link]. Let us know what you love!' }, position: { x: 400, y: 350 } },
-                      { id: '5', type: 'askQuestion', data: { question: 'Please share your query or order ID, and our team will resolve it quickly.', replyType: 'open' }, position: { x: 700, y: 350 } },
-                      { id: '6', type: 'message', data: { message: 'Thank you! Our support agent will assist you shortly.' }, position: { x: 700, y: 550 } }
+                      { id: '1', type: 'trigger', data: { triggerType: 'keyword', keyword: 'hi, hello, price, rate, details, buy, link, order' }, position: { x: 400, y: 50 } },
+                      { id: '2', type: 'menu', data: { message: `Welcome to *${shopWithLoc}*! 🎉 Kis cheez ki jankari chahiye?`, opt1: 'Price & Catalog 📦', opt2: 'Location & Contact 📍', opt3: 'Order / Inquiry 💬' }, position: { x: 400, y: 160 } },
+                      { id: '3', type: 'message', data: { message: `✨ *${shopWithLoc}* me ${productText} best quality & genuine rate par uplabdh hai! Apna item aur quantity batayein.` }, position: { x: 100, y: 350 } },
+                      { id: '4', type: 'message', data: { message: `📍 Store: *${shopWithLoc}*. DM me apna WhatsApp number share karein taaki hum full catalog & location bhej sakein!` }, position: { x: 400, y: 350 } },
+                      { id: '5', type: 'askQuestion', data: { question: 'Apna Naam, Item Name aur Mobile Number share karein — hamari team turant contact karegi!', replyType: 'open' }, position: { x: 700, y: 350 } },
+                      { id: '6', type: 'message', data: { message: 'Dhanyavaad! ✅ Aapki inquiry save ho gayi hai, hum jaldi contact karenge.' }, position: { x: 700, y: 550 } }
                     ],
                     edges: [ { id: 'e1-2', source: '1', target: '2' }, { id: 'e2-3', source: '2', target: '3', sourceHandle: 'opt_0' }, { id: 'e2-4', source: '2', target: '4', sourceHandle: 'opt_1' }, { id: 'e2-5', source: '2', target: '5', sourceHandle: 'opt_2' }, { id: 'e5-6', source: '5', target: '6', sourceHandle: 'replied' } ]
                 };
@@ -1292,12 +1299,15 @@ exports.quickOnboard = async (req, res) => {
       businessName,
       phone,
       city,
+      area,
       pincode,
       address,
       openingHours,
       mapsUrl,
       googleReviewLink,
       businessCategory,
+      logoUrl,
+      topProducts,
       email: rawEmail
     } = req.body;
 
@@ -1341,49 +1351,83 @@ exports.quickOnboard = async (req, res) => {
     }).lean();
 
     const welcomeCreditInr = existingPhoneUser ? 0 : Number(process.env.WELCOME_FREE_WALLET_INR || 10);
-    const categoryText = String(businessCategory || 'retail_fashion').trim();
+    const categoryText = String(businessCategory || 'Retail & Local Store').trim();
+    const cleanCity = String(city || '').trim();
+    const cleanArea = String(area || '').trim();
+    const cleanAddress = String(address || [cleanArea, cleanCity].filter(Boolean).join(', ')).trim();
+    const normalizedProducts = (Array.isArray(topProducts) ? topProducts : [])
+      .map((item) => {
+        if (typeof item === 'string') {
+          const n = item.trim();
+          return n ? { name: n, price: '', description: `${categoryText} best seller`, image: '' } : null;
+        }
+        const n = String(item?.name || '').trim();
+        if (!n) return null;
+        return {
+          name: n,
+          price: item?.price ? String(item.price).trim() : '',
+          description: String(item?.description || '').trim(),
+          image: String(item?.image || '').trim()
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 20);
+    const descWithDetails = [categoryText, cleanArea && cleanCity ? `${cleanArea}, ${cleanCity}` : (cleanCity || cleanArea), normalizedProducts.length ? `Top Products: ${normalizedProducts.map(p => p.name).join(', ')}` : ''].filter(Boolean).join(' • ');
 
     const user = await User.create({
       fullName: cleanOwner,
       email: normalizedEmail,
       password: `dc_quick_${cleanPhone}_${Date.now()}`,
       businessName: cleanShop,
-      businessDescription: categoryText,
+      businessDescription: descWithDetails,
+      category: categoryText,
+      logo: String(logoUrl || '').trim(),
       ownerPhone: cleanPhone,
       phone: cleanPhone,
-      city: String(city || '').trim(),
+      city: cleanCity,
+      area: cleanArea,
       pincode: String(pincode || '').trim(),
-      productCategories: [categoryText],
+      productCategories: [categoryText, ...normalizedProducts.map((p) => p.name)].slice(0, 20),
       walletBalance: welcomeCreditInr,
       aiCredits: existingPhoneUser ? 25 : 100,
       freeAiTokens: existingPhoneUser ? 10000 : 50000,
       isOwnerPhoneVerified: isPhoneVerifiedByOtp,
       brandKit: {
         businessName: cleanShop,
+        logoUrl: String(logoUrl || '').trim(),
         phone: cleanPhone,
         whatsapp: cleanPhone,
         email: rawEmail ? normalizedEmail : '',
-        address: String(address || city || '').trim(),
+        address: cleanAddress,
         category: categoryText
+      },
+      businessProfile: {
+        catalog: normalizedProducts.map((p) => ({
+          itemName: p.name,
+          price: Number(String(p.price || '').replace(/[^\d.]/g, '')) || 0,
+          description: p.description,
+          imageUrl: p.image
+        }))
       },
       digitalCardConfig: {
         businessName: cleanShop,
         ownerName: cleanOwner,
         tagline: categoryText,
-        address: String(address || city || '').trim(),
+        avatarUrl: String(logoUrl || '').trim(),
+        address: cleanAddress,
         openingHours: String(openingHours || '10:00 AM - 9:00 PM (Mon - Sun)').trim(),
         mapsUrl: String(mapsUrl || '').trim(),
         googleReview: String(googleReviewLink || '').trim(),
         whatsapp: cleanPhone,
         themeColor: 'emerald',
-        products: [],
+        products: normalizedProducts,
         customLinks: [],
         totalViews: 0,
         totalClicks: 0
       }
     });
 
-    await autoCreateDefaultFlow(user._id, categoryText, cleanShop);
+    await autoCreateDefaultFlow(user._id, categoryText, cleanShop, cleanCity, cleanArea, normalizedProducts);
 
     const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
     res.status(201).json({
@@ -1576,7 +1620,8 @@ exports.updateProfile = async (req, res) => {
        return res.status(401).json({ success: false, message: 'Unauthorized Session' });
     }
 
-    // Build the update object dynamically and safely
+    // Fetch existing nested objects to merge safely (Single Source of Truth — prevents partial wipes)
+    const existingDoc = await User.findById(userId).select('digitalCardConfig brandKit businessProfile').lean();
     const updateData = {};
     if (businessName !== undefined) updateData.businessName = businessName.trim() === '' ? 'Main Business' : businessName;
     if (aiName !== undefined) updateData.aiName = aiName.trim() === '' ? 'DealClose AI' : aiName.trim();
@@ -1584,7 +1629,14 @@ exports.updateProfile = async (req, res) => {
     if (aiRules !== undefined) updateData.aiRules = aiRules;
     if (fallbackAction !== undefined) updateData.fallbackAction = fallbackAction;
     if (whatsappConfig !== undefined) updateData.whatsappConfig = whatsappConfig;
-    if (digitalCardConfig !== undefined) updateData.digitalCardConfig = digitalCardConfig;
+    if (digitalCardConfig !== undefined) {
+      const mergedCard = {
+        ...(existingDoc?.digitalCardConfig || {}),
+        ...digitalCardConfig,
+        googleReview: digitalCardConfig.googleReview || digitalCardConfig.googleBusiness || existingDoc?.digitalCardConfig?.googleReview || ''
+      };
+      updateData.digitalCardConfig = mergedCard;
+    }
     if (discountConfig !== undefined) updateData.discountConfig = discountConfig;
     if (metaAdsConfig !== undefined) updateData.metaAdsConfig = metaAdsConfig;
     if (ownerPhone !== undefined) updateData.ownerPhone = ownerPhone;
@@ -1602,35 +1654,76 @@ exports.updateProfile = async (req, res) => {
     if (externalApiBlogUrl !== undefined) updateData.externalApiBlogUrl = externalApiBlogUrl;
     if (externalApiVisitUrl !== undefined) updateData.externalApiVisitUrl = externalApiVisitUrl;
     if (customWebhooks !== undefined) updateData.customWebhooks = customWebhooks;
+    if (req.body.brandKit !== undefined) {
+      updateData.brandKit = { ...(existingDoc?.brandKit || {}), ...req.body.brandKit };
+    }
     if (req.body.logoUrl !== undefined) {
       updateData.logo = req.body.logoUrl;
-      updateData['brandKit.logoUrl'] = req.body.logoUrl;
+      if (updateData.brandKit) {
+        updateData.brandKit.logoUrl = req.body.logoUrl;
+      } else {
+        updateData['brandKit.logoUrl'] = req.body.logoUrl;
+      }
+      if (updateData.digitalCardConfig) {
+        updateData.digitalCardConfig.avatarUrl = req.body.logoUrl;
+      } else {
+        updateData['digitalCardConfig.avatarUrl'] = req.body.logoUrl;
+      }
     }
-    if (req.body.brandKit !== undefined) updateData.brandKit = req.body.brandKit;
     if (req.body.pincode !== undefined) updateData.pincode = req.body.pincode;
     if (req.body.city !== undefined) updateData.city = req.body.city;
+    if (req.body.area !== undefined) updateData.area = req.body.area;
     if (req.body.category !== undefined) {
       updateData.category = req.body.category;
-      updateData['brandKit.category'] = req.body.category;
-      updateData['digitalCardConfig.tagline'] = req.body.category;
+      if (updateData.brandKit) updateData.brandKit.category = req.body.category;
+      else updateData['brandKit.category'] = req.body.category;
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.tagline = req.body.category;
+      else updateData['digitalCardConfig.tagline'] = req.body.category;
     }
     if (req.body.address !== undefined) {
-      updateData['brandKit.address'] = req.body.address;
-      updateData['digitalCardConfig.address'] = req.body.address;
+      if (updateData.brandKit) updateData.brandKit.address = req.body.address;
+      else updateData['brandKit.address'] = req.body.address;
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.address = req.body.address;
+      else updateData['digitalCardConfig.address'] = req.body.address;
     }
     if (req.body.openingHours !== undefined) {
-      updateData['digitalCardConfig.openingHours'] = req.body.openingHours;
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.openingHours = req.body.openingHours;
+      else updateData['digitalCardConfig.openingHours'] = req.body.openingHours;
     }
     if (req.body.mapsUrl !== undefined) {
-      updateData['digitalCardConfig.mapsUrl'] = req.body.mapsUrl;
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.mapsUrl = req.body.mapsUrl;
+      else updateData['digitalCardConfig.mapsUrl'] = req.body.mapsUrl;
     }
     if (req.body.googleReviewLink !== undefined) {
-      updateData['digitalCardConfig.googleReview'] = req.body.googleReviewLink;
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.googleReview = req.body.googleReviewLink;
+      else updateData['digitalCardConfig.googleReview'] = req.body.googleReviewLink;
+    }
+    if (Array.isArray(req.body.topProducts)) {
+      const normalizedTop = req.body.topProducts
+        .map((p) => {
+          const n = typeof p === 'string' ? p.trim() : String(p?.name || '').trim();
+          if (!n) return null;
+          return {
+            name: n,
+            price: typeof p === 'object' && p?.price ? String(p.price).trim() : '',
+            description: typeof p === 'object' ? String(p?.description || '').trim() : '',
+            image: typeof p === 'object' ? String(p?.image || '').trim() : ''
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 20);
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.products = normalizedTop;
+      else updateData['digitalCardConfig.products'] = normalizedTop;
+      updateData['businessProfile.catalog'] = normalizedTop.map((p) => ({
+        itemName: p.name,
+        price: Number(String(p.price || '').replace(/[^\d.]/g, '')) || 0,
+        description: p.description,
+        imageUrl: p.image
+      }));
     }
     if (req.body.addCardProduct && req.body.addCardProduct.name) {
-      const existingUserDoc = await User.findById(userId).select('digitalCardConfig.products').lean();
-      const currentProds = Array.isArray(existingUserDoc?.digitalCardConfig?.products)
-        ? existingUserDoc.digitalCardConfig.products
+      const currentProds = Array.isArray(existingDoc?.digitalCardConfig?.products)
+        ? existingDoc.digitalCardConfig.products
         : [];
       const newProd = {
         name: String(req.body.addCardProduct.name).trim(),
@@ -1639,7 +1732,9 @@ exports.updateProfile = async (req, res) => {
         image: String(req.body.addCardProduct.image || '').trim()
       };
       const filtered = currentProds.filter(p => p.name?.toLowerCase() !== newProd.name.toLowerCase());
-      updateData['digitalCardConfig.products'] = [newProd, ...filtered].slice(0, 20);
+      const mergedProds = [newProd, ...filtered].slice(0, 20);
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.products = mergedProds;
+      else updateData['digitalCardConfig.products'] = mergedProds;
     }
 
     // 🐛 FIX for "MulterError: Field value too long"
