@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
+import useWorkspaceStore from '../store/workspaceStore';
 import { TriggerNode, MessageNode, AskQuestionNode, DelayNode, ConditionNode, MenuNode } from '../components/flow/CustomNodes';
 import FlowSimulatorModal from '../components/flow/FlowSimulatorModal';
 
@@ -90,9 +91,13 @@ function FlowBuilder() {
   const [isPaletteOpen, setIsPaletteOpen] = useState(window.innerWidth >= 768);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   
-  // 🚀 NEW: Workspace/Business Selector States
+  // 🚀 NEW: Workspace/Business Selector States (Synced with Global Store)
+  const { activeWorkspaceId, setActiveWorkspaceId } = useWorkspaceStore();
   const [workspaces, setWorkspaces] = useState([]);
-  const [selectedWorkspace, setSelectedWorkspace] = useState('main');
+  const [selectedWorkspace, setSelectedWorkspace] = useState(() => {
+    const wsParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('workspaceId') : null;
+    return wsParam || activeWorkspaceId || 'main';
+  });
   const [mainBusinessName, setMainBusinessName] = useState('DealClose AI (Main)');
   const [platform, setPlatform] = useState('whatsapp'); // 🚀 NEW: State for platform
   const [flowName, setFlowName] = useState('');
@@ -257,8 +262,9 @@ function FlowBuilder() {
         .catch(err => console.error("Error loading flow by flowId:", err));
     } else {
       // Auto-load latest saved flow for active workspace
+      const initialWs = wsParam || activeWorkspaceId || 'main';
       api.get('/whatsapp/flows', {
-        params: { workspaceId: wsParam || 'all', platform: platformParam || 'all' }
+        params: { workspaceId: initialWs, platform: platformParam || 'all' }
       })
         .then(res => {
           const flows = res.data?.data || [];
@@ -1792,7 +1798,11 @@ Please generate the customized flow for "${biz}" now.`;
               <span className="text-[12px] font-bold text-amber-400 mr-1 shrink-0">🏢</span>
               <select 
                 value={selectedWorkspace} 
-                onChange={(e) => setSelectedWorkspace(e.target.value)} 
+                onChange={(e) => {
+                  const nextWs = e.target.value;
+                  setSelectedWorkspace(nextWs);
+                  if (nextWs) setActiveWorkspaceId(nextWs);
+                }} 
                 className="bg-transparent text-white text-xs font-bold outline-none cursor-pointer min-w-[130px] max-w-[190px] truncate"
                 title="Active Workspace / Business"
               >

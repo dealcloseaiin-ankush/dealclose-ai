@@ -1,4 +1,5 @@
 const Flow = require('../models/flowModel');
+const User = require('../models/userModel');
 
 const buildFlowSaveQuery = ({ userId, name, workspaceId, platform }) => {
   const isMainWorkspace = !workspaceId || workspaceId === 'main';
@@ -173,7 +174,7 @@ exports.getIndustryStarterFlows = async (req, res) => {
   }
 };
 
-const buildFlowListQuery = ({ userId, workspaceId, platform }) => {
+const buildFlowListQuery = ({ userId, workspaceId, platform, workspaceAliases = [] }) => {
   const query = { $and: [{ userId }] };
 
   if (platform && platform !== 'all') {
@@ -186,15 +187,38 @@ const buildFlowListQuery = ({ userId, workspaceId, platform }) => {
 
   if (workspaceId && workspaceId !== 'all') {
     if (workspaceId !== 'main') {
-      query.$and.push({ workspaceId });
+      const candidates = Array.from(new Set([workspaceId, ...workspaceAliases].filter(Boolean)));
+      query.$and.push(candidates.length > 1 ? { workspaceId: { $in: candidates } } : { workspaceId });
     } else {
-      query.$and.push({
-        $or: [{ workspaceId: 'main' }, { workspaceId: { $in: [null, ''] } }, { workspaceId: { $exists: false } }]
-      });
+      const mainOr = [
+        { workspaceId: 'main' },
+        { workspaceId: { $in: [null, ''] } },
+        { workspaceId: { $exists: false } },
+        ...workspaceAliases.filter(Boolean).map((alias) => ({ workspaceId: alias }))
+      ];
+      query.$and.push({ $or: mainOr });
     }
   }
 
   return query;
+};
+
+const summarizeFlowDoc = (f) => {
+  const nodes = Array.isArray(f?.flowData?.nodes) ? f.flowData.nodes : [];
+  const triggerKeywords = nodes
+    .filter((n) => n.type === 'trigger' || n.type === 'triggerNode')
+    .map((n) => n.data?.keyword || n.data?.keywords || n.data?.label || '')
+    .filter(Boolean)
+    .join(', ');
+  const { flowData, ...rest } = f;
+  return {
+    ...rest,
+    nodeCount: nodes.length,
+    triggerSummary: triggerKeywords || flowData?.trigger || '',
+    descriptionSummary:
+      flowData?.description ||
+      (nodes.length > 0 ? `${nodes.length} Visual Automation Nodes` : 'Automated Workflow')
+  };
 };
 
 // @desc    Save or Update a Flow
@@ -330,14 +354,37 @@ async function getFlows(req, res) {
       workspace: f.workspaceId || 'main' 
     })));
 
-    const query = buildFlowListQuery({ userId, workspaceId, platform });
+    // Resolve workspace aliases (Mongo _id, workspace name/slug) so DealClose AI & sub-branches always match DB flows
+    let workspaceAliases = [];
+    if (workspaceId && workspaceId !== 'all') {
+      const userDoc = await User.findById(userId).select('businessName workspaces').lean().catch(() => null);
+      if (userDoc) {
+        if (workspaceId === 'main') {
+          if (userDoc.businessName) {
+            workspaceAliases.push(userDoc.businessName, userDoc.businessName.toLowerCase());
+          }
+        } else {
+          const matchedWs = (userDoc.workspaces || []).find(
+            (w) => String(w._id) === String(workspaceId) ||
+              (w.name && w.name.toLowerCase() === String(workspaceId).toLowerCase())
+          );
+          if (matchedWs) {
+            workspaceAliases.push(String(matchedWs._id));
+            if (matchedWs.name) {
+              workspaceAliases.push(matchedWs.name, matchedWs.name.toLowerCase());
+            }
+          }
+        }
+      }
+    }
 
-    // 🚀 PERFORMANCE FIX: Exclude the heavy 'flowData' field when just listing flows.
-    // This reduces the payload size from MBs to KBs, making the 'My Flows' modal load instantly.
-    const flows = await Flow.find(query)
-      .select({ flowData: 0 }) // Exclude flowData
+    const query = buildFlowListQuery({ userId, workspaceId, platform, workspaceAliases });
+
+    const rawFlows = await Flow.find(query)
       .sort({ createdAt: -1 })
       .lean();
+
+    const flows = rawFlows.map(summarizeFlowDoc);
 
     // 🚀 DEBUG LOG: Aapke liye special debug log
     console.log(`[Flow Debug] Found ${flows.length} flows for query:`, JSON.stringify(query));

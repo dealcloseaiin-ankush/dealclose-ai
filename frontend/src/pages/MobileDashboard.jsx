@@ -1229,25 +1229,17 @@ export default function MobileDashboard() {
         setCatalogItems([]);
       }
 
-      // 7. Fetch Live Visual Flow Builder Flows from MongoDB (Desktop & Mobile Unified)
-      const { data: flowsRes } = await api.get(`/whatsapp/flows?platform=all&workspaceId=${currentWsId}`).catch(() => ({ data: [] }));
-      let liveFlows = Array.isArray(flowsRes?.data) ? flowsRes.data : (Array.isArray(flowsRes) ? flowsRes : []);
-      
-      // If no flows in this sub-workspace, also try main workspace or provide starter template flows
-      if ((!liveFlows || liveFlows.length === 0) && currentWsId !== 'main') {
-        const { data: mainFlowsRes } = await api.get('/whatsapp/flows?platform=all&workspaceId=main').catch(() => ({ data: [] }));
-        const mainFlows = Array.isArray(mainFlowsRes?.data) ? mainFlowsRes.data : (Array.isArray(mainFlowsRes) ? mainFlowsRes : []);
-        if (mainFlows && mainFlows.length > 0) {
-          liveFlows = mainFlows;
-        }
-      }
+      // 7. Fetch Live Visual Flow Builder Flows from MongoDB (Desktop & Mobile Unified per Store)
+      const { data: flowsRes } = await api.get(`/whatsapp/flows?platform=all&workspaceId=${encodeURIComponent(currentWsId || 'main')}`).catch(() => ({ data: [] }));
+      const liveFlows = Array.isArray(flowsRes?.data) ? flowsRes.data : (Array.isArray(flowsRes) ? flowsRes : []);
 
       if (liveFlows && liveFlows.length > 0) {
         setFlowRules(liveFlows.map(f => ({
           id: f._id,
           name: f.name,
-          description: f.flowData?.description || (f.flowData?.nodes ? `${f.flowData.nodes.length} Visual Automation Nodes` : 'Automated Workflow'),
-          trigger: f.flowData?.trigger || 'Trigger Keyword / Hi',
+          platform: f.platform || 'whatsapp',
+          description: f.descriptionSummary || f.flowData?.description || (f.nodeCount ? `${f.nodeCount} Visual Automation Nodes` : (f.flowData?.nodes ? `${f.flowData.nodes.length} Visual Automation Nodes` : 'Automated Workflow')),
+          trigger: f.triggerSummary || f.flowData?.trigger || 'Trigger Keyword / Hi',
           active: f.isActive !== false,
           rawFlow: f
         })));
@@ -5366,7 +5358,7 @@ export default function MobileDashboard() {
                       <Zap size={11} /> Auto-Replies
                     </button>
                     <RouterLink
-                      to="/flow-builder"
+                      to={`/flow-builder?workspaceId=${encodeURIComponent(activeWorkspaceId || 'main')}`}
                       className="px-2.5 py-1.5 bg-purple-950/70 border border-purple-500/40 text-purple-200 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
                     >
                       <ExternalLink size={11} /> Visual Builder
@@ -5449,13 +5441,13 @@ export default function MobileDashboard() {
                               <Sparkles size={11} />
                               <span>Inspect Steps</span>
                             </button>
-                            <a
-                              href={`/flow-builder?flowId=${fl.id}&workspaceId=${activeWorkspaceId}&platform=whatsapp`}
+                            <RouterLink
+                              to={`/flow-builder?flowId=${fl.id}&workspaceId=${encodeURIComponent(activeWorkspaceId || 'main')}&platform=${fl.platform || 'whatsapp'}`}
                               className="text-[10px] text-cyan-400 hover:text-white font-bold flex items-center gap-1 bg-cyan-950/30 hover:bg-cyan-900/50 px-2 py-1 rounded-lg border border-cyan-500/40 transition"
                             >
                               <span>Visual</span>
                               <ExternalLink size={11} />
-                            </a>
+                            </RouterLink>
                           </div>
                         </div>
                       </div>
