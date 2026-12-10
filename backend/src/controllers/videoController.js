@@ -126,7 +126,12 @@ exports.generateImage = async (req, res) => {
     console.error("Image Gen Error:", error);
     // Replicate API limit exhausted fallback
     console.log("Using fallback mock image to prevent app crash...");
-    res.status(200).json({ success: true, url: "https://images.unsplash.com/photo-1618331835717-801e976710b2?q=80&w=1000&auto=format&fit=crop", isMock: true });
+    res.status(200).json({
+      success: true,
+      url: "https://images.unsplash.com/photo-1618331835717-801e976710b2?q=80&w=1000&auto=format&fit=crop",
+      isMock: true,
+      reason: error?.message || 'Replicate request failed'
+    });
   }
 };
 
@@ -163,7 +168,12 @@ exports.animateImage = async (req, res) => {
     console.error("Video Gen Error:", error);
     // Replicate API limit exhausted fallback
     console.log("Using fallback mock video to prevent app crash...");
-    res.status(200).json({ success: true, url: "https://www.w3schools.com/html/mov_bbb.mp4", isMock: true });
+    res.status(200).json({
+      success: true,
+      url: "https://www.w3schools.com/html/mov_bbb.mp4",
+      isMock: true,
+      reason: error?.message || 'Replicate request failed'
+    });
   }
 };
 
