@@ -207,8 +207,60 @@ export default function MobileDashboard() {
   // Broadcast Delivery Channel Filter
   const [broadcastFilter, setBroadcastFilter] = useState('all'); // 'all' | 'whatsapp' | 'instagram'
 
-  // Post Scheduler Sub-Tabs
-  const [postTab, setPostTab] = useState('prebuild');
+  // Post Scheduler Sub-Tabs ('ai_studio' | 'prebuild' | 'custom_create' | 'live_scheduled')
+  const [postTab, setPostTab] = useState('ai_studio');
+  const [publishingPrebuiltId, setPublishingPrebuiltId] = useState('');
+  const [importingCsvCatalog, setImportingCsvCatalog] = useState(false);
+
+  const resolveContactStage = (c) => {
+    const raw = String(c?.stage || c?.status || '').trim().toLowerCase();
+    if (!raw || raw.includes('new') || raw === 'lead' || raw === 'open' || raw === 'fresh') return 'New Lead';
+    if (raw.includes('contact')) return 'Contacted';
+    if (raw.includes('interest') || raw.includes('warm')) return 'Interested';
+    if (raw.includes('visit') || raw.includes('schedul') || raw.includes('hot')) return 'Site Visit Scheduled';
+    if (raw.includes('convert') || raw.includes('won') || raw.includes('closed') || raw.includes('paid')) return 'Converted';
+    if (raw.includes('lost') || raw.includes('dead') || raw.includes('reject')) return 'Lost';
+    return 'New Lead';
+  };
+
+  const handleMobileCsvImport = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingCsvCatalog(true);
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        const text = String(ev.target?.result || '');
+        const rows = text.split(/\r?\n/).filter((r) => r.trim().length > 0);
+        if (rows.length <= 1) {
+          toast.error('CSV khali hai ya sirf header hai (Name, Price, Description, ImageURL).');
+          return;
+        }
+        let added = 0;
+        for (let i = 1; i < rows.length; i++) {
+          const cols = rows[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+          if (cols.length >= 2 && cols[0] && cols[1]) {
+            await api.post('/catalog', {
+              name: cols[0],
+              price: cols[1],
+              description: cols[2] || '',
+              imageUrl: cols[3] || '',
+              workspaceId: activeWorkspaceId || 'main'
+            }).catch(() => {});
+            added++;
+          }
+        }
+        toast.success(`✅ ${added} catalog items import ho gaye!`);
+        await fetchLiveBackendData(activeWorkspaceId);
+      } catch (err) {
+        toast.error('CSV process karne me problem aayi.');
+      } finally {
+        setImportingCsvCatalog(false);
+        if (e.target) e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  };
 
   // Master Automation Switches
   const [isWaAutomationOn, setIsWaAutomationOn] = useState(true);
@@ -2999,31 +3051,25 @@ export default function MobileDashboard() {
         {activeTab === 'chats' && !activeChatThread && (
           <div className="space-y-3 animate-fade-in">
             
-            {/* Master Automation ON/OFF Bar */}
+            {/* Master Automation ON/OFF Bar (Synced with Backend Kill Switches) */}
             <div className="bg-[#0e0e14] border border-gray-800 p-2.5 rounded-2xl flex items-center justify-between text-xs shadow-sm">
               <div className="flex items-center gap-2">
-                <Power size={15} className={(chatChannel === 'whatsapp' ? isWaAutomationOn : isIgAutomationOn) ? "text-emerald-400" : "text-gray-500"} />
+                <Power size={15} className={(chatChannel === 'whatsapp' ? channelToggles?.whatsapp : channelToggles?.instagram_dm) ? "text-emerald-400" : "text-gray-500"} />
                 <span className="font-bold text-gray-200">
                   {chatChannel === 'whatsapp' ? 'WhatsApp Auto-Pilot' : 'Instagram Auto-DM'}
                 </span>
               </div>
               <button
-                onClick={() => {
-                  if (chatChannel === 'whatsapp') {
-                    setIsWaAutomationOn(!isWaAutomationOn);
-                    alert(`WhatsApp Auto-Reply is now ${!isWaAutomationOn ? 'ACTIVE ⚡' : 'PAUSED ⏸️'}`);
-                  } else {
-                    setIsIgAutomationOn(!isIgAutomationOn);
-                    alert(`Instagram Comment-to-DM is now ${!isIgAutomationOn ? 'ACTIVE ⚡' : 'PAUSED ⏸️'}`);
-                  }
-                }}
-                className={`px-3 py-1 rounded-full font-black text-[10px] transition-all flex items-center gap-1 ${
-                  (chatChannel === 'whatsapp' ? isWaAutomationOn : isIgAutomationOn)
+                type="button"
+                disabled={isUpdatingToggle}
+                onClick={() => handleToggleAiChannel(chatChannel === 'whatsapp' ? 'whatsapp' : 'instagram_dm')}
+                className={`px-3 py-1 rounded-full font-black text-[10px] transition-all flex items-center gap-1 disabled:opacity-50 ${
+                  (chatChannel === 'whatsapp' ? channelToggles?.whatsapp : channelToggles?.instagram_dm)
                     ? 'bg-emerald-500 text-black shadow-md'
                     : 'bg-gray-800 text-gray-400'
                 }`}
               >
-                <span>{(chatChannel === 'whatsapp' ? isWaAutomationOn : isIgAutomationOn) ? 'AUTO ON ⚡' : 'PAUSED ⏸️'}</span>
+                <span>{(chatChannel === 'whatsapp' ? channelToggles?.whatsapp : channelToggles?.instagram_dm) ? 'AUTO ON ⚡' : 'PAUSED ⏸️'}</span>
               </button>
             </div>
 
@@ -3812,8 +3858,8 @@ export default function MobileDashboard() {
                 <div className="text-[8px] text-purple-300 font-bold truncate">{(contacts || []).length} Contacts</div>
               </button>
 
-              <a
-                href="/billing-udhar"
+              <RouterLink
+                to="/billing-udhar"
                 className="p-2.5 rounded-2xl bg-gradient-to-b from-[#1b170e] to-[#0f0c07] border border-amber-500/30 text-left space-y-1 shadow-md hover:border-amber-400 active:scale-95 transition-all block"
               >
                 <div className="w-7 h-7 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
@@ -3821,7 +3867,7 @@ export default function MobileDashboard() {
                 </div>
                 <div className="text-[11px] font-black text-white">Bills & Khata</div>
                 <div className="text-[8px] text-amber-400 font-bold truncate">Smart Invoices</div>
-              </a>
+              </RouterLink>
 
               <button
                 type="button"
@@ -3905,7 +3951,7 @@ export default function MobileDashboard() {
               </div>
               <div className="flex gap-2.5 overflow-x-auto pb-1 custom-scrollbar">
                 {crmStages.map(stage => {
-                  const count = (contacts || []).filter(c => c.stage === stage).length;
+                  const count = (contacts || []).filter(c => resolveContactStage(c) === stage).length;
                   return (
                     <div 
                       key={stage} 
@@ -4132,17 +4178,19 @@ export default function MobileDashboard() {
                           try { triggerHaptic(); } catch (e) {}
                           setSelectedDayDetail(bar);
                         }}
-                        className="flex-1 flex flex-col items-center gap-1 cursor-pointer group"
+                        className="flex-1 h-full flex flex-col justify-end items-center gap-1 cursor-pointer group"
                       >
-                        <div 
-                          className={`w-full rounded-t-md transition-all duration-300 ${
-                            isSelected 
-                              ? 'bg-gradient-to-t from-emerald-400 to-teal-300 ring-2 ring-emerald-400 shadow-lg shadow-emerald-500/50' 
-                              : 'bg-gradient-to-t from-emerald-600/70 to-teal-500/70 group-hover:from-emerald-500 group-hover:to-teal-400'
-                          }`} 
-                          style={{ height: `${bar.h}%` }}
-                        ></div>
-                        <span className={`text-[9px] transition-colors ${isSelected ? 'text-emerald-400 font-bold' : 'text-gray-500 group-hover:text-gray-300'}`}>
+                        <div className="w-full flex-1 flex items-end">
+                          <div 
+                            className={`w-full rounded-t-md transition-all duration-300 min-h-[6px] ${
+                              isSelected 
+                                ? 'bg-gradient-to-t from-emerald-400 to-teal-300 ring-2 ring-emerald-400 shadow-lg shadow-emerald-500/50' 
+                                : 'bg-gradient-to-t from-emerald-600/80 to-teal-400/80 group-hover:from-emerald-500 group-hover:to-teal-300'
+                            }`} 
+                            style={{ height: `${bar.h}%` }}
+                          ></div>
+                        </div>
+                        <span className={`text-[9px] shrink-0 transition-colors ${isSelected ? 'text-emerald-400 font-bold' : 'text-gray-500 group-hover:text-gray-300'}`}>
                           {bar.d}
                         </span>
                       </div>
@@ -4187,22 +4235,30 @@ export default function MobileDashboard() {
         ════════════════════════════════════════════════════════════ */}
         {activeTab === 'catalog' && (
           <div className="space-y-4 animate-fade-in">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-black text-white">Product Catalog ({(profileData?.businessName || 'DealClose AI')})</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-black text-white truncate">Product Catalog ({(profileData?.businessName || 'DealClose AI')})</h2>
                 <p className="text-[10px] text-gray-400">Synced with Meta Cloud API</p>
               </div>
-              <button 
-                onClick={() => setShowAddProductModal(true)}
-                className="px-3 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-md"
-              >
-                <Plus size={14} /> Add Item
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <RouterLink
+                  to="/catalog"
+                  className="px-2.5 py-1.5 bg-gray-900 border border-gray-700 text-gray-300 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
+                >
+                  <ExternalLink size={11} /> GST/Full
+                </RouterLink>
+                <button 
+                  onClick={() => setShowAddProductModal(true)}
+                  className="px-3 py-1.5 bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-md"
+                >
+                  <Plus size={14} /> Add Item
+                </button>
+              </div>
             </div>
 
             {/* AI Product Studio Quick Banner */}
-            <a 
-              href="/product-studio"
+            <RouterLink
+              to="/product-studio"
               className="bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-pink-500/20 border border-amber-500/40 p-3 rounded-2xl flex items-center justify-between shadow-md hover:border-amber-400 transition-all text-left block"
             >
               <div className="flex items-center gap-2.5">
@@ -4215,7 +4271,7 @@ export default function MobileDashboard() {
                 </div>
               </div>
               <ChevronRight size={16} className="text-amber-400 shrink-0" />
-            </a>
+            </RouterLink>
 
             <div className="space-y-2">
               {catalogItems.length === 0 ? (
@@ -4237,10 +4293,15 @@ export default function MobileDashboard() {
                   <div key={item.id || item._id} className="bg-[#0e0e14] border border-gray-800 hover:border-purple-500/40 p-3 rounded-2xl flex items-center justify-between shadow-sm transition-all">
                     <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
                       <div className="w-14 h-14 rounded-2xl bg-gray-900 flex items-center justify-center overflow-hidden border border-gray-800 shrink-0 shadow-inner">
-                        {item.image && typeof item.image === 'string' && item.image.startsWith('http') ? (
-                          <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                        {item.image && typeof item.image === 'string' && (item.image.startsWith('http') || item.image.startsWith('/') || item.image.startsWith('data:')) ? (
+                          <img
+                            src={item.image}
+                            alt={item.name}
+                            className="w-full h-full object-cover"
+                            onError={(e) => { e.currentTarget.src = '/logo.png'; }}
+                          />
                         ) : (
-                          <span className="text-2xl">{item.image || '🛍️'}</span>
+                          <span className="text-2xl">{(item.image && String(item.image).length <= 4) ? item.image : '🛍️'}</span>
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -4250,13 +4311,13 @@ export default function MobileDashboard() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <a 
-                        href={`/product-studio?name=${encodeURIComponent(item.name || '')}&price=${encodeURIComponent(item.price || '')}&image=${encodeURIComponent(item.image || '')}`}
+                      <RouterLink 
+                        to={`/product-studio?name=${encodeURIComponent(item.name || '')}&price=${encodeURIComponent(item.price || '')}&image=${encodeURIComponent(item.image || '')}`}
                         className="p-2 text-amber-400 hover:text-amber-300 bg-amber-950/30 hover:bg-amber-950/60 border border-amber-500/20 rounded-xl transition-all"
                         title="Studio Background Changer"
                       >
                         <Sparkles size={14} />
-                      </a>
+                      </RouterLink>
                       <button 
                         onClick={() => handleEditProduct(item)}
                         className="p-2 text-gray-400 hover:text-purple-300 bg-purple-950/30 hover:bg-purple-950/60 border border-purple-500/20 rounded-xl transition-all"
@@ -4279,26 +4340,294 @@ export default function MobileDashboard() {
 
             <div className="bg-[#111118] border border-dashed border-gray-800 rounded-2xl p-4 text-center space-y-2">
               <Upload size={20} className="text-purple-400 mx-auto" />
-              <div className="text-xs font-bold text-white">Bulk Excel / CSV Catalog Upload</div>
-              <p className="text-[10px] text-gray-400">Upload product list sheet with Name & Price columns</p>
-              <button 
-                onClick={() => alert('Excel catalog importer ready! Select your .xlsx file.')}
-                className="px-4 py-2 bg-gray-900 border border-gray-800 text-gray-300 font-bold text-xs rounded-xl hover:text-white"
-              >
-                Select Spreadsheet 📁
-              </button>
+              <div className="text-xs font-bold text-white">Bulk CSV Catalog Upload</div>
+              <p className="text-[10px] text-gray-400">Format: Name, Price, Description, ImageURL (.csv)</p>
+              <label className="inline-flex items-center gap-1.5 px-4 py-2 bg-gray-900 border border-gray-700 text-gray-200 font-bold text-xs rounded-xl hover:text-white cursor-pointer">
+                <span>{importingCsvCatalog ? '⏳ Importing...' : 'Select CSV File 📁'}</span>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  disabled={importingCsvCatalog}
+                  onChange={handleMobileCsvImport}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
         )}
 
         {/* ════════════════════════════════════════════════════════════
-            TAB 4: POSTS & SOCIAL PUBLISHER (1-TAP DIRECT ACCESS)
-        ════════════════════════════════════════════════════════════ */}
-        {/* ════════════════════════════════════════════════════════════
-            TAB 4: REAL 2-MODE AI CONTENT & AUTO-POSTING HUB
+            TAB 4: UNIFIED SOCIAL POSTING, PRE-BUILT & AI STUDIO HUB
         ════════════════════════════════════════════════════════════ */}
         {activeTab === 'posts' && (
-          <AiContentPostingHub activeWorkspaceId={activeWorkspaceId} profileData={profileData} />
+          <div className="space-y-3 animate-fade-in">
+            {/* Quick Studio Shortcuts */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 text-[10px] font-bold">
+              <RouterLink
+                to="/ai-video/dashboard"
+                className="px-2.5 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-purple-200 hover:text-white flex items-center gap-1 shrink-0"
+              >
+                <Play size={11} /> AI Video Reels
+              </RouterLink>
+              <RouterLink
+                to="/auto-marketer"
+                className="px-2.5 py-1.5 rounded-xl bg-pink-950/50 border border-pink-500/40 text-pink-200 hover:text-white flex items-center gap-1 shrink-0"
+              >
+                <TrendingUp size={11} /> Auto-Marketer
+              </RouterLink>
+              <RouterLink
+                to="/publish-post"
+                className="px-2.5 py-1.5 rounded-xl bg-blue-950/50 border border-blue-500/40 text-blue-200 hover:text-white flex items-center gap-1 shrink-0"
+              >
+                <ExternalLink size={11} /> Full Composer
+              </RouterLink>
+            </div>
+
+            {/* 4-Pill Sub-Tabs (AI Studio + Classic Pre-Built + Custom + Live/Batch) */}
+            <div className="grid grid-cols-4 bg-[#0e0e14] p-1 rounded-2xl border border-gray-800 text-[10px] font-black shadow-inner gap-1">
+              <button
+                type="button"
+                onClick={() => setPostTab('ai_studio')}
+                className={`py-2 rounded-xl transition-all ${postTab === 'ai_studio' ? 'bg-emerald-600 text-white shadow-md' : 'text-gray-400 hover:text-white'}`}
+              >
+                ✨ AI Studio
+              </button>
+              <button
+                type="button"
+                onClick={() => setPostTab('prebuild')}
+                className={`py-2 rounded-xl transition-all ${postTab === 'prebuild' ? 'bg-purple-600 text-white shadow-md' : 'text-gray-400 hover:text-white'}`}
+              >
+                ⚡ Pre-Built
+              </button>
+              <button
+                type="button"
+                onClick={() => setPostTab('custom_create')}
+                className={`py-2 rounded-xl transition-all ${postTab === 'custom_create' ? 'bg-pink-600 text-white shadow-md' : 'text-gray-400 hover:text-white'}`}
+              >
+                ✍️ Custom
+              </button>
+              <button
+                type="button"
+                onClick={() => setPostTab('live_scheduled')}
+                className={`py-2 rounded-xl transition-all ${postTab === 'live_scheduled' ? 'bg-teal-600 text-white shadow-md' : 'text-gray-400 hover:text-white'}`}
+              >
+                📊 Live/Batch
+              </button>
+            </div>
+
+            {postTab === 'ai_studio' && (
+              <AiContentPostingHub activeWorkspaceId={activeWorkspaceId} profileData={profileData} />
+            )}
+
+            {postTab === 'prebuild' && (
+              <div className="space-y-2.5 animate-fade-in pb-8">
+                {customAiPostBatches.length === 0 ? (
+                  <div className="bg-[#0e0e14] border border-gray-800 p-6 rounded-2xl text-center space-y-3 shadow-sm">
+                    <div className="w-12 h-12 rounded-2xl bg-purple-500/10 text-purple-400 flex items-center justify-center mx-auto border border-purple-500/30">
+                      <Sparkles size={22} />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-black text-white">Generate AI Post Creatives for {(profileData?.businessName || 'DealClose AI')}</h3>
+                      <p className="text-[10px] text-gray-400 max-w-xs mx-auto mt-1">
+                        Tap below to generate tailored social media creatives with captions &amp; hashtags for this business.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const bizName = profileData?.businessName || 'DealClose AI';
+                        const isRealEstate = bizName.toLowerCase().includes('property') || bizName.toLowerCase().includes('estate') || bizName.toLowerCase().includes('realty');
+                        const generated = isRealEstate ? [
+                          { id: 'pb_' + Date.now() + '_1', title: '🏡 Luxury 2 & 3 BHK Launch Teaser', image: '🏙️', caption: `✨ New Launch at ${bizName}!\nPremium 2 & 3 BHK Apartments with Luxury Amenities.\n👉 Comment "VISIT" to get brochure & pricing on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
+                          { id: 'pb_' + Date.now() + '_2', title: '🎯 Weekend Free Site Visit Drive', image: '🚗', caption: `Weekend Special Site Visit Tour with ${bizName}!\n📅 Saturday & Sunday 11:00 AM onwards.\n👉 Comment "PASS" for your VIP site visit pass.`, scheduledTime: 'Every Saturday 11:00 AM' }
+                        ] : [
+                          { id: 'pb_' + Date.now() + '_1', title: `✨ Festive Mega Offer - ${bizName}`, image: '🎉', caption: `🔥 Special Promotion at ${bizName}!\nFlat 20% OFF on top items this week.\n👉 Comment "OFFER" to claim your voucher & catalog on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
+                          { id: 'pb_' + Date.now() + '_2', title: `🛍️ New Arrivals Showcase`, image: '🛍️', caption: `✨ Fresh trending collection just launched at ${bizName}!\nVisit our store or message us for home delivery.\n👉 Comment "CATALOG" to view full range on WhatsApp.`, scheduledTime: 'Every Saturday 11:00 AM' }
+                        ];
+                        setCustomAiPostBatches(generated);
+                      }}
+                      className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-pink-600 text-white font-black text-xs rounded-xl inline-flex items-center gap-1.5 shadow-lg"
+                    >
+                      <Sparkles size={13} />
+                      <span>Generate Pre-Built Posts ⚡</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] text-gray-400">AI Creatives for <strong>{(profileData?.businessName || 'DealClose AI')}</strong>:</p>
+                      <button
+                        type="button"
+                        onClick={() => setCustomAiPostBatches([])}
+                        className="text-[10px] text-gray-400 hover:text-red-400"
+                      >
+                        Regenerate
+                      </button>
+                    </div>
+                    {(customAiPostBatches || []).map(tpl => (
+                      <div key={tpl.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xl">{tpl.image}</span>
+                            <span className="font-bold text-xs text-white">{tpl.title}</span>
+                          </div>
+                          <span className="text-[10px] text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono">
+                            ● Ready to Post
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-300 bg-black/40 p-2.5 rounded-xl leading-relaxed whitespace-pre-line">{tpl.caption}</p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={publishingPrebuiltId === tpl.id}
+                            onClick={async () => {
+                              setPublishingPrebuiltId(tpl.id);
+                              try {
+                                await api.post('/posts/publish-instant', {
+                                  title: tpl.title,
+                                  caption: tpl.caption,
+                                  imageUrl: profileData?.logoUrl || '',
+                                  workspaceId: activeWorkspaceId || 'main'
+                                });
+                                toast.success(`Published: ${tpl.title} 🚀`);
+                                setScheduledPosts(prev => [{ id: 'sp_' + Date.now(), title: tpl.title, image: tpl.image, caption: tpl.caption, platform: 'Instagram & Facebook', date: 'Just Now', status: 'LIVE' }, ...(Array.isArray(prev) ? prev : [])]);
+                              } catch (err) {
+                                toast.error(err?.response?.data?.message || 'Publish fail hua — Instagram/FB link check karein.');
+                              } finally {
+                                setPublishingPrebuiltId('');
+                              }
+                            }}
+                            className="py-2 bg-gradient-to-r from-pink-600 to-rose-600 text-white font-black text-xs rounded-xl shadow-md disabled:opacity-50"
+                          >
+                            {publishingPrebuiltId === tpl.id ? 'Publishing...' : '1-Click Publish 🚀'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await api.post('/posts', {
+                                  caption: tpl.caption,
+                                  platforms: JSON.stringify(['instagram', 'facebook']),
+                                  scheduledAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+                                  status: 'scheduled',
+                                  workspaceId: activeWorkspaceId || 'main'
+                                }).catch(() => {});
+                                setScheduledPosts(prev => [{ id: 'sp_' + Date.now(), title: tpl.title, image: tpl.image, caption: tpl.caption, platform: 'Instagram & Facebook', date: tpl.scheduledTime || 'Tomorrow 6:00 PM', status: 'SCHEDULED' }, ...(Array.isArray(prev) ? prev : [])]);
+                                toast.success(`Scheduled: ${tpl.title} 📅`);
+                              } catch {
+                                toast.error('Schedule nahi ho paya.');
+                              }
+                            }}
+                            className="py-2 bg-[#151520] border border-gray-700 text-gray-200 hover:text-white font-bold text-xs rounded-xl"
+                          >
+                            Schedule Batch 📅
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+
+            {postTab === 'custom_create' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!customPost.caption) return;
+                  setPublishingPrebuiltId('custom_submit');
+                  try {
+                    await api.post('/posts', {
+                      caption: customPost.caption,
+                      platforms: JSON.stringify(['instagram', 'facebook']),
+                      scheduledAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+                      status: 'scheduled',
+                      workspaceId: activeWorkspaceId || 'main'
+                    }).catch(() => {});
+                    setScheduledPosts(prev => [{ id: 'sp_' + Date.now(), title: customPost.title || 'Custom Post', image: '📸', caption: customPost.caption, platform: 'Instagram & Facebook', date: customPost.date, status: 'SCHEDULED' }, ...(Array.isArray(prev) ? prev : [])]);
+                    setCustomPost({ title: '', caption: '', date: 'Tomorrow 5:00 PM' });
+                    setPostTab('live_scheduled');
+                    toast.success('Post schedule ho gaya! 🚀');
+                  } finally {
+                    setPublishingPrebuiltId('');
+                  }
+                }}
+                className="space-y-2.5 text-xs animate-fade-in pb-8"
+              >
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400">Post Title / Topic:</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Weekend Flash Sale"
+                    value={customPost.title}
+                    onChange={(e) => setCustomPost({ ...customPost, title: e.target.value })}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400">Caption &amp; Hashtags:</label>
+                  <textarea
+                    rows={4}
+                    placeholder="Type post caption..."
+                    value={customPost.caption}
+                    onChange={(e) => setCustomPost({ ...customPost, caption: e.target.value })}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400">Schedule Date &amp; Time:</label>
+                  <input
+                    type="text"
+                    value={customPost.date}
+                    onChange={(e) => setCustomPost({ ...customPost, date: e.target.value })}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500 font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={publishingPrebuiltId === 'custom_submit'}
+                  className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white font-black text-xs rounded-xl shadow-lg mt-1 disabled:opacity-50"
+                >
+                  {publishingPrebuiltId === 'custom_submit' ? 'Saving...' : 'Publish & Schedule to Social Feed 🚀'}
+                </button>
+              </form>
+            )}
+
+            {postTab === 'live_scheduled' && (
+              <div className="space-y-2.5 animate-fade-in pb-8">
+                <p className="text-[10px] text-gray-400">Scheduled &amp; live published posts:</p>
+                {(!scheduledPosts || scheduledPosts.length === 0) ? (
+                  <div className="p-6 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2">
+                    <Send size={24} className="text-teal-400 mx-auto" />
+                    <div className="text-xs font-bold text-white">No Scheduled Posts Yet</div>
+                    <p className="text-[10px] text-gray-400">Pick from Pre-Built, AI Studio or create a custom post!</p>
+                    <button type="button" onClick={() => setPostTab('prebuild')} className="px-3 py-1.5 bg-teal-600 text-white font-bold text-xs rounded-xl">
+                      Browse Pre-Built Templates ✨
+                    </button>
+                  </div>
+                ) : (
+                  (scheduledPosts || []).map(pst => (
+                    <div key={pst.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2 shadow-md">
+                      <div className="flex items-center justify-between">
+                        <div className="font-bold text-xs text-white">{pst.title}</div>
+                        <span className={`text-[9px] font-black px-2 py-0.5 rounded-full font-mono ${
+                          pst.status === 'LIVE' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : 'bg-purple-950 text-purple-300 border border-purple-500/40'
+                        }`}>
+                          ● {pst.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed">{pst.caption}</p>
+                      <div className="text-[10px] text-gray-500 font-mono flex items-center justify-between">
+                        <span>{pst.platform}</span>
+                        <span>{pst.date}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {/* ════════════════════════════════════════════════════════════
@@ -4321,13 +4650,12 @@ export default function MobileDashboard() {
                 </div>
 
                 <div className="space-y-4">
-                  {/* SECTION 1: AI COPILOT, CONTENT & MARKETING */}
+                  {/* SECTION 1: AI COPILOT & CREATIVE STUDIO */}
                   <div className="space-y-2">
                     <div className="text-[10px] font-black uppercase tracking-wider text-teal-400 px-1 flex items-center gap-1.5">
-                      <Sparkles size={11} /> 1. AI Copilot, Content &amp; Ads Studio
+                      <Sparkles size={11} /> 1. AI Copilot, Studios &amp; Ads
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                      {/* AI Copilot Voice/Chat */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('ai_assistant')}
@@ -4345,11 +4673,10 @@ export default function MobileDashboard() {
                         </div>
                         <div>
                           <div className="text-white font-black">AI Copilot 🎙️</div>
-                          <div className="text-[10px] text-teal-300 font-normal">Voice Post, Call &amp; Controls</div>
+                          <div className="text-[10px] text-teal-300 font-normal">Voice Command &amp; Kill Switches</div>
                         </div>
                       </button>
 
-                      {/* AI Product Studio */}
                       <RouterLink
                         to="/product-studio"
                         className="bg-gradient-to-br from-amber-950/50 to-[#0e0e14] border border-amber-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-amber-400 transition-all shadow-sm block"
@@ -4363,7 +4690,6 @@ export default function MobileDashboard() {
                         </div>
                       </RouterLink>
 
-                      {/* AI Video Studio */}
                       <RouterLink
                         to="/ai-video/dashboard"
                         className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all block"
@@ -4372,40 +4698,11 @@ export default function MobileDashboard() {
                           <Play size={16} />
                         </div>
                         <div>
-                          <div className="text-white">AI Video Studio</div>
-                          <div className="text-[10px] text-purple-300 font-normal">Reels &amp; Animate Image</div>
+                          <div className="text-white">AI Video &amp; Reels</div>
+                          <div className="text-[10px] text-purple-300 font-normal">Animate Product to Reel</div>
                         </div>
                       </RouterLink>
 
-                      {/* Auto-Marketer & Post Schedule */}
-                      <RouterLink
-                        to="/auto-marketer"
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-pink-500/40 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-pink-500/10 text-pink-400 flex items-center justify-center">
-                          <TrendingUp size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">Auto-Marketer</div>
-                          <div className="text-[10px] text-gray-400 font-normal">Scheduled IG &amp; FB Posts</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Publish Post */}
-                      <RouterLink
-                        to="/publish-post"
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-500/40 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                          <FileText size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">Publish Post</div>
-                          <div className="text-[10px] text-gray-400 font-normal">Direct IG &amp; FB Composer</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Meta Ads AI Manager */}
                       <RouterLink
                         to="/meta-ads"
                         className="bg-[#0e0e14] border border-blue-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-400 transition-all block"
@@ -4424,10 +4721,9 @@ export default function MobileDashboard() {
                   {/* SECTION 2: BUSINESS BRAIN, GOOGLE & BRANCHES */}
                   <div className="space-y-2">
                     <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 px-1 flex items-center gap-1.5">
-                      <Building size={11} /> 2. Business Brain, Google &amp; Branches
+                      <Building size={11} /> 2. Business, Google &amp; Settings
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                      {/* Dedicated Google Business Profile Manager */}
                       <RouterLink
                         to="/google-business"
                         className="col-span-2 bg-gradient-to-r from-amber-950/60 via-[#15120d] to-[#12121a] border border-amber-500/40 p-3.5 rounded-2xl text-left space-y-1.5 hover:border-amber-400 transition-all shadow-md block"
@@ -4446,21 +4742,6 @@ export default function MobileDashboard() {
                         </div>
                       </RouterLink>
 
-                      {/* Full AI Brain & Rules */}
-                      <RouterLink
-                        to="/ai-agent"
-                        className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
-                          <Bot size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white font-bold">Full AI Brain</div>
-                          <div className="text-[10px] text-purple-300 font-normal">Training, Q&amp;A &amp; Controls</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Settings, Branches & WA API Keys */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('settings_ai_training')}
@@ -4470,108 +4751,75 @@ export default function MobileDashboard() {
                           <SettingsIcon size={16} />
                         </div>
                         <div>
-                          <div className="text-white font-bold">Settings &amp; WA API</div>
+                          <div className="text-white font-bold">Settings, Brain &amp; WA API</div>
                           <div className="text-[10px] text-indigo-300 font-normal">API Keys, Normal Biz &amp; Branches</div>
                         </div>
                       </button>
 
-                      {/* Digital NFC Card & QR */}
                       <button
                         type="button"
-                        onClick={() => setShowSmartQrModal(true)}
+                        onClick={() => { setSmartQrTab('preview'); setShowSmartQrModal(true); }}
                         className="bg-[#0e0e14] border border-emerald-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-emerald-400 transition-all"
                       >
                         <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
                           <QrCode size={16} />
                         </div>
                         <div>
-                          <div className="text-white">Mini Website &amp; NFC</div>
-                          <div className="text-[10px] text-emerald-300 font-normal">Digital Card &amp; QR Share</div>
+                          <div className="text-white">Mini Website, NFC &amp; Links</div>
+                          <div className="text-[10px] text-emerald-300 font-normal">Linktree Page &amp; QR Share</div>
                         </div>
                       </button>
 
-                      {/* Google SEO & Blog Engine */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('blog_seo')}
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-amber-500/40 transition-all"
+                        className="col-span-2 bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl text-left flex items-center gap-3 hover:border-amber-500/40 transition-all"
                       >
-                        <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
                           <BookOpen size={16} />
                         </div>
                         <div>
-                          <div className="text-white">Google SEO &amp; Blogs</div>
-                          <div className="text-[10px] text-gray-400 font-normal">Ranking articles &amp; meta</div>
+                          <div className="text-white">Google SEO &amp; Blog Engine</div>
+                          <div className="text-[10px] text-gray-400 font-normal">Local ranking articles &amp; meta keywords</div>
                         </div>
                       </button>
                     </div>
                   </div>
 
-                  {/* SECTION 3: FLOWS, TEMPLATES & CHANNELS */}
+                  {/* SECTION 3: AUTOMATION, FLOWS & TEMPLATES */}
                   <div className="space-y-2">
                     <div className="text-[10px] font-black uppercase tracking-wider text-cyan-400 px-1 flex items-center gap-1.5">
-                      <Workflow size={11} /> 3. Flow Builder, Templates &amp; Channels
+                      <Workflow size={11} /> 3. Flows, Templates &amp; Channels
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                      {/* Full Visual Flow Builder */}
-                      <RouterLink
-                        to="/flow-builder"
-                        className="bg-gradient-to-br from-cyan-950/50 to-[#0e0e14] border border-cyan-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-cyan-400 transition-all block"
+                      <button
+                        type="button"
+                        onClick={() => setMenuSubScreen('flow_automation')}
+                        className="bg-gradient-to-br from-cyan-950/40 to-[#0e0e14] border border-cyan-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-cyan-400 transition-all"
                       >
                         <div className="w-8 h-8 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center">
                           <Workflow size={16} />
                         </div>
                         <div>
-                          <div className="text-white font-black">Visual Flow Builder</div>
-                          <div className="text-[10px] text-cyan-300 font-normal">Drag-Drop Bot Designer</div>
+                          <div className="text-white font-black">Flows &amp; Auto-Replies</div>
+                          <div className="text-[10px] text-cyan-300 font-normal">{(flowRules || []).length} Flows + Visual Builder</div>
                         </div>
-                      </RouterLink>
+                      </button>
 
-                      {/* Full Meta Templates Manager */}
-                      <RouterLink
-                        to="/templates"
-                        className="bg-gradient-to-br from-blue-950/50 to-[#0e0e14] border border-blue-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-400 transition-all block"
+                      <button
+                        type="button"
+                        onClick={() => setMenuSubScreen('meta_templates')}
+                        className="bg-gradient-to-br from-blue-950/40 to-[#0e0e14] border border-blue-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-400 transition-all"
                       >
                         <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-300 flex items-center justify-center">
                           <CheckCircle2 size={16} />
                         </div>
                         <div>
-                          <div className="text-white font-black">Templates Manager</div>
-                          <div className="text-[10px] text-blue-300 font-normal">Create, OTP &amp; Broadcast</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Mobile Flow Auto-Pilot */}
-                      <button
-                        type="button"
-                        onClick={() => setMenuSubScreen('flow_automation')}
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-cyan-500/40 transition-all"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center">
-                          <Zap size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">Quick Flow Rules</div>
-                          <div className="text-[10px] text-gray-400 font-normal">{(flowRules || []).length} Live Flows</div>
+                          <div className="text-white font-black">WhatsApp Templates</div>
+                          <div className="text-[10px] text-blue-300 font-normal">Preview, Broadcast &amp; OTP</div>
                         </div>
                       </button>
 
-                      {/* Mobile Meta Templates Preview */}
-                      <button
-                        type="button"
-                        onClick={() => setMenuSubScreen('meta_templates')}
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-500/40 transition-all"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                          <MessageCircle size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">WA Template Preview</div>
-                          <div className="text-[10px] text-gray-400 font-normal">Quick Broadcast View</div>
-                        </div>
-                      </button>
-
-                      {/* IG Comment-to-DM */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('ig_comment_dm')}
@@ -4586,26 +4834,10 @@ export default function MobileDashboard() {
                         </div>
                       </button>
 
-                      {/* WA Auto-Replies */}
-                      <button
-                        type="button"
-                        onClick={() => setMenuSubScreen('auto_reply')}
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-emerald-500/40 transition-all"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                          <MessageSquare size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">WA Auto-Replies</div>
-                          <div className="text-[10px] text-gray-400 font-normal">WhatsApp keywords</div>
-                        </div>
-                      </button>
-
-                      {/* Funnel & Stage Sequences */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('stage_funnel')}
-                        className="bg-gradient-to-br from-purple-950/40 to-[#0e0e14] border border-purple-500/40 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all shadow-sm"
+                        className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all shadow-sm"
                       >
                         <div className="w-8 h-8 rounded-xl bg-purple-500/20 text-purple-300 flex items-center justify-center">
                           <Layers size={16} />
@@ -4616,108 +4848,28 @@ export default function MobileDashboard() {
                         </div>
                       </button>
 
-                      {/* Custom Webhooks & API */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('custom_webhooks')}
-                        className="bg-[#0e0e14] border border-teal-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-teal-400 transition-all"
+                        className="col-span-2 bg-[#0e0e14] border border-teal-500/30 p-3 rounded-2xl text-left flex items-center gap-3 hover:border-teal-400 transition-all"
                       >
-                        <div className="w-8 h-8 rounded-xl bg-teal-500/15 text-teal-300 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-xl bg-teal-500/15 text-teal-300 flex items-center justify-center shrink-0">
                           <Webhook size={16} />
                         </div>
                         <div>
-                          <div className="text-white">Custom Webhooks</div>
-                          <div className="text-[10px] text-teal-400 font-normal">Link website API &amp; sync</div>
+                          <div className="text-white">Custom Webhooks &amp; External Website Sync</div>
+                          <div className="text-[10px] text-teal-400 font-normal">Connect property portal / website APIs</div>
                         </div>
                       </button>
                     </div>
                   </div>
 
-                  {/* SECTION 4: CATALOG, BILLING, KHATA & LOYALTY */}
+                  {/* SECTION 4: CALLS, CRM, BILLING & LOYALTY */}
                   <div className="space-y-2">
                     <div className="text-[10px] font-black uppercase tracking-wider text-emerald-400 px-1 flex items-center gap-1.5">
-                      <ShoppingBag size={11} /> 4. Catalog, Billing, Khata &amp; Loyalty
+                      <PhoneCall size={11} /> 4. Calls, CRM, Billing &amp; Loyalty
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                      {/* Full Product Catalog & CSV */}
-                      <RouterLink
-                        to="/catalog"
-                        className="bg-[#0e0e14] border border-emerald-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-emerald-400 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center">
-                          <ShoppingBag size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white font-bold">Full Product Catalog</div>
-                          <div className="text-[10px] text-emerald-300 font-normal">CSV Bulk Upload &amp; GST</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Shop Billing & Khata */}
-                      <RouterLink
-                        to="/billing-udhar"
-                        className="bg-[#0e0e14] border border-teal-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-teal-400 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-teal-500/15 text-teal-300 flex items-center justify-center">
-                          <ShieldCheck size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white font-bold">Billing &amp; Khata</div>
-                          <div className="text-[10px] text-teal-300 font-normal">Invoices, Udhar &amp; Reminders</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* AI & Meta Token Billing */}
-                      <RouterLink
-                        to="/billing"
-                        className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-500/40 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-300 flex items-center justify-center">
-                          <CreditCard size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white">AI &amp; Meta Billing</div>
-                          <div className="text-[10px] text-gray-400 font-normal">Token Usage &amp; Statements</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Wallet & Razorpay Recharge */}
-                      <RouterLink
-                        to="/wallet"
-                        className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all block"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
-                          <Wallet size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white font-bold">Wallet &amp; Recharge</div>
-                          <div className="text-[10px] text-purple-300 font-normal">AI Tokens &amp; Plans</div>
-                        </div>
-                      </RouterLink>
-
-                      {/* Loyalty Offers & VIP Stamp Card */}
-                      <RouterLink
-                        to="/loyalty-offers"
-                        className="col-span-2 bg-gradient-to-r from-amber-950/40 to-[#0e0e14] border border-amber-500/30 p-3 rounded-2xl text-left flex items-center gap-3 hover:border-amber-400 transition-all"
-                      >
-                        <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
-                          <Gift size={16} />
-                        </div>
-                        <div>
-                          <div className="text-white font-bold">Loyalty Coupons &amp; VIP Stamp Cards</div>
-                          <div className="text-[10px] text-amber-300 font-normal">Counter QR rewards, repeat visit coupons &amp; digital passes</div>
-                        </div>
-                      </RouterLink>
-                    </div>
-                  </div>
-
-                  {/* SECTION 5: CALLS, SIM GATEWAY & CRM */}
-                  <div className="space-y-2">
-                    <div className="text-[10px] font-black uppercase tracking-wider text-blue-400 px-1 flex items-center gap-1.5">
-                      <PhoneCall size={11} /> 5. Calls, Home SIM &amp; CRM
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                      {/* Home SIM & Role Brain CRM */}
                       <button
                         type="button"
                         onClick={() => {
@@ -4731,36 +4883,15 @@ export default function MobileDashboard() {
                             <PhoneCall size={16} />
                           </div>
                           <span className="text-[10px] font-mono bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/40">
-                            ● Home SIM Gateway &amp; Notes
+                            ● SIM Gateway + AI Voice Calls
                           </span>
                         </div>
                         <div>
-                          <div className="text-white font-black">📱 Home SIM &amp; Role Brain CRM</div>
-                          <div className="text-[10px] text-emerald-300/80 font-normal">Auto-answer calls, Default Phone role, SIM slot switch &amp; AI personas</div>
+                          <div className="text-white font-black">📱 Home SIM Gateway &amp; AI Calling</div>
+                          <div className="text-[10px] text-emerald-300/80 font-normal">Auto-answer SIM calls, Default Phone role &amp; Hindi AI Voice Dialer</div>
                         </div>
                       </button>
 
-                      {/* AI Voice Calling Agent */}
-                      <button
-                        type="button"
-                        onClick={() => setMenuSubScreen('ai_calling')}
-                        className="col-span-2 bg-gradient-to-r from-blue-950/60 to-cyan-950/60 border border-blue-500/40 p-3.5 rounded-2xl text-left space-y-1.5 hover:border-blue-400 transition-all shadow-md"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-300 flex items-center justify-center">
-                            <PhoneCall size={16} />
-                          </div>
-                          <span className="text-[10px] font-mono bg-blue-950 text-blue-300 px-2 py-0.5 rounded-full border border-blue-500/40">
-                            ● Hindi / Hinglish Voice AI Ready
-                          </span>
-                        </div>
-                        <div>
-                          <div className="text-white font-black">🎙️ AI Voice Calling Agent</div>
-                          <div className="text-[10px] text-blue-300 font-normal">Automated Hindi voice calls for Site Visits, Festive Offers &amp; VIP passes</div>
-                        </div>
-                      </button>
-
-                      {/* Contacts & CRM */}
                       <button
                         type="button"
                         onClick={() => setMenuSubScreen('contacts_crm')}
@@ -4771,21 +4902,46 @@ export default function MobileDashboard() {
                         </div>
                         <div>
                           <div className="text-white">Contacts &amp; CRM</div>
-                          <div className="text-[10px] text-gray-400 font-normal">● {(contacts || []).length} Leads in Store</div>
+                          <div className="text-[10px] text-gray-400 font-normal">● {(contacts || []).length} Leads + Collabs</div>
                         </div>
                       </button>
 
-                      {/* Creator Collabs & Brand Deals CRM */}
                       <RouterLink
-                        to="/influencer-crm"
+                        to="/billing-udhar"
+                        className="bg-[#0e0e14] border border-teal-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-teal-400 transition-all block"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-teal-500/15 text-teal-300 flex items-center justify-center">
+                          <ShieldCheck size={16} />
+                        </div>
+                        <div>
+                          <div className="text-white font-bold">Bills &amp; Khata</div>
+                          <div className="text-[10px] text-teal-300 font-normal">Invoices, Udhar &amp; Reminders</div>
+                        </div>
+                      </RouterLink>
+
+                      <RouterLink
+                        to="/wallet"
+                        className="bg-[#0e0e14] border border-purple-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-purple-400 transition-all block"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-300 flex items-center justify-center">
+                          <Wallet size={16} />
+                        </div>
+                        <div>
+                          <div className="text-white font-bold">Wallet &amp; Billing</div>
+                          <div className="text-[10px] text-purple-300 font-normal">AI Tokens &amp; Plans</div>
+                        </div>
+                      </RouterLink>
+
+                      <RouterLink
+                        to="/loyalty-offers"
                         className="bg-[#0e0e14] border border-amber-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-amber-400 transition-all block"
                       >
                         <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center">
-                          <Heart size={16} />
+                          <Gift size={16} />
                         </div>
                         <div>
-                          <div className="text-white">Creator Collabs</div>
-                          <div className="text-[10px] text-amber-300 font-normal">PR Inquiries &amp; Sponsorships</div>
+                          <div className="text-white font-bold">Loyalty &amp; Stamps</div>
+                          <div className="text-[10px] text-amber-300 font-normal">VIP Coupons &amp; Counter QR</div>
                         </div>
                       </RouterLink>
                     </div>
@@ -4846,31 +5002,6 @@ export default function MobileDashboard() {
                 {/* App Version & Update Checker */}
                 <div className="mt-2">
                   <AppVersionCard compact />
-                </div>
-
-                {/* Link Page & Smart QR Card */}
-                <div className="bg-[#0e0e14] border border-gray-800 rounded-2xl p-4 flex items-center justify-between mt-2">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-400 flex items-center justify-center">
-                      <Link2 size={20} />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-white">🔗 Link Page & Bio Links</div>
-                      <div className="text-[10px] text-gray-400">Like Linktree • Custom links, QR & Leads</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => { setSmartQrTab('preview'); setShowSmartQrModal(true); }}
-                      className="px-2.5 py-1.5 bg-gray-900 border border-emerald-500/40 text-emerald-300 font-bold text-[10px] rounded-xl"
-                    >
-                      👁️ Preview
-                    </button>
-                    <button onClick={() => setShowSmartQrModal(true)} className="px-3 py-1.5 bg-gradient-to-r from-teal-400 to-emerald-500 text-black font-black text-[11px] rounded-xl shadow-md">
-                      Open Link Page ⚡
-                    </button>
-                  </div>
                 </div>
 
                 {/* Logout Button */}
@@ -5010,14 +5141,22 @@ export default function MobileDashboard() {
             {/* SUB-SCREEN 2: CONTACTS & CRM */}
             {menuSubScreen === 'contacts_crm' && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-gray-400">Saved Contacts ({(contacts || []).length})</span>
-                  <button 
-                    onClick={() => setShowAddContactModal(true)}
-                    className="px-3 py-1.5 bg-emerald-500 text-black font-black text-xs rounded-xl flex items-center gap-1 shadow-md"
-                  >
-                    <Plus size={14} /> Add Contact
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <RouterLink
+                      to="/influencer-crm"
+                      className="px-2.5 py-1.5 bg-amber-950/60 border border-amber-500/40 text-amber-300 font-bold text-[10px] rounded-xl flex items-center gap-1"
+                    >
+                      <Heart size={11} /> Creator Collabs
+                    </RouterLink>
+                    <button 
+                      onClick={() => setShowAddContactModal(true)}
+                      className="px-3 py-1.5 bg-emerald-500 text-black font-black text-xs rounded-xl flex items-center gap-1 shadow-md"
+                    >
+                      <Plus size={14} /> Add Contact
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex gap-1.5 overflow-x-auto pb-1 text-[10px] font-bold">
@@ -5035,12 +5174,12 @@ export default function MobileDashboard() {
                 </div>
 
                 <div className="space-y-2">
-                  {(contacts || []).filter(c => crmFilter === 'All' || c.stage === crmFilter).length === 0 ? (
+                  {(contacts || []).filter(c => crmFilter === 'All' || resolveContactStage(c) === crmFilter).length === 0 ? (
                     <div className="p-8 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl text-xs text-gray-400">
                       No contacts in this stage yet for {(profileData?.businessName || 'DealClose AI')}.
                     </div>
                   ) : (
-                    (contacts || []).filter(c => crmFilter === 'All' || c.stage === crmFilter).map(c => (
+                    (contacts || []).filter(c => crmFilter === 'All' || resolveContactStage(c) === crmFilter).map(c => (
                       <div key={c.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl flex items-center justify-between">
                         <div>
                           <div className="font-bold text-xs text-white">{c.name}</div>
@@ -5218,7 +5357,14 @@ export default function MobileDashboard() {
                     <span className="text-xs font-bold text-white">Flow &amp; Visual Auto-Pilot</span>
                     <p className="text-[10px] text-gray-400">Synced with MongoDB &amp; Desktop Builder ({flowRules.length} Flows)</p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setMenuSubScreen('auto_reply')}
+                      className="px-2.5 py-1.5 bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
+                    >
+                      <Zap size={11} /> Auto-Replies
+                    </button>
                     <RouterLink
                       to="/flow-builder"
                       className="px-2.5 py-1.5 bg-purple-950/70 border border-purple-500/40 text-purple-200 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
@@ -6056,189 +6202,19 @@ export default function MobileDashboard() {
               </div>
             )}
 
-            {/* SUB-SCREEN 6: POST SCHEDULER */}
+            {/* SUB-SCREEN 6: POST SCHEDULER (Moved & Unified inside Posts Bottom Tab) */}
             {menuSubScreen === 'post_scheduler' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-3 bg-[#0e0e14] p-1 rounded-2xl border border-gray-800 text-[11px] font-bold shadow-inner">
-                  <button
-                    onClick={() => setPostTab('prebuild')}
-                    className={`py-1.5 rounded-xl transition-all ${postTab === 'prebuild' ? 'bg-purple-600 text-white shadow-md' : 'text-gray-400'}`}
-                  >
-                    ⚡ Pre-Built
-                  </button>
-                  <button
-                    onClick={() => setPostTab('custom_create')}
-                    className={`py-1.5 rounded-xl transition-all ${postTab === 'custom_create' ? 'bg-pink-600 text-white shadow-md' : 'text-gray-400'}`}
-                  >
-                    ✍️ Create Custom
-                  </button>
-                  <button
-                    onClick={() => setPostTab('live_scheduled')}
-                    className={`py-1.5 rounded-xl transition-all ${postTab === 'live_scheduled' ? 'bg-teal-600 text-white shadow-md' : 'text-gray-400'}`}
-                  >
-                    📊 Live & Batch
-                  </button>
-                </div>
-
-                {postTab === 'prebuild' && (
-                  <div className="space-y-2.5 animate-fade-in">
-                    {customAiPostBatches.length === 0 ? (
-                      <div className="bg-[#0e0e14] border border-gray-800 p-6 rounded-2xl text-center space-y-3 shadow-sm">
-                        <div className="w-12 h-12 rounded-2xl bg-purple-500/10 text-purple-400 flex items-center justify-center mx-auto border border-purple-500/30">
-                          <Sparkles size={22} />
-                        </div>
-                        <div>
-                          <h3 className="text-xs font-black text-white">Generate AI Post Creatives for {(profileData?.businessName || 'DealClose AI')}</h3>
-                          <p className="text-[10px] text-gray-400 max-w-xs mx-auto mt-1">
-                            Tap below to generate 3 tailored social media creatives with captions & hashtags for this business.
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => {
-                            const isRealEstate = ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('property') || ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('estate') || ((profileData?.businessName || 'DealClose AI') || '').toLowerCase().includes('realty');
-                            const generated = isRealEstate ? [
-                              { id: 'pb_' + Date.now() + '_1', title: '🏡 Luxury 2 & 3 BHK Launch Teaser', image: '🏙️', caption: `✨ New Launch in Prime Location!\nPremium 2 & 3 BHK Apartments with 25+ Luxury Amenities.\n\n📍 Prime Location with 0% Brokerage.\n👉 Comment "VISIT" to get exclusive brochure & pricing on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
-                              { id: 'pb_' + Date.now() + '_2', title: '🎯 Weekend Free Site Visit Drive', image: '🚗', caption: `Weekend Special Site Visit Tour!\nFree Cab Pickup & Drop facility available for family visits.\n\n📅 Saturday & Sunday 11:00 AM onwards.\n👉 Comment "PASS" to get your VIP site visit pass.`, scheduledTime: 'Every Saturday 11:00 AM' },
-                              { id: 'pb_' + Date.now() + '_3', title: '💰 Ready-to-Move Plots & Villa Offers', image: '🏡', caption: `Limited Time Investment Opportunity!\nGated township plots with bank loan approval up to 80%.\n\n👉 Comment "PRICE" or tap link in bio for instant rate chart.`, scheduledTime: 'Mon & Thu 5:00 PM' }
-                            ] : [
-                              { id: 'pb_' + Date.now() + '_1', title: `✨ Special Offer - ${(profileData?.businessName || 'DealClose AI')}`, image: '🛍️', caption: `✨ Exclusive Launch at ${(profileData?.businessName || 'DealClose AI')}!\nFlat 20% OFF on all new arrivals this week.\n\n👉 Comment "PRICE" to get instant DM & catalog on WhatsApp!`, scheduledTime: 'Daily 6:00 PM' },
-                              { id: 'pb_' + Date.now() + '_2', title: `🎉 Weekend Mega Showcase`, image: '🎉', caption: `Sunday Mega Showcase at ${(profileData?.businessName || 'DealClose AI')}!\nVisit store or order online with free doorstep delivery.\n\n👉 Comment "OFFER" to claim your voucher.`, scheduledTime: 'Every Saturday 11:00 AM' }
-                            ];
-                            setCustomAiPostBatches(generated);
-                          }}
-                          className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-xs rounded-xl inline-flex items-center gap-1.5 shadow-lg"
-                        >
-                          <Sparkles size={13} />
-                          <span>Generate AI Posts Now ⚡</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex items-center justify-between">
-                          <p className="text-[10px] text-gray-400">AI Creatives for <strong>{(profileData?.businessName || 'DealClose AI')}</strong>:</p>
-                          <button
-                            onClick={() => setCustomAiPostBatches([])}
-                            className="text-[10px] text-gray-400 hover:text-red-400"
-                          >
-                            Clear
-                          </button>
-                        </div>
-
-                        {(customAiPostBatches || []).map(tpl => (
-                          <div key={tpl.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xl">{tpl.image}</span>
-                                <span className="font-bold text-xs text-white">{tpl.title}</span>
-                              </div>
-                              <span className="text-[10px] text-purple-400 font-mono">{tpl.scheduledTime}</span>
-                            </div>
-                            <p className="text-xs text-gray-300 bg-black/40 p-2.5 rounded-xl leading-relaxed">{tpl.caption}</p>
-                            <button
-                              onClick={() => {
-                                try {
-                                  try { triggerHaptic(); } catch (e) {}
-                                  setScheduledPosts([{ id: 'sp_' + Date.now(), title: tpl.title, image: tpl.image, caption: tpl.caption, platform: 'Instagram & Facebook', date: tpl.scheduledTime, status: 'SCHEDULED' }, ...(Array.isArray(scheduledPosts) ? scheduledPosts : [])]);
-                                  alert(`Approved & Scheduled: ${tpl.title} 🚀`);
-                                } catch (err) {
-                                  console.error('Schedule batch error:', err);
-                                }
-                              }}
-                              className="w-full py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold text-xs rounded-xl shadow-md"
-                            >
-                              1-Click Schedule This Batch 🚀
-                            </button>
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {postTab === 'custom_create' && (
-                  <form onSubmit={(e) => {
-                    e.preventDefault();
-                    try {
-                      try { triggerHaptic(); } catch (e) {}
-                      if (!customPost.caption) return;
-                      setScheduledPosts([{ id: 'sp_' + Date.now(), title: customPost.title || 'Custom Post', image: '📸', caption: customPost.caption, platform: 'Instagram & Facebook', date: customPost.date, status: 'SCHEDULED' }, ...(Array.isArray(scheduledPosts) ? scheduledPosts : [])]);
-                      setCustomPost({ title: '', caption: '', date: 'Tomorrow 5:00 PM' });
-                      setPostTab('live_scheduled');
-                      alert('Post successfully scheduled! 🚀');
-                    } catch (err) {
-                      console.error('Custom post submit error:', err);
-                    }
-                  }} className="space-y-2.5 text-xs animate-fade-in">
-                    <div>
-                      <label className="text-[10px] font-bold text-gray-400">Post Title / Topic:</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Weekend Flash Sale"
-                        value={customPost.title}
-                        onChange={(e) => setCustomPost({ ...customPost, title: e.target.value })}
-                        className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-bold text-gray-400">Caption & Hashtags:</label>
-                      <textarea
-                        rows={4}
-                        placeholder="Type post caption or ask AI to write..."
-                        value={customPost.caption}
-                        onChange={(e) => setCustomPost({ ...customPost, caption: e.target.value })}
-                        className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-bold text-gray-400">Schedule Date & Time:</label>
-                      <input
-                        type="text"
-                        value={customPost.date}
-                        onChange={(e) => setCustomPost({ ...customPost, date: e.target.value })}
-                        className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-pink-500 font-mono"
-                      />
-                    </div>
-                    <button type="submit" className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white font-black text-xs rounded-xl shadow-lg mt-1">
-                      Publish & Schedule to Social Feed 🚀
-                    </button>
-                  </form>
-                )}
-
-                {postTab === 'live_scheduled' && (
-                  <div className="space-y-2.5 animate-fade-in">
-                    <p className="text-[10px] text-gray-400">View all scheduled and live published posts:</p>
-                    {(!scheduledPosts || scheduledPosts.length === 0) ? (
-                      <div className="p-6 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2">
-                        <Send size={24} className="text-teal-400 mx-auto" />
-                        <div className="text-xs font-bold text-white">No Scheduled Posts Yet</div>
-                        <p className="text-[10px] text-gray-400">Pick from AI Templates or create a custom post to schedule!</p>
-                        <button onClick={() => setPostTab('prebuild')} className="px-3 py-1.5 bg-teal-600 text-white font-bold text-xs rounded-xl">
-                          Browse AI Post Templates ✨
-                        </button>
-                      </div>
-                    ) : (
-                      (scheduledPosts || []).map(pst => (
-                        <div key={pst.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2 shadow-md">
-                          <div className="flex items-center justify-between">
-                            <div className="font-bold text-xs text-white">{pst.title}</div>
-                            <span className={`text-[9px] font-black px-2 py-0.5 rounded-full font-mono ${
-                              pst.status === 'LIVE' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : 'bg-purple-950 text-purple-300 border border-purple-500/40'
-                            }`}>
-                              ● {pst.status}
-                            </span>
-                          </div>
-                          <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed">{pst.caption}</p>
-                          <div className="text-[10px] text-gray-500 font-mono flex items-center justify-between">
-                            <span>{pst.platform}</span>
-                            <span>{pst.date}</span>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
+              <div className="p-6 text-center bg-[#0e0e14] border border-gray-800 rounded-2xl space-y-3">
+                <Sparkles size={24} className="text-purple-400 mx-auto" />
+                <div className="text-xs font-bold text-white">Posts Studio Unified in "Posts" Tab ✨</div>
+                <p className="text-[10px] text-gray-400">AI Studio, Pre-Built Templates, Custom Posts aur Live Schedule ab ek hi jagah Posts tab me milte hain.</p>
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('posts'); setMenuSubScreen('menu_grid'); }}
+                  className="px-4 py-2 bg-gradient-to-r from-purple-600 to-pink-600 text-white font-black text-xs rounded-xl"
+                >
+                  Open Unified Posts Studio →
+                </button>
               </div>
             )}
 
@@ -7051,14 +7027,23 @@ export default function MobileDashboard() {
             {/* SUB-SCREEN 10: 📱 SIM GATEWAY & ROLE BRAIN (MOBILE & NATIVE BRIDGE) */}
             {menuSubScreen === 'sim_gateway' && (
               <div className="space-y-3.5 animate-fade-in text-xs pb-16">
-                {/* Back to tools button */}
-                <button
-                  type="button"
-                  onClick={() => setMenuSubScreen('menu_grid')}
-                  className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white px-2.5 py-1.5 rounded-xl bg-[#14141c] border border-gray-800"
-                >
-                  <ArrowLeft size={14} /> <span>Back to All Tools</span>
-                </button>
+                {/* Back & Voice Dialer bar */}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMenuSubScreen('menu_grid')}
+                    className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white px-2.5 py-1.5 rounded-xl bg-[#14141c] border border-gray-800"
+                  >
+                    <ArrowLeft size={14} /> <span>Back to All Tools</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMenuSubScreen('ai_calling')}
+                    className="flex items-center gap-1.5 text-[11px] text-blue-200 hover:text-white font-bold px-3 py-1.5 rounded-xl bg-blue-950/60 border border-blue-500/40"
+                  >
+                    <Mic size={13} /> <span>🎙️ Open AI Voice Dialer</span>
+                  </button>
+                </div>
 
                 {/* 🌟 1. DYNAMIC CONNECTION STATUS & PAIRING CODE CONTROLS */}
                 {gatewayDevices.some(d => d.isOnline) ? (

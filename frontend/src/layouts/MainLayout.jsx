@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'; // 🚀 FIX: Import useEffec
 import { Outlet } from 'react-router-dom';
 import { Link, useNavigate, useLocation } from 'react-router-dom'; // 🚀 FIX: Import hooks
 import { useAuth } from '../hooks/useAuth';
-import { Menu, X } from 'lucide-react';
+import { Menu, X, ArrowLeft, Smartphone } from 'lucide-react';
 import Sidebar from '../components/Sidebar'; // 🚀 NEW: Import the actual Sidebar component
 import Navbar from '../components/Navbar'; // 🚀 FIX: Import Navbar
 
@@ -21,9 +21,20 @@ export default function MainLayout() { // 🚀 NEW: MainLayout now uses the impo
       </div>
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="md:hidden flex items-center justify-between p-4 bg-[#0a0a0a] border-b border-gray-800">
-          <Link to="/dashboard" className="text-xl font-bold flex items-center gap-2">
-            <span className="text-blue-500">⚡</span> DealClose AI
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/mobile"
+              className="px-2.5 py-1.5 rounded-xl bg-purple-950/60 border border-purple-500/40 text-purple-200 hover:text-white text-xs font-bold flex items-center gap-1"
+              title="Back to Mobile App"
+            >
+              <ArrowLeft size={14} />
+              <Smartphone size={13} />
+              <span>App</span>
+            </Link>
+            <Link to="/dashboard" className="text-lg font-bold flex items-center gap-1.5">
+              <span className="text-blue-500">⚡</span> DealClose AI
+            </Link>
+          </div>
           <button onClick={toggleSidebar} className="text-gray-300 hover:text-white p-2">
             {isSidebarOpen ? <X size={28} /> : <Menu size={28} />}
           </button>

@@ -111,13 +111,19 @@ export async function fetchAppUpdateStatus() {
 
   if (typeof navigator === 'undefined' || navigator.onLine !== false) {
     try {
-      const apiRes = await api.get('/gateway/app-version');
+      const apiRes = await api.get('/gateway/app-version', { timeout: 5000 });
       latestApkVersion = apiRes.data?.latestVersion || '';
       apkUrl = apiRes.data?.apkUrl || apkUrl;
       releaseNotes = apiRes.data?.releaseNotes || '';
     } catch {
       try {
-        const ghRes = await fetch('https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest');
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        const ghRes = await fetch(
+          'https://api.github.com/repos/dealcloseaiin-ankush/dealclose-ai/releases/latest',
+          controller ? { signal: controller.signal } : undefined
+        );
+        if (timer) clearTimeout(timer);
         if (ghRes.ok) {
           const rel = await ghRes.json();
           latestApkVersion = String(rel.tag_name || '').replace(/^v/i, '').replace(/-release$/i, '');

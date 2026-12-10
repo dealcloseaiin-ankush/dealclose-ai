@@ -126,7 +126,13 @@ export default function AppVersionCard({ compact = false }) {
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono font-bold text-indigo-300 text-sm">
-              {status?.latestApkVersion ? `APK v${status.latestApkVersion}` : 'Checking...'}
+              {checking
+                ? 'Checking...'
+                : status?.latestApkVersion
+                  ? `APK v${status.latestApkVersion}`
+                  : info.installedApkVersion
+                    ? `APK v${info.installedApkVersion} (Synced)`
+                    : 'Tap Check Update'}
             </span>
             {status?.serverBuildId && (
               <span className="text-[10px] font-mono text-gray-400">
