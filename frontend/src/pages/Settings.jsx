@@ -292,6 +292,16 @@ export default function Settings() {
     setConfig({ ...config, workspaces: updatedWorkspaces });
   };
 
+  const moveWorkspace = (index, direction) => {
+    const targetIndex = index + direction;
+    const list = [...(config.workspaces || [])];
+    if (targetIndex < 0 || targetIndex >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(targetIndex, 0, moved);
+    setConfig({ ...config, workspaces: list });
+    setActiveWorkspace(`ws_${targetIndex}`);
+  };
+
   const getUsername = (url, prefix) => {
     if (!url) return '';
     let val = url.trim();
@@ -1403,13 +1413,25 @@ export default function Settings() {
                     <h2 className="text-2xl font-bold text-white flex items-center gap-3">
                       <Briefcase className="text-blue-500" /> {activeWs.name || 'Unnamed Branch'}
                     </h2>
-                    <button type="button" onClick={() => {
-                      if (!window.confirm(`Kya aap sach me "${activeWs.name || 'this branch'}" ko delete karna chahte hain?`)) return;
-                      removeWorkspace(wsIndex);
-                      setActiveWorkspace('main');
-                    }} className="text-rose-400 hover:text-white flex items-center gap-1 text-sm font-bold bg-rose-500/10 hover:bg-rose-600 px-4 py-2 rounded-xl transition-all shadow-md">
-                      <Trash2 size={16}/> Delete This Branch
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {wsIndex > 0 && (
+                        <button type="button" onClick={() => moveWorkspace(wsIndex, -1)} className="text-blue-300 hover:text-white text-xs font-bold bg-blue-500/15 hover:bg-blue-600 px-3 py-2 rounded-xl transition-all">
+                          ⬆️ Move Up
+                        </button>
+                      )}
+                      {wsIndex < (config.workspaces?.length || 0) - 1 && (
+                        <button type="button" onClick={() => moveWorkspace(wsIndex, 1)} className="text-gray-300 hover:text-white text-xs font-bold bg-gray-800 hover:bg-gray-700 px-3 py-2 rounded-xl transition-all">
+                          ⬇️ Move Down
+                        </button>
+                      )}
+                      <button type="button" onClick={() => {
+                        if (!window.confirm(`Kya aap sach me "${activeWs.name || 'this branch'}" ko delete karna chahte hain?`)) return;
+                        removeWorkspace(wsIndex);
+                        setActiveWorkspace('main');
+                      }} className="text-rose-400 hover:text-white flex items-center gap-1 text-sm font-bold bg-rose-500/10 hover:bg-rose-600 px-4 py-2 rounded-xl transition-all shadow-md">
+                        <Trash2 size={16}/> Delete This Branch
+                      </button>
+                    </div>
                   </div>
                   
                   {/* Basic Branch Details */}
@@ -1433,6 +1455,56 @@ export default function Settings() {
                       <label className="block text-sm font-bold text-gray-500 uppercase mb-2">Branch Email ID</label>
                       <input type="email" value={activeWs.email || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'email', e.target.value)} placeholder="branch@yourbusiness.com" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-xl p-3 text-white focus:border-blue-500 outline-none" />
                     </div>
+                    <div>
+                      <label className="block text-sm font-bold text-gray-500 uppercase mb-2">Branch Phone / WhatsApp Number</label>
+                      <input type="text" value={activeWs.phone || ''} onChange={(e) => handleWorkspaceChange(wsIndex, 'phone', e.target.value)} placeholder="+91XXXXXXXXXX" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-xl p-3 text-white focus:border-blue-500 outline-none" />
+                    </div>
+                  </div>
+
+                  {/* WhatsApp Automation Mode for this Branch */}
+                  <div className="mb-8 relative z-10 bg-[#141923] border border-emerald-500/30 rounded-xl p-5 space-y-3">
+                    <h3 className="text-xs font-extrabold text-emerald-400 uppercase tracking-wider">💬 Branch WhatsApp Automation Routing</h3>
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeWs.excludeFromWhatsappMenu === true}
+                        onChange={(e) => handleWorkspaceChange(wsIndex, 'excludeFromWhatsappMenu', e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-amber-500"
+                      />
+                      <div>
+                        <div className="text-sm font-bold text-white">Main WhatsApp API Menu ("Hi" Template) se hide karein</div>
+                        <p className="text-xs text-gray-400">On karne par jab koi aapke Main WhatsApp Cloud API number par "Hi" bhejega to yeh branch list me nahi aayegi.</p>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeWs.whatsappBusinessAppAutoReply === true}
+                        onChange={(e) => handleWorkspaceChange(wsIndex, 'whatsappBusinessAppAutoReply', e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-emerald-500"
+                      />
+                      <div>
+                        <div className="text-sm font-bold text-white">Apne Normal WhatsApp Business App Number se AI Auto-Reply chalayein</div>
+                        <p className="text-xs text-gray-400">WhatsApp Cloud API ke bina — aapke phone ke normal WhatsApp Business App me aane wale messages ka AI khud reply karega.</p>
+                      </div>
+                    </label>
+                    {activeWs.whatsappBusinessAppAutoReply && (
+                      <div className="pt-2 flex flex-wrap items-center gap-3">
+                        {typeof window !== 'undefined' && window.AndroidBridge?.openNotificationListenerSettings ? (
+                          <button
+                            type="button"
+                            onClick={() => window.AndroidBridge.openNotificationListenerSettings()}
+                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow"
+                          >
+                            📱 Phone Notification Access Enable Karein ({window.AndroidBridge?.isWhatsAppListenerEnabled?.() ? 'Active ✅' : 'Permission Needed'})
+                          </button>
+                        ) : (
+                          <span className="text-xs text-amber-300">
+                            📱 Android phone me DealClose Mobile App update karke Phone Settings → Notification Access me &quot;DealClose WhatsApp Auto-Reply&quot; ON karein.
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Branch Social Links */}

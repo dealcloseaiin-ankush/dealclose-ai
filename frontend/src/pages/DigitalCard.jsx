@@ -37,6 +37,8 @@ export default function DigitalCard() {
   const [formData, setFormData] = useState({ name: '', phoneNumber: '', city: '', notes: '' });
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [cardLoading, setCardLoading] = useState(true);
+  const [resolvedOwnerId, setResolvedOwnerId] = useState(userId || '');
 
   // Business Profile & Workspace Config
   const [cardLinks, setCardLinks] = useState(null);
@@ -76,7 +78,14 @@ export default function DigitalCard() {
   const [complaintSubmitted, setComplaintSubmitted] = useState(false);
   const [complaintLoading, setComplaintLoading] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState('');
+  const [reviewCompleted, setReviewCompleted] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+
+  const formatWaDigits = (raw) => {
+    const digits = String(raw || '').replace(/[^0-9]/g, '');
+    if (!digits) return '';
+    return digits.length === 10 ? `91${digits}` : digits;
+  };
 
   const aiReviewTemplates = [
     { text: "Outstanding experience at [Business]! Super friendly staff, genuine pricing, and top quality. Highly recommended! ⭐⭐⭐⭐⭐" },
@@ -87,6 +96,7 @@ export default function DigitalCard() {
   // Fetch Public Visiting Card & Config + Record Page View
   useEffect(() => {
     const getCardProfile = async () => {
+      setCardLoading(true);
       try {
         const queryParams = new URLSearchParams(location.search);
         const wsParam = queryParams.get('workspaceId') || queryParams.get('ws');
@@ -136,13 +146,14 @@ export default function DigitalCard() {
               logoUrl: targetWs?.logoUrl || targetWs?.logo || savedData.brandKit?.logoUrl || savedData.logo || cardCfg.avatarUrl || savedData.instagramConfig?.profilePictureUrl || '',
               address: targetWs?.address || cardCfg.address || savedData.brandKit?.address || '',
               mapsUrl: targetWs?.mapsUrl || cardCfg.mapsUrl || targetWs?.googleBusinessLink || cardCfg.googleBusiness || '',
-              upiId: targetWs?.upiId || cardCfg.upiId || `${cleanName}@upi`,
+              upiId: targetWs?.upiId || cardCfg.upiId || '',
               socialLinks: {
                 instagram: targetWs?.instagramLink || targetWs?.instagram || cardCfg.instagram || (savedData.instagramConfig?.username ? `https://instagram.com/${savedData.instagramConfig.username}` : ''),
                 youtube: targetWs?.youtubeLink || cardCfg.youtube || '',
                 facebook: targetWs?.facebookLink || targetWs?.facebook || cardCfg.facebook || '',
                 googleReview: targetWs?.googleBusinessLink || cardCfg.googleReview || '',
-                website: targetWs?.website || targetWs?.externalApiUrl || cardCfg.website || savedData.externalApiUrl || ''
+                website: targetWs?.website || targetWs?.externalApiUrl || cardCfg.website || savedData.externalApiUrl || '',
+                upiId: targetWs?.upiId || cardCfg.upiId || ''
               },
               products: Array.isArray(cardCfg.products) ? cardCfg.products : [],
               customLinks: targetWs?.customLinks || cardCfg.customLinks || [],
@@ -156,6 +167,7 @@ export default function DigitalCard() {
         }
 
         if (cardData) {
+          setResolvedOwnerId(cardData.userId || userId || '');
           setBusinessName(cardData.businessName || 'Our Business');
           setOwnerName(cardData.ownerName || '');
           setDesignation(cardData.designation || '');
@@ -168,7 +180,10 @@ export default function DigitalCard() {
           setBusinessMapsUrl(cardData.mapsUrl || (cardData.address ? `https://maps.google.com/?q=${encodeURIComponent(cardData.address)}` : ''));
           setLogoUrl(cardData.logoUrl || '');
           setLogoError(false);
-          setCardLinks(cardData.socialLinks || {});
+          setCardLinks({
+            ...(cardData.socialLinks || {}),
+            upiId: cardData.socialLinks?.upiId || cardData.upiId || ''
+          });
           setCustomLinks(cardData.customLinks || []);
           setProducts(cardData.products || []);
           setRecentMedia(cardData.recentMedia || []);
@@ -189,17 +204,39 @@ export default function DigitalCard() {
 
       } catch (err) { 
         console.error("Error loading digital card profile:", err); 
+      } finally {
+        setCardLoading(false);
       }
     };
     getCardProfile();
   }, [location.search, userId]);
 
-  // 🚀 1-Tap Save Contact to Phonebook (.vcf Virtual Contact Card)
+  // 🚀 1-Tap Save Contact to Phonebook (.vcf Virtual Contact Card with all Mini Website & Social Links)
   const handleSaveContactToPhone = () => {
     try {
+      const targetId = resolvedOwnerId || (userId && userId !== 'me' ? userId : '');
+      if (targetId) {
+        const baseApi = (api.defaults?.baseURL || '/api').replace(/\/$/, '');
+        const params = new URLSearchParams();
+        if (activeWsId) params.set('ws', activeWsId);
+        params.set('cardUrl', window.location.href);
+        const downloadHref = `${baseApi}/users/public-card/${encodeURIComponent(targetId)}/vcard?${params.toString()}`;
+        const a = document.createElement('a');
+        a.href = downloadHref;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+
+        setVCardSaved(true);
+        setTimeout(() => setVCardSaved(false), 6000);
+        return;
+      }
+
       const formattedName = ownerName ? `${ownerName} (${businessName})` : businessName;
       const cleanPhone = (businessPhone || '').replace(/[^0-9+]/g, '');
-      const websiteUrl = cardLinks?.website || window.location.href;
+      const websiteUrl = cardLinks?.website || '';
+      const miniSiteUrl = window.location.href;
 
       const vCardLines = [
         'BEGIN:VCARD',
@@ -211,8 +248,13 @@ export default function DigitalCard() {
         cleanPhone ? `TEL;TYPE=WORK,VOICE:${cleanPhone}` : '',
         businessEmail ? `EMAIL;TYPE=WORK,INTERNET:${businessEmail}` : '',
         businessAddress ? `ADR;TYPE=WORK:;;${businessAddress.replace(/,/g, ';')};;;;` : '',
-        websiteUrl ? `URL:${websiteUrl}` : '',
-        `NOTE:Saved from DealClose AI Smart NFC Profile | ${businessTagline}`,
+        `URL;TYPE=MiniWebsite:${miniSiteUrl}`,
+        websiteUrl && websiteUrl !== miniSiteUrl ? `URL;TYPE=Website:${websiteUrl}` : '',
+        cardLinks?.instagram ? `URL;TYPE=Instagram:${cardLinks.instagram}` : '',
+        cardLinks?.youtube ? `URL;TYPE=YouTube:${cardLinks.youtube}` : '',
+        cardLinks?.facebook ? `URL;TYPE=Facebook:${cardLinks.facebook}` : '',
+        businessMapsUrl ? `URL;TYPE=Location:${businessMapsUrl}` : '',
+        `NOTE:Mini Website: ${miniSiteUrl} | ${businessTagline}`,
         'END:VCARD'
       ].filter(Boolean).join('\r\n');
 
@@ -228,7 +270,7 @@ export default function DigitalCard() {
       window.URL.revokeObjectURL(downloadUrl);
 
       setVCardSaved(true);
-      setTimeout(() => setVCardSaved(false), 4000);
+      setTimeout(() => setVCardSaved(false), 6000);
     } catch (err) {
       console.error("vCard Save Error:", err);
       alert('Could not download contact file. Please save manually.');
@@ -282,6 +324,8 @@ export default function DigitalCard() {
   // Handle Star Click (Review Gating Filter Logic)
   const handleSelectRating = (stars) => {
     setSelectedRating(stars);
+    setReviewCompleted(false);
+    setCopiedMsg('');
     if (stars <= 3) {
       setFeedbackMode('negative');
     } else {
@@ -289,63 +333,71 @@ export default function DigitalCard() {
     }
   };
 
-  // 1-Tap Copy AI Template & Open Google Maps
-  const handleCopyAndRedirect = async (text) => {
+  // 1-Tap Copy AI Template & Synchronous Google Maps Open (Avoids mobile popup block)
+  const handleCopyAndRedirect = (text) => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedMsg('✅ Review Copied! Opening Google Maps...');
-      setTimeout(() => {
-        if (cardLinks?.googleReview) {
-          window.open(cardLinks.googleReview, '_blank');
-        }
-        setCopiedMsg('');
-      }, 1000);
-    } catch (err) {
-      if (cardLinks?.googleReview) window.open(cardLinks.googleReview, '_blank');
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+    } catch (_) {}
+
+    const rawReviewUrl = (cardLinks?.googleReview || '').trim();
+    const hasValidReviewUrl = rawReviewUrl && !rawReviewUrl.endsWith('-review');
+
+    if (hasValidReviewUrl) {
+      window.open(rawReviewUrl, '_blank', 'noopener,noreferrer');
+      setCopiedMsg('✅ Review text copy ho gaya! Nayi tab me Google Review box me long-press karke Paste & Post karein.');
+      setReviewCompleted(true);
+    } else {
+      setCopiedMsg('✅ Review text copy ho gaya! (Note: Business ne abhi apna Google Review link add nahi kiya hai — Settings → Google Review Link add karne par seedha Google Maps khul jayega.)');
+      setReviewCompleted(true);
     }
   };
 
-  // Submit Private Complaint (Negative Feedback Shield -> CRM Only)
+  // Submit Private Complaint (Negative Feedback Shield -> Public Card Lead Capture)
   const handleComplaintSubmit = async (e) => {
     e.preventDefault();
     setComplaintLoading(true);
     try {
-      await api.post('/leads', {
+      const targetId = resolvedOwnerId || userId || 'me';
+      await api.post(`/users/public-card/${encodeURIComponent(targetId)}/lead`, {
         name: complaintData.name || 'Anonymous Guest',
         phoneNumber: complaintData.phoneNumber,
         city: complaintData.city || '',
         notes: `[⚠️ RATING: ${selectedRating}/5 STARS] Complaint / Feedback: ${complaintData.complaint}`,
         source: 'QR Review Shield (Private Complaint)',
         status: 'complaint_shield',
-        createdBy: userId
+        workspaceId: activeWsId || 'main'
       });
       setComplaintSubmitted(true);
+      setReviewCompleted(true);
     } catch (err) {
       console.error("Complaint Submit Error:", err);
-      setComplaintSubmitted(true);
+      alert(err?.response?.data?.message || 'Complaint save nahi ho paayi. Please valid 10-digit WhatsApp number daalein.');
     } finally {
       setComplaintLoading(false);
     }
   };
 
-  // Submit Customer Details (Standard Lead Capture)
+  // Submit Customer Details (Public Lead Capture — No Login Required)
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/leads', {
+      const targetId = resolvedOwnerId || userId || 'me';
+      await api.post(`/users/public-card/${encodeURIComponent(targetId)}/lead`, {
         name: formData.name,
         phoneNumber: formData.phoneNumber,
         city: formData.city,
         notes: formData.notes,
         source: 'NFC Tap / Smart Visiting Card',
         status: 'new',
-        createdBy: userId
+        workspaceId: activeWsId || 'main'
       });
       setSubmitted(true);
     } catch (error) {
       console.error("Form Submit Error:", error);
-      alert('Something went wrong. Please try again.');
+      alert(error?.response?.data?.message || 'Something went wrong. Please valid Name aur Phone Number check karein.');
     } finally {
       setLoading(false);
     }
@@ -404,6 +456,29 @@ export default function DigitalCard() {
       tone: 'text-purple-400 bg-purple-500/15 border-purple-500/25 hover:border-purple-400/60',
     },
   ].filter(Boolean);
+
+  if (cardLoading) {
+    return (
+      <div className="min-h-screen bg-[#05060a] text-white flex flex-col items-center py-4 sm:py-8 px-3 sm:px-4 font-sans">
+        <div className="w-full max-w-md bg-[#0c0d13] border border-white/10 rounded-[32px] overflow-hidden shadow-2xl animate-pulse">
+          <div className="h-32 bg-gradient-to-br from-emerald-900/40 via-[#101827] to-amber-900/30 border-b border-white/10" />
+          <div className="px-6 pb-8 flex flex-col items-center">
+            <div className="-mt-12 w-24 h-24 rounded-3xl bg-[#181b26] border-2 border-white/15" />
+            <div className="h-6 w-44 bg-white/10 rounded-lg mt-4" />
+            <div className="h-3 w-56 bg-white/5 rounded mt-2" />
+            <div className="grid grid-cols-5 gap-2 w-full mt-6">
+              <div className="col-span-3 h-11 bg-white/15 rounded-2xl" />
+              <div className="col-span-2 h-11 bg-white/10 rounded-2xl" />
+            </div>
+            <div className="grid grid-cols-4 gap-2 w-full mt-3">
+              {[1, 2, 3, 4].map((i) => <div key={i} className="h-14 bg-white/5 rounded-2xl" />)}
+            </div>
+            <div className="h-28 w-full bg-white/5 rounded-2xl mt-5" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#05060a] text-white flex flex-col items-center py-4 sm:py-8 px-3 sm:px-4 font-sans selection:bg-emerald-500/30">
@@ -515,9 +590,9 @@ export default function DigitalCard() {
               </button>
             </div>
             {vCardSaved && (
-              <p className="text-[11px] text-center text-emerald-400 font-bold">
-                ✓ Contact file (.vcf) downloaded! Tap it to save directly to phonebook.
-              </p>
+              <div className="p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-[11px] text-center text-emerald-300 font-bold leading-relaxed">
+                ✓ Contact file (.vcf) downloaded — Phone, Mini Website, Instagram, YouTube &amp; Maps links include ho gaye hain! Notification / Downloads se tap karke Contacts me Save karein.
+              </div>
             )}
 
             {quickActions.length > 0 && (
@@ -606,7 +681,7 @@ export default function DigitalCard() {
 
                   {businessPhone && (
                     <a
-                      href={`https://wa.me/${businessPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hi ${businessName}! I am interested in "${item.name || item.title}" (${item.price || ''}) from your digital card.`)}`}
+                      href={`https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hi ${businessName}! I am interested in "${item.name || item.title}" (${item.price || ''}) from your digital card.`)}`}
                       target="_blank"
                       rel="noreferrer"
                       className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/30 rounded-xl text-[10px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95"
@@ -620,7 +695,7 @@ export default function DigitalCard() {
 
             {businessPhone && (
               <a
-                href={`https://wa.me/c/${businessPhone.replace(/[^0-9]/g, '')}`}
+                href={`https://wa.me/c/${formatWaDigits(businessPhone)}`}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full py-2.5 px-3 bg-[#122e1b]/80 hover:bg-[#163821] border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
@@ -951,8 +1026,39 @@ export default function DigitalCard() {
             })}
           </div>
 
+          {/* COMPLETED / COLLAPSED REVIEW STATE */}
+          {reviewCompleted && (
+            <div className="space-y-2.5 pt-2 border-t border-gray-800 animate-fade-in">
+              <div className="p-3.5 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-emerald-300 text-center text-xs font-bold space-y-1.5">
+                <div>{copiedMsg || '✓ Thank you for your valuable feedback!'}</div>
+                {cardLinks?.googleReview && feedbackMode === 'positive' && !cardLinks.googleReview.endsWith('-review') && (
+                  <a
+                    href={cardLinks.googleReview}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block text-[11px] text-amber-400 hover:underline font-bold"
+                  >
+                    Google Review Page dubara kholein (Paste here) ↗
+                  </a>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewCompleted(false);
+                  setSelectedRating(0);
+                  setFeedbackMode(null);
+                  setCopiedMsg('');
+                }}
+                className="w-full text-[11px] text-gray-400 hover:text-white underline cursor-pointer"
+              >
+                Rating change karein / dubara review dekhein
+              </button>
+            </div>
+          )}
+
           {/* NEGATIVE FEEDBACK GATING (1-3 STARS) -> PRIVATE COMPLAINT */}
-          {feedbackMode === 'negative' && (
+          {feedbackMode === 'negative' && !reviewCompleted && (
             <div className="space-y-3 pt-2 border-t border-gray-800 animate-fade-in">
               <div className="flex items-center gap-2 p-2.5 bg-rose-950/40 border border-rose-500/30 rounded-2xl text-rose-300 text-xs">
                 <ShieldAlert className="w-5 h-5 shrink-0 text-rose-400" />
@@ -1004,7 +1110,7 @@ export default function DigitalCard() {
           )}
 
           {/* POSITIVE FEEDBACK (4-5 STARS) -> 1-TAP AI REVIEW BOOSTER */}
-          {feedbackMode === 'positive' && (
+          {feedbackMode === 'positive' && !reviewCompleted && (
             <div className="space-y-3 pt-2 border-t border-gray-800 animate-fade-in">
               <div className="text-center">
                 <span className="text-xs font-bold text-emerald-400">
@@ -1035,7 +1141,7 @@ export default function DigitalCard() {
                 })}
               </div>
 
-              {cardLinks?.googleReview && (
+              {cardLinks?.googleReview && !cardLinks.googleReview.endsWith('-review') && (
                 <a
                   href={cardLinks.googleReview}
                   target="_blank"

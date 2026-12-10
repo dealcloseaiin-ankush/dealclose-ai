@@ -23,13 +23,15 @@ const {
   parseDiaryNotes,
   updateShopCallingProfile,
   getLatestAppVersion,
-  downloadLatestApk
+  downloadLatestApk,
+  handleWhatsAppAppAutoReply
 } = require('../controllers/gatewayController');
 const { protect } = require('../middleware/authMiddleware');
 
 // 📱 Android SIM Gateway Device Pairing & Heartbeat
 router.get('/app-version', getLatestAppVersion); // Public latest APK version metadata
 router.get('/download-apk', downloadLatestApk); // Direct APK stream/redirect for reliable WebView/Browser downloads
+router.post('/wa-app-autoreply', handleWhatsAppAppAutoReply); // Android WhatsApp Business App notification auto-reply
 router.post('/generate-code', protect, generatePairingCode);
 router.post('/register', registerDevice); // Called by phone APK with pairing code
 router.post('/heartbeat', deviceHeartbeat); // Called by phone APK to ping & fetch pending dial commands

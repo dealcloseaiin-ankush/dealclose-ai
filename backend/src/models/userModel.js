@@ -167,6 +167,8 @@ const userSchema = new Schema({
     mapsUrl: { type: String },
     ownerName: { type: String },
     designation: { type: String },
+    excludeFromWhatsappMenu: { type: Boolean, default: false },
+    whatsappBusinessAppAutoReply: { type: Boolean, default: false },
     externalApiUrl: { type: String },
     externalApiToken: { type: String },
     externalApiSearchUrl: { type: String },

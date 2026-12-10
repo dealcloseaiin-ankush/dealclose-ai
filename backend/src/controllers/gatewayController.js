@@ -1072,3 +1072,94 @@ exports.downloadLatestApk = async (req, res) => {
     return res.redirect(302, FALLBACK_URL);
   }
 };
+
+// 🤖 20. ANDROID WHATSAPP BUSINESS APP NOTIFICATION AUTO-REPLY (No Cloud API required!)
+exports.handleWhatsAppAppAutoReply = async (req, res) => {
+  try {
+    const { deviceId, pairingCode, senderName, messageText, packageName } = req.body;
+    if ((!deviceId && !pairingCode) || !messageText) {
+      return res.status(400).json({ success: false, message: 'deviceId/pairingCode and messageText are required.' });
+    }
+
+    const User = require('../models/userModel');
+    const Flow = require('../models/flowModel');
+    const Message = require('../models/messageModel');
+    const Lead = require('../models/leadModel');
+    const aiService = require('../services/aiService');
+
+    const device = await GatewayDevice.findOne(
+      deviceId ? { deviceId } : { pairingCode }
+    ).lean();
+
+    if (!device?.userId) {
+      return res.status(404).json({ success: false, message: 'Paired Android device not found.' });
+    }
+
+    const user = await User.findById(device.userId).lean();
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'Owner account not found.' });
+    }
+
+    // Target workspace configured for WhatsApp Business App auto-reply (e.g., Ganesh Traders Sarangarh)
+    const targetWs = (user.workspaces || []).find(w => w.whatsappBusinessAppAutoReply === true);
+    if (!targetWs && user.whatsappAiReplyEnabled === false) {
+      return res.status(200).json({ success: true, skip: true, reason: 'WhatsApp Business App Auto-Reply is turned off.' });
+    }
+
+    const wsId = targetWs?._id ? String(targetWs._id) : 'main';
+    const cleanSender = String(senderName || 'Customer').trim().slice(0, 60);
+    const senderKey = `WAB_${cleanSender.replace(/[^a-zA-Z0-9+]/g, '_').slice(0, 24)}`;
+
+    // Check Flow triggers scoped to this workspace first
+    const incomingLower = String(messageText || '').trim().toLowerCase();
+    const flows = await Flow.find({ userId: user._id, workspaceId: wsId, isActive: { $ne: false } }).lean();
+    let replyText = '';
+
+    for (const flow of flows) {
+      const nodes = flow.flowData?.nodes || [];
+      const edges = flow.flowData?.edges || [];
+      const trigger = nodes.find(n => n.type === 'trigger' || n.type === 'triggerNode');
+      const kwStr = trigger?.data?.keyword || trigger?.data?.keywords || '';
+      const kws = kwStr.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+      if (kws.some(k => incomingLower === k || incomingLower.includes(k))) {
+        const nextEdge = edges.find(e => e.source === trigger.id);
+        const nextNode = nextEdge ? nodes.find(n => n.id === nextEdge.target) : null;
+        if (nextNode?.data?.message || nextNode?.data?.question) {
+          replyText = nextNode.data.message || nextNode.data.question;
+          break;
+        }
+      }
+    }
+
+    if (!replyText) {
+      const bizName = targetWs?.name || user.businessName || 'DealClose Business';
+      const bizDesc = targetWs?.businessDescription || user.businessDescription || '';
+      const bizRules = targetWs?.aiRules || user.aiRules || '';
+      const aiName = targetWs?.aiName || user.aiName || 'Assistant';
+      const systemContext = `You are ${aiName}, responding on behalf of ${bizName} via WhatsApp Business.\nBusiness Details:\n${bizDesc}\nRules:\n${bizRules}\nKeep replies crisp (2-4 lines max) in natural polite Hinglish/Hindi matching customer language.`;
+
+      replyText = await aiService.generateAIResponse(messageText, systemContext, 'whatsapp', user._id, 'wa-business-app-autoreply');
+    }
+
+    if (replyText) {
+      await Lead.findOneAndUpdate(
+        { userId: user._id, phoneNumber: senderKey },
+        {
+          $setOnInsert: { userId: user._id, name: cleanSender, phoneNumber: senderKey, source: `WhatsApp Business App (${targetWs?.name || 'Main'})`, status: 'new', createdBy: user._id },
+          $set: { lastSelectedWorkspaceId: wsId }
+        },
+        { upsert: true }
+      ).catch(() => {});
+
+      await Message.create([
+        { userId: user._id, workspaceId: wsId, customerPhone: senderKey, channel: 'whatsapp', messageText: `[${packageName || 'WA Business'}] ${messageText}`, direction: 'incoming', status: 'received', sentBy: 'customer', timestamp: new Date() },
+        { userId: user._id, workspaceId: wsId, customerPhone: senderKey, channel: 'whatsapp', messageText: replyText, direction: 'outgoing', status: 'sent', sentBy: 'ai', timestamp: new Date() }
+      ]).catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, replyText, workspaceName: targetWs?.name || user.businessName });
+  } catch (error) {
+    console.error('handleWhatsAppAppAutoReply Error:', error.message);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};

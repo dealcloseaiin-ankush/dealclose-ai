@@ -1368,8 +1368,9 @@ Your Role:
             // ==========================================================
 
             // 🚀 UNIVERSAL SWITCH & BUSINESS DIVISION SELECTOR (Keywords: menu, switch, 0, change, options, etc.)
-            if (['menu', 'switch', '0', 'change', 'options', 'divisions', 'home', 'stores'].includes(incomingTextLower) || 
-                ((['hi', 'hello', 'hey', 'start'].includes(incomingTextLower)) && user.workspaces && user.workspaces.length > 0 && !currentLeadCheck?.lastSelectedWorkspaceId)) {
+            const menuWorkspaces = (user.workspaces || []).filter(w => w && w.name && w.name.trim() !== '' && w.excludeFromWhatsappMenu !== true);
+            if ((['menu', 'switch', '0', 'change', 'options', 'divisions', 'home', 'stores'].includes(incomingTextLower) || 
+                ((['hi', 'hello', 'hey', 'start'].includes(incomingTextLower)) && menuWorkspaces.length > 0 && !currentLeadCheck?.lastSelectedWorkspaceId)) && menuWorkspaces.length > 0) {
               if (shouldSkipWaBotReply()) continue;
               let menuRows = [
                 { 
@@ -1381,32 +1382,23 @@ Your Role:
                 }
               ];
               
-              if (user.workspaces && user.workspaces.length > 0) {
-                const validWs = user.workspaces.filter(w => w && w.name && w.name.trim() !== '');
-                if (validWs.length > 0) {
-                  const wsRows = validWs.map(w => ({
-                    id: `workspace_${w._id}`, 
-                    title: w.name.substring(0, 24), 
-                    description: (w.description || "Properties & Real Estate").length > 69
-                                  ? (w.description || "Properties & Real Estate").substring(0, 69) + '...'
-                                  : (w.description || "Properties & Real Estate")
-                  }));
-                  menuRows = [...menuRows, ...wsRows];
-                }
-              } 
-              
-              menuRows = menuRows.slice(0, 10);
+              const wsRows = menuWorkspaces.map(w => ({
+                id: `workspace_${w._id}`, 
+                title: w.name.substring(0, 24), 
+                description: (w.description || "Properties & Real Estate").length > 69
+                              ? (w.description || "Properties & Real Estate").substring(0, 69) + '...'
+                              : (w.description || "Properties & Real Estate")
+              }));
+              menuRows = [...menuRows, ...wsRows].slice(0, 10);
 
               const mainWs = getWorkspaceDetails(user, 'main');
               let bodyText = `Welcome to *${user.fullName || user.businessName || 'Our Business'}*! 🏢\n\nPlease select the business division you want to connect with:\n\n`;
               bodyText += `1️⃣ *${mainWs.name}*\n${mainWs.description}\n🌐 ${mainWs.website}\n\n`;
               
-              if (user.workspaces && user.workspaces.length > 0) {
-                user.workspaces.forEach((w, idx) => {
-                  const subWs = getWorkspaceDetails(user, w._id.toString());
-                  bodyText += `${idx + 2}️⃣ *${subWs.name}*\n${subWs.description}\n🌐 ${subWs.website || 'https://newpropertyhub.in'}\n\n`;
-                });
-              }
+              menuWorkspaces.forEach((w, idx) => {
+                const subWs = getWorkspaceDetails(user, w._id.toString());
+                bodyText += `${idx + 2}️⃣ *${subWs.name}*\n${subWs.description}\n🌐 ${subWs.website || 'https://newpropertyhub.in'}\n\n`;
+              });
               bodyText += `_Reply with 1, 2 or tap Select Business below:_`;
 
               const interactiveObj = {

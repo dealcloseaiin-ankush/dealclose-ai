@@ -472,6 +472,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun isWhatsAppListenerEnabled(): Boolean {
+            return try {
+                val enabledListeners = android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners"
+                ) ?: ""
+                enabledListeners.contains(context.packageName)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun openNotificationListenerSettings() {
+            runOnUiThread {
+                try {
+                    val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Notification Settings open nahi ho paaya", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun downloadAndInstallUpdate(apkUrl: String, versionName: String) {
             if (apkUrl.isBlank()) return
             if (isDownloadingUpdate) {
