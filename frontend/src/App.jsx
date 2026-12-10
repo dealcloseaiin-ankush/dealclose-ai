@@ -87,6 +87,7 @@ const CustomerRegisterLoyalty = lazyWithRetry(() => import('./modules/loyalty-of
 const BillingUdharHub = lazyWithRetry(() => import('./modules/msme-billing-udhar/BillingUdharHub'));
 const CreditMandateHub = lazyWithRetry(() => import('./modules/msme-credit-mandate/CreditMandateHub'));
 const InfluencerCRM = lazyWithRetry(() => import('./pages/InfluencerCRM'));
+const GoogleBusinessProfile = lazyWithRetry(() => import('./pages/GoogleBusinessProfile'));
 
 
 // Smart Redirects for Logged In Users
@@ -390,6 +391,7 @@ export default function App() {
               <Route path="udhar" element={<BillingUdharHub />} />
               <Route path="influencer-crm" element={<InfluencerCRM />} />
               <Route path="collabs" element={<InfluencerCRM />} />
+              <Route path="google-business" element={<GoogleBusinessProfile />} />
             </Route>
           </Route>
         </Routes>
