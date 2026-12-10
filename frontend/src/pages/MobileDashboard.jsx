@@ -355,9 +355,12 @@ export default function MobileDashboard() {
     conversionRate: '0%'
   });
 
-  // Blog & SEO Articles List (Dynamic from Workspace)
+  // Blog & SEO Articles List + Funnel Step Overrides (Synced per Workspace with MongoDB)
   const [blogArticles, setBlogArticles] = useState([]);
   const [newBlog, setNewBlog] = useState({ title: '', content: '', seoKeywords: '' });
+  const [funnelStepOverrides, setFunnelStepOverrides] = useState({});
+  const [editingFunnelStep, setEditingFunnelStep] = useState(null);
+  const [isSavingFunnelOrBlog, setIsSavingFunnelOrBlog] = useState(false);
 
   // Staff Members List (Dynamic from Workspace)
   const [staffList, setStaffList] = useState([]);
@@ -743,14 +746,7 @@ export default function MobileDashboard() {
     const totalRead = totalSent > 0 ? Math.round(totalSent * 0.88) : 0;
     const overallConvRate = totalSent > 0 ? `${Math.round((totalReplied / totalSent) * 100)}%` : (totalLeads > 0 ? `${Math.round((stageConverted / totalLeads) * 100)}%` : '0%');
 
-    return {
-      totalLeads,
-      totalSent,
-      totalDelivered,
-      totalRead,
-      totalReplied,
-      overallConvRate,
-      stages: [
+    const rawStages = [
         {
           id: 'stg_new',
           stage: 'New Lead / Outreach',
@@ -823,9 +819,22 @@ export default function MobileDashboard() {
           repliedCount: stageConverted,
           conversionRate: stageConverted > 0 ? '100%' : '0%'
         }
-      ]
+    ];
+
+    return {
+      totalLeads,
+      totalSent,
+      totalDelivered,
+      totalRead,
+      totalReplied,
+      overallConvRate,
+      stages: rawStages.map((stg) => ({
+        ...stg,
+        ...(funnelStepOverrides?.[stg.id] || {}),
+        hasAttachment: Boolean((funnelStepOverrides?.[stg.id]?.attachmentName ?? stg.attachmentName)?.trim())
+      }))
     };
-  }, [contacts, chats]);
+  }, [contacts, chats, funnelStepOverrides]);
 
   // 4. Meta Template Approvals & Real Live WhatsApp Preview (Clean Real Sync)
   const [metaTemplates, setMetaTemplates] = useState([]);
@@ -1458,9 +1467,17 @@ export default function MobileDashboard() {
       { id: 'k5', title: 'Property & External Website Sync', content: `Auto posts property listings and synchronizes site visit appointments to ${ws.externalApiUrl || 'external website'}.` }
     ]);
 
-    // Custom Bio Links
+    // Custom Bio Links, SEO Blogs & Funnel Steps per Workspace
     const rawCustomLinks = ws.customLinks || ws.digitalCardConfig?.customLinks || liveUser?.digitalCardConfig?.customLinks || [];
     setCustomLinks(rawCustomLinks);
+    const savedBlogs = isMain
+      ? (liveUser?.digitalCardConfig?.seoBlogs || [])
+      : (ws.digitalCardConfig?.seoBlogs || []);
+    setBlogArticles(Array.isArray(savedBlogs) ? savedBlogs : []);
+    const savedFunnels = isMain
+      ? (liveUser?.digitalCardConfig?.funnelSteps || {})
+      : (ws.digitalCardConfig?.funnelSteps || {});
+    setFunnelStepOverrides(savedFunnels && typeof savedFunnels === 'object' ? savedFunnels : {});
   };
 
   // Fetch Link Tracking Analytics
@@ -2621,21 +2638,97 @@ export default function MobileDashboard() {
     }
   };
 
-  const handleCreateBlogArticle = (e) => {
+  const persistActiveDigitalCardPatch = async (patchObj) => {
+    if (!activeWorkspaceId || activeWorkspaceId === 'main') {
+      await api.put('/users/profile', {
+        digitalCardConfig: {
+          ...(rawDbUser?.digitalCardConfig || {}),
+          ...patchObj
+        }
+      });
+    } else {
+      const updatedWorkspaces = (rawDbUser?.workspaces || []).map((w) => {
+        if (String(w._id) === String(activeWorkspaceId) || w.name === profileData?.businessName) {
+          return {
+            ...w,
+            digitalCardConfig: {
+              ...(w.digitalCardConfig || {}),
+              ...patchObj
+            }
+          };
+        }
+        return w;
+      });
+      await api.put('/users/profile', { workspaces: updatedWorkspaces });
+    }
+    await fetchLiveBackendData(activeWorkspaceId);
+  };
+
+  const handleCreateBlogArticle = async (e) => {
     e.preventDefault();
     if (!newBlog.title) return;
+    setIsSavingFunnelOrBlog(true);
+    const cleanSlug = newBlog.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `post-${Date.now()}`;
     const article = {
       id: 'blog_' + Date.now(),
-      title: newBlog.title,
-      slug: newBlog.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      title: newBlog.title.trim(),
+      slug: `${cleanSlug}-${String(Date.now()).slice(-4)}`,
+      content: (newBlog.content || '').trim(),
       seoKeywords: newBlog.seoKeywords || 'dealclose ai, online store',
-      readTime: '3 min read',
-      status: 'PUBLISHED'
+      readTime: `${Math.max(2, Math.ceil((newBlog.content || '').split(/\s+/).length / 120))} min read`,
+      status: 'PUBLISHED',
+      createdAt: new Date().toISOString()
     };
-    setBlogArticles([article, ...blogArticles]);
+    const nextBlogs = [article, ...blogArticles];
+    setBlogArticles(nextBlogs);
     setNewBlog({ title: '', content: '', seoKeywords: '' });
     setShowCreateBlogModal(false);
-    alert(`Google SEO Blog Article "${article.title}" published successfully! 📰🚀`);
+    try {
+      await persistActiveDigitalCardPatch({ seoBlogs: nextBlogs });
+      toast.success(`SEO Blog "${article.title}" live publish ho gaya! 📰🚀`);
+    } catch (err) {
+      toast.error('Blog save karne me samasya aayi.');
+    } finally {
+      setIsSavingFunnelOrBlog(false);
+    }
+  };
+
+  const handleDeleteBlogArticle = async (blogId) => {
+    if (!window.confirm('Is blog article ko delete karein?')) return;
+    const nextBlogs = blogArticles.filter((b) => b.id !== blogId);
+    setBlogArticles(nextBlogs);
+    try {
+      await persistActiveDigitalCardPatch({ seoBlogs: nextBlogs });
+      toast.success('Blog article deleted.');
+    } catch {
+      toast.error('Delete karne me error aaya.');
+    }
+  };
+
+  const handleSaveFunnelStep = async (e) => {
+    e.preventDefault();
+    if (!editingFunnelStep?.id) return;
+    setIsSavingFunnelOrBlog(true);
+    const nextOverrides = {
+      ...funnelStepOverrides,
+      [editingFunnelStep.id]: {
+        activeTemplate: editingFunnelStep.activeTemplate || '',
+        attachmentName: editingFunnelStep.attachmentName || '',
+        triggerCondition: editingFunnelStep.triggerCondition || '',
+        nextAction: editingFunnelStep.nextAction || '',
+        autoPauseOnReply: Boolean(editingFunnelStep.autoPauseOnReply)
+      }
+    };
+    setFunnelStepOverrides(nextOverrides);
+    try {
+      await persistActiveDigitalCardPatch({ funnelSteps: nextOverrides });
+      setEditingFunnelStep(null);
+      toast.success(`Funnel step "${editingFunnelStep.stage}" saved to DB! ✅`);
+    } catch {
+      toast.error('Funnel step save nahi ho paya.');
+    } finally {
+      setIsSavingFunnelOrBlog(false);
+    }
   };
 
   const handleAddWorkspace = async (e) => {
@@ -5246,11 +5339,24 @@ export default function MobileDashboard() {
                           <span>Keywords: <strong className="text-amber-300">{article.seoKeywords}</strong></span>
                           <span>{article.readTime}</span>
                         </div>
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-[10px] text-purple-400 font-mono">slug: /{article.slug}</span>
-                          <button onClick={() => alert(`Opening Blog: https://dealcloseai.in/blog/${article.slug}`)} className="text-[10px] font-bold text-gray-300 hover:text-white flex items-center gap-1">
-                            <Eye size={12} /> View Live on Web
-                          </button>
+                        <div className="flex items-center justify-between pt-1 gap-2">
+                          <span className="text-[10px] text-purple-400 font-mono truncate">slug: /blog/{article.slug}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <RouterLink
+                              to={`/blog/${rawDbUser?._id || 'store'}/${article.slug}`}
+                              className="text-[10px] font-bold text-amber-300 hover:text-white flex items-center gap-1"
+                            >
+                              <Eye size={12} /> View Live
+                            </RouterLink>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBlogArticle(article.id)}
+                              className="text-gray-500 hover:text-red-400 p-1"
+                              title="Delete Article"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))
@@ -5561,8 +5667,9 @@ export default function MobileDashboard() {
                           <span>Smart Handover: Pauses AI when customer replies</span>
                         </span>
                         <button
-                          onClick={() => alert(`Customizing Funnel Step ${sIdx + 1} for ${stageItem.stage} (${(profileData?.businessName || 'DealClose AI')})!`)}
-                          className="px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-purple-300 font-bold rounded"
+                          type="button"
+                          onClick={() => setEditingFunnelStep({ ...stageItem })}
+                          className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-purple-300 font-bold rounded-lg"
                         >
                           Edit ⚙️
                         </button>
@@ -8138,6 +8245,77 @@ export default function MobileDashboard() {
                 className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-black font-black text-xs rounded-xl shadow-lg mt-1"
               >
                 Publish Live to Blog & Google SEO 🚀
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2.5: Edit CRM Funnel Step Modal */}
+      {editingFunnelStep && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0e0e14] border border-purple-500/50 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl">
+            <button onClick={() => setEditingFunnelStep(null)} className="absolute top-4 right-4 text-gray-400 hover:text-white">
+              <X size={16} />
+            </button>
+            <div className="flex items-center gap-2">
+              <Layers size={18} className="text-purple-400" />
+              <h3 className="text-sm font-black text-white">Edit Funnel: {editingFunnelStep.stage}</h3>
+            </div>
+            <form onSubmit={handleSaveFunnelStep} className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-[10px] font-bold text-gray-400">Assigned Template Name:</label>
+                <input
+                  type="text"
+                  value={editingFunnelStep.activeTemplate || ''}
+                  onChange={(e) => setEditingFunnelStep({ ...editingFunnelStep, activeTemplate: e.target.value })}
+                  className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white focus:outline-none focus:border-purple-500"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-gray-400">Trigger Condition:</label>
+                <input
+                  type="text"
+                  value={editingFunnelStep.triggerCondition || ''}
+                  onChange={(e) => setEditingFunnelStep({ ...editingFunnelStep, triggerCondition: e.target.value })}
+                  className="w-full bg-black border border-gray-800 rounded-xl p-2 text-purple-200 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-gray-400">Attachment / Brochure Name (optional):</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Price_Catalog.pdf"
+                  value={editingFunnelStep.attachmentName || ''}
+                  onChange={(e) => setEditingFunnelStep({ ...editingFunnelStep, attachmentName: e.target.value })}
+                  className="w-full bg-black border border-gray-800 rounded-xl p-2 text-amber-300 font-mono focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-gray-400">On Reply Action:</label>
+                <input
+                  type="text"
+                  value={editingFunnelStep.nextAction || ''}
+                  onChange={(e) => setEditingFunnelStep({ ...editingFunnelStep, nextAction: e.target.value })}
+                  className="w-full bg-black border border-gray-800 rounded-xl p-2 text-emerald-300 focus:outline-none"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300 pt-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingFunnelStep.autoPauseOnReply)}
+                  onChange={(e) => setEditingFunnelStep({ ...editingFunnelStep, autoPauseOnReply: e.target.checked })}
+                  className="accent-purple-500"
+                />
+                <span>Smart Handover: Pause AI when customer replies</span>
+              </label>
+              <button
+                type="submit"
+                disabled={isSavingFunnelOrBlog}
+                className="w-full py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-xs rounded-xl shadow-lg disabled:opacity-50"
+              >
+                {isSavingFunnelOrBlog ? 'Saving...' : 'Save Funnel Step ✅'}
               </button>
             </form>
           </div>

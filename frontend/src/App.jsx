@@ -88,6 +88,7 @@ const BillingUdharHub = lazyWithRetry(() => import('./modules/msme-billing-udhar
 const CreditMandateHub = lazyWithRetry(() => import('./modules/msme-credit-mandate/CreditMandateHub'));
 const InfluencerCRM = lazyWithRetry(() => import('./pages/InfluencerCRM'));
 const GoogleBusinessProfile = lazyWithRetry(() => import('./pages/GoogleBusinessProfile'));
+const BlogPostPublic = lazyWithRetry(() => import('./pages/BlogPostPublic'));
 
 
 // Smart Redirects for Logged In Users
@@ -334,6 +335,8 @@ export default function App() {
           <Route path="/card/:userId" element={<DigitalCard />} />
           <Route path="/link-page/:userId" element={<DigitalCard />} />
           <Route path="/link-page" element={<DigitalCard />} />
+          <Route path="/blog/:slug" element={<BlogPostPublic />} />
+          <Route path="/blog/:userId/:slug" element={<BlogPostPublic />} />
 
           {/* 🌟 Customer Loyalty Digital Pass & Counter Standee Walk-in Routes */}
           <Route path="/pass/:phone" element={<CustomerPassView />} />

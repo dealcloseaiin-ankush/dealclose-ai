@@ -2421,3 +2421,65 @@ exports.submitPublicCardLead = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Could not submit details. Please try again.' });
   }
 };
+
+// @desc    Get a Public Google SEO Blog Article by slug (and optional userId)
+// @route   GET /api/users/public-blog/:slug | GET /api/users/public-blog/:userId/:slug
+exports.getPublicBlogPost = async (req, res) => {
+  try {
+    const { userId, slug } = req.params;
+    if (!slug) {
+      return res.status(400).json({ success: false, message: 'Blog slug is required.' });
+    }
+
+    const users = userId && userId !== 'store' && /^[0-9a-fA-F]{24}$/.test(userId)
+      ? await User.find({ _id: userId }).select('businessName logo brandKit digitalCardConfig workspaces ownerPhone phone').lean()
+      : await User.find({
+          $or: [
+            { 'digitalCardConfig.seoBlogs.slug': slug },
+            { 'workspaces.digitalCardConfig.seoBlogs.slug': slug }
+          ]
+        }).select('businessName logo brandKit digitalCardConfig workspaces ownerPhone phone').limit(5).lean();
+
+    for (const u of users) {
+      const mainBlogs = Array.isArray(u.digitalCardConfig?.seoBlogs) ? u.digitalCardConfig.seoBlogs : [];
+      const foundMain = mainBlogs.find((b) => b.slug === slug);
+      if (foundMain) {
+        return res.status(200).json({
+          success: true,
+          blog: foundMain,
+          store: {
+            userId: String(u._id),
+            businessName: u.businessName || u.brandKit?.businessName || 'DealClose Store',
+            logoUrl: u.brandKit?.logoUrl || u.digitalCardConfig?.avatarUrl || u.logo || '/logo.png',
+            phone: u.ownerPhone || u.phone || u.brandKit?.phone || '',
+            googleReview: u.digitalCardConfig?.googleReview || u.digitalCardConfig?.googleBusiness || ''
+          }
+        });
+      }
+
+      for (const ws of (u.workspaces || [])) {
+        const wsBlogs = Array.isArray(ws.digitalCardConfig?.seoBlogs) ? ws.digitalCardConfig.seoBlogs : [];
+        const foundWs = wsBlogs.find((b) => b.slug === slug);
+        if (foundWs) {
+          return res.status(200).json({
+            success: true,
+            blog: foundWs,
+            store: {
+              userId: String(u._id),
+              workspaceId: String(ws._id),
+              businessName: ws.name || u.businessName || 'DealClose Store',
+              logoUrl: ws.logoUrl || ws.logo || u.logo || '/logo.png',
+              phone: ws.ownerPhone || ws.phone || u.ownerPhone || '',
+              googleReview: ws.digitalCardConfig?.googleReview || ws.googleBusinessLink || ''
+            }
+          });
+        }
+      }
+    }
+
+    return res.status(404).json({ success: false, message: 'Article not found.' });
+  } catch (error) {
+    console.error('getPublicBlogPost Error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load blog article.' });
+  }
+};
