@@ -539,50 +539,92 @@ class MainActivity : AppCompatActivity() {
             }
 
             isDownloadingUpdate = true
+            runOnUiThread {
+                loadingProgress.progress = 3
+                webViewApp.evaluateJavascript("window.__onApkDownloadProgress && window.__onApkDownloadProgress(3);", null)
+            }
             Thread {
+                val candidateUrls = listOf(
+                    apkUrl,
+                    "https://dealclose-ai.onrender.com/api/gateway/download-apk",
+                    "https://dealcloseai.in/api/gateway/download-apk"
+                ).filter { it.isNotBlank() }.distinct()
+
+                val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                if (!outDir.exists()) outDir.mkdirs()
+                val cleanVer = versionName.replace(Regex("[^a-zA-Z0-9._-]"), "").ifEmpty { "latest" }
+                val apkFile = File(outDir, "dealclose-update-$cleanVer.apk")
+
                 try {
                     val downloadClient = OkHttpClient.Builder()
-                        .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
-                        .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-                        .callTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+                        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                        .writeTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
                         .followRedirects(true)
                         .followSslRedirects(true)
                         .build()
-                    val request = Request.Builder().url(apkUrl).build()
-                    val response = downloadClient.newCall(request).execute()
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("HTTP ${response.code}")
-                    }
-                    val body = response.body ?: throw IllegalStateException("Empty APK body")
-                    val totalBytes = body.contentLength()
-                    val bodyStream = body.byteStream()
 
-                    val outDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-                    if (!outDir.exists()) outDir.mkdirs()
-                    val cleanVer = versionName.replace(Regex("[^a-zA-Z0-9._-]"), "").ifEmpty { "latest" }
-                    val apkFile = File(outDir, "dealclose-update-$cleanVer.apk")
+                    var downloadedSuccessfully = false
+                    var lastError: Throwable? = null
 
-                    val buffer = ByteArray(16384)
-                    var downloaded = 0L
-                    var lastPct = -1
-                    FileOutputStream(apkFile).use { fos ->
-                        while (true) {
-                            val read = bodyStream.read(buffer)
-                            if (read <= 0) break
-                            fos.write(buffer, 0, read)
-                            downloaded += read
-                            if (totalBytes > 0) {
-                                val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastPct && pct % 10 == 0) {
-                                    lastPct = pct
-                                    runOnUiThread {
-                                        loadingProgress.progress = pct
-                                        webViewApp.evaluateJavascript("window.__onApkDownloadProgress && window.__onApkDownloadProgress($pct);", null)
+                    for (candidateUrl in candidateUrls) {
+                        try {
+                            if (apkFile.exists()) apkFile.delete()
+                            val request = Request.Builder()
+                                .url(candidateUrl)
+                                .header("User-Agent", "DealCloseAndroidUpdater/1.8")
+                                .build()
+                            downloadClient.newCall(request).execute().use { response ->
+                                if (!response.isSuccessful) {
+                                    throw IllegalStateException("HTTP ${response.code}")
+                                }
+                                val body = response.body ?: throw IllegalStateException("Empty APK body")
+                                val totalBytes = body.contentLength()
+                                val bodyStream = body.byteStream()
+
+                                val buffer = ByteArray(16384)
+                                var downloaded = 0L
+                                var lastPct = -1
+                                var lastChunkReport = 0L
+                                FileOutputStream(apkFile).use { fos ->
+                                    while (true) {
+                                        val read = bodyStream.read(buffer)
+                                        if (read <= 0) break
+                                        fos.write(buffer, 0, read)
+                                        downloaded += read
+                                        if (totalBytes > 0) {
+                                            val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(5, 100)
+                                            if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
+                                                lastPct = pct
+                                                runOnUiThread {
+                                                    loadingProgress.progress = pct
+                                                    webViewApp.evaluateJavascript("window.__onApkDownloadProgress && window.__onApkDownloadProgress($pct);", null)
+                                                }
+                                            }
+                                        } else if (downloaded - lastChunkReport >= 262_144L) {
+                                            lastChunkReport = downloaded
+                                            val estPct = (10 + (downloaded / 80_000L).toInt()).coerceAtMost(95)
+                                            runOnUiThread {
+                                                loadingProgress.progress = estPct
+                                                webViewApp.evaluateJavascript("window.__onApkDownloadProgress && window.__onApkDownloadProgress($estPct);", null)
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            if (apkFile.exists() && apkFile.length() > 500_000L) {
+                                downloadedSuccessfully = true
+                                break
+                            }
+                        } catch (attemptErr: Throwable) {
+                            lastError = attemptErr
+                            Log.w("AndroidUpdate", "Attempt failed for $candidateUrl: ${attemptErr.message}")
                         }
+                    }
+
+                    if (!downloadedSuccessfully) {
+                        throw lastError ?: IllegalStateException("APK download failed across all mirrors")
                     }
 
                     val apkUri = FileProvider.getUriForFile(
@@ -608,7 +650,7 @@ class MainActivity : AppCompatActivity() {
                         loadingProgress.visibility = View.GONE
                         webViewApp.evaluateJavascript("window.__onApkUpdateFailed && window.__onApkUpdateFailed();", null)
                         Toast.makeText(context, "Browser se direct download open ho raha hai...", Toast.LENGTH_SHORT).show()
-                        openInExternalBrowser(apkUrl)
+                        openInExternalBrowser("https://dealclose-ai.onrender.com/api/gateway/download-apk")
                     }
                 } finally {
                     isDownloadingUpdate = false

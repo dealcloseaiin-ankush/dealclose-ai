@@ -3,6 +3,8 @@ import api from '../services/api';
 
 export const DEFAULT_APK_URL =
   'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
+export const PROXY_APK_URL =
+  'https://dealclose-ai.onrender.com/api/gateway/download-apk';
 
 export function compareSemver(a = '', b = '') {
   const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -18,13 +20,28 @@ export function compareSemver(a = '', b = '') {
 }
 
 export function getInstalledAppInfo() {
-  const isNativeApk = typeof window !== 'undefined' && Boolean(window.AndroidBridge?.isNativeApp?.());
+  const hasBridge = typeof window !== 'undefined' && Boolean(window.AndroidBridge?.isNativeApp?.());
+  const hasNativeUa = typeof navigator !== 'undefined' && /DealCloseApp\//i.test(navigator.userAgent || '');
+  const isNativeApk = hasBridge || hasNativeUa;
+  const canInAppSelfUpdate = Boolean(
+    hasBridge && typeof window.AndroidBridge?.downloadAndInstallUpdate === 'function'
+  );
+  const isPwaStandalone =
+    !isNativeApk &&
+    typeof window !== 'undefined' &&
+    Boolean(
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        window.navigator?.standalone === true
+    );
+
   const installedApkVersion =
-    isNativeApk && typeof window.AndroidBridge?.getAppVersion === 'function'
-      ? String(window.AndroidBridge.getAppVersion() || '1.8.1').trim()
-      : null;
+    hasBridge && typeof window.AndroidBridge?.getAppVersion === 'function'
+      ? String(window.AndroidBridge.getAppVersion() || '1.8.4').trim()
+      : isNativeApk
+        ? '1.8.4'
+        : null;
   const installedApkCode =
-    isNativeApk && typeof window.AndroidBridge?.getAppVersionCode === 'function'
+    hasBridge && typeof window.AndroidBridge?.getAppVersionCode === 'function'
       ? Number(window.AndroidBridge.getAppVersionCode() || 0)
       : null;
 
@@ -34,6 +51,8 @@ export function getInstalledAppInfo() {
 
   return {
     isNativeApk,
+    canInAppSelfUpdate,
+    isPwaStandalone,
     installedApkVersion,
     installedApkCode,
     buildId,
@@ -149,38 +168,98 @@ export async function applyWebUpdate(swRegistration = null) {
   window.location.reload();
 }
 
+function startHiddenAnchorDownload(url) {
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.setAttribute('download', 'dealclose-sim-gateway.apk');
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function copyApkDownloadLink(url = PROXY_APK_URL) {
+  const target = url || PROXY_APK_URL;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(target);
+      toast.success('Direct APK link copy ho gaya! Chrome me paste karke download karein.', { duration: 5000 });
+      return true;
+    }
+  } catch {}
+  toast('APK Link: ' + target, { duration: 6000 });
+  return false;
+}
+
 export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVersion = '', onFinish) {
+  const info = getInstalledAppInfo();
+  const safeProxyUrl = PROXY_APK_URL;
+
   if (typeof window !== 'undefined' && window.AndroidBridge?.downloadAndInstallUpdate) {
-    // Old APK (< v1.8.6) lacks openInExternalBrowser; use direct DownloadManager URL if needed cleanly
+    toast.loading(`APK v${latestVersion || 'latest'} download shuru ho raha hai...`, {
+      id: 'apk-dl-toast',
+      duration: 8000
+    });
     window.__onApkDownloadProgress = (pct) => {
-      toast.loading(`APK Download ho raha hai: ${pct}%`, { id: 'apk-dl-toast', duration: 6000 });
+      toast.loading(`APK Download ho raha hai: ${pct}%`, { id: 'apk-dl-toast', duration: 8000 });
     };
     window.__onApkUpdateReady = () => {
-      toast.success('APK Download complete! Install par tap karein.', { id: 'apk-dl-toast' });
-      onFinish?.(true);
+      toast.success('APK Download complete! Install par tap karein.', { id: 'apk-dl-toast', duration: 6000 });
+      onFinish?.({ mode: 'native_bridge', ok: true, downloadUrl: safeProxyUrl });
     };
     window.__onApkUpdateFailed = () => {
-      toast.error('Direct download slow hai — browser download shuru ho raha hai.', { id: 'apk-dl-toast' });
-      onFinish?.(false);
+      toast.error('Direct download slow hai — Browser download khol rahe hain...', { id: 'apk-dl-toast', duration: 5000 });
+      onFinish?.({ mode: 'native_bridge', ok: false, downloadUrl: safeProxyUrl });
     };
-    window.AndroidBridge.downloadAndInstallUpdate(apkUrl, latestVersion || 'latest');
-    setTimeout(() => onFinish?.(true), 12000);
-    return;
+    window.AndroidBridge.downloadAndInstallUpdate(apkUrl || safeProxyUrl, latestVersion || 'latest');
+    setTimeout(() => onFinish?.({ mode: 'native_bridge', timedOut: true, downloadUrl: safeProxyUrl }), 20000);
+    return { mode: 'native_bridge', downloadUrl: safeProxyUrl };
   }
-  window.location.assign(apkUrl);
-  onFinish?.(true);
+
+  // Legacy Android APK (< v1.8.6) without in-app FileProvider installer
+  if (info.isNativeApk) {
+    startHiddenAnchorDownload(safeProxyUrl);
+    toast.success(
+      'Download shuru kiya gaya! Upar Notification bar ya "Files → Downloads" me dealclose-sim-gateway.apk par tap karke Install karein (ya link copy karke Chrome me kholein).',
+      { id: 'apk-dl-toast', duration: 8000 }
+    );
+    const result = { mode: 'legacy_apk', legacyApkFallback: true, downloadUrl: safeProxyUrl };
+    onFinish?.(result);
+    return result;
+  }
+
+  // Web / Desktop / PWA Browser download (never hijacks PWA viewport via assign unless anchor fails)
+  const downloadTarget = safeProxyUrl || apkUrl;
+  toast.success('APK download shuru ho gaya! Download complete hone par file kholkar Install karein 📱', {
+    id: 'apk-dl-toast',
+    duration: 5500
+  });
+  if (!startHiddenAnchorDownload(downloadTarget)) {
+    window.open(downloadTarget, '_blank', 'noopener,noreferrer');
+  }
+  const result = { mode: 'browser', downloadUrl: downloadTarget };
+  onFinish?.(result);
+  return result;
 }
 
 export function openApkInExternalBrowser(apkUrl = DEFAULT_APK_URL) {
-  const safeProxyUrl = 'https://dealclose-ai.onrender.com/api/gateway/download-apk';
+  const safeProxyUrl = PROXY_APK_URL;
   if (typeof window !== 'undefined' && window.AndroidBridge?.openInExternalBrowser) {
-    window.AndroidBridge.openInExternalBrowser(apkUrl || safeProxyUrl);
+    window.AndroidBridge.openInExternalBrowser(safeProxyUrl || apkUrl);
     return;
   }
-  if (typeof window !== 'undefined' && window.AndroidBridge?.isNativeApp?.()) {
-    // In v1.8.4/v1.8.5 WebView, same-window navigation triggers Android DownloadListener (unlike _blank)
-    window.location.href = safeProxyUrl;
+  if (typeof window !== 'undefined' && getInstalledAppInfo().isNativeApk) {
+    toast.success('Download Android Downloads me shuru ho raha hai — ya Chrome me link paste karein.', {
+      id: 'apk-dl-toast',
+      duration: 7000
+    });
+    startHiddenAnchorDownload(safeProxyUrl);
     return;
   }
-  window.location.assign(apkUrl || safeProxyUrl);
+  window.open(safeProxyUrl || apkUrl, '_blank', 'noopener,noreferrer');
 }

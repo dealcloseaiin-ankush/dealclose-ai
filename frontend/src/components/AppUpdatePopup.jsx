@@ -4,13 +4,17 @@ import {
   fetchAppUpdateStatus,
   applyWebUpdate,
   triggerApkDownloadOrInstall,
-  openApkInExternalBrowser
+  openApkInExternalBrowser,
+  copyApkDownloadLink,
+  getInstalledAppInfo,
+  PROXY_APK_URL
 } from '../utils/appVersion';
 
 export default function AppUpdatePopup() {
   const [apkUpdate, setApkUpdate] = useState(null);
   const [webUpdate, setWebUpdate] = useState(null); // { serverBuildId }
   const [isUpdating, setIsUpdating] = useState(false);
+  const [legacyGuideUrl, setLegacyGuideUrl] = useState('');
   const [countdown, setCountdown] = useState(null);
   const [dismissedKey, setDismissedKey] = useState(() => {
     try {
@@ -101,9 +105,16 @@ export default function AppUpdatePopup() {
       // Ignore storage errors
     }
     setIsUpdating(true);
-    triggerApkDownloadOrInstall(apkUpdate.apkUrl, apkUpdate.latestVersion, () => {
+    const res = triggerApkDownloadOrInstall(apkUpdate.apkUrl, apkUpdate.latestVersion, (cbRes) => {
       setIsUpdating(false);
+      if (cbRes?.legacyApkFallback) {
+        setLegacyGuideUrl(cbRes.downloadUrl || PROXY_APK_URL);
+      }
     });
+    if (res?.legacyApkFallback) {
+      setIsUpdating(false);
+      setLegacyGuideUrl(res.downloadUrl || PROXY_APK_URL);
+    }
   }, [apkUpdate]);
 
   const handleApplyWebUpdate = useCallback(async () => {
@@ -141,9 +152,11 @@ export default function AppUpdatePopup() {
     return () => clearInterval(interval);
   }, [isVisible, apkUpdate, webUpdate, isUpdating, handleApplyWebUpdate]);
 
-  // Auto-trigger silent APK download once per new version inside Native Android APK
+  // Auto-trigger silent APK download once per new version inside Native Android APK (ONLY when in-app self-updater is supported)
   useEffect(() => {
     if (!isVisible || !apkUpdate || autoTriggeredApkRef.current) return;
+    const { canInAppSelfUpdate } = getInstalledAppInfo();
+    if (!canInAppSelfUpdate) return;
     let lastAttempted = '';
     try {
       lastAttempted = localStorage.getItem('dealclose_apk_auto_prompted_ver') || '';
@@ -234,13 +247,38 @@ export default function AppUpdatePopup() {
       </div>
 
       {apkUpdate && (
-        <button
-          type="button"
-          onClick={() => openApkInExternalBrowser(apkUpdate.apkUrl)}
-          className="w-full text-center text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
-        >
-          Download hang ho to Browser se direct APK download karein 🌐
-        </button>
+        <div className="space-y-1.5">
+          {legacyGuideUrl && (
+            <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-[11px] text-amber-200 leading-relaxed space-y-1.5">
+              <div>
+                📲 Purane v{apkUpdate.installedVersion} me auto-installer nahi tha. Download phone ke <strong>Notification / Downloads</strong> folder me gaya hai — wahan tap karke Install karein, ya link copy karke Chrome me kholein:
+              </div>
+              <button
+                type="button"
+                onClick={() => copyApkDownloadLink(legacyGuideUrl)}
+                className="w-full py-1.5 px-2.5 bg-amber-500 text-black font-black rounded-lg text-[11px] cursor-pointer"
+              >
+                📋 Direct APK Link Copy Karein (Chrome me open karein)
+              </button>
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => openApkInExternalBrowser(apkUpdate.apkUrl)}
+              className="text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+            >
+              Browser / Downloads se direct APK lein 🌐
+            </button>
+            <button
+              type="button"
+              onClick={() => copyApkDownloadLink(PROXY_APK_URL)}
+              className="text-[11px] text-emerald-300 hover:text-emerald-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+            >
+              Copy Link 📋
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

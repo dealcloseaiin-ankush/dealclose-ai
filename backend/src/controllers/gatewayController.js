@@ -1056,12 +1056,46 @@ exports.downloadLatestApk = async (req, res) => {
     process.env.LATEST_ANDROID_APK_URL ||
     'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
   try {
+    // Populate cachedReleaseInfo if server restarted recently
+    if (!cachedReleaseInfo?.apkUrl) {
+      try {
+        const redirRes = await fetch('https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest', {
+          method: 'HEAD',
+          redirect: 'manual',
+          headers: { 'User-Agent': 'DealClose-Server' }
+        });
+        const loc = redirRes.headers?.get?.('location') || '';
+        const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/i);
+        if (tagMatch?.[1]) {
+          const rawTag = tagMatch[1].trim();
+          const cleanVer = rawTag.replace(/^v/i, '').replace(/-release$/i, '').trim();
+          cachedReleaseInfo = {
+            success: true,
+            latestVersion: cleanVer || '1.8.8',
+            latestVersionTag: rawTag,
+            apkUrl: `https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/download/${rawTag}/dealclose-sim-gateway.apk`,
+            releaseNotes: `DealClose AI ${rawTag}`,
+            checkedAt: new Date().toISOString()
+          };
+          cachedReleaseAt = Date.now();
+        }
+      } catch (_) {}
+    }
+
     const targetUrl = cachedReleaseInfo?.apkUrl || FALLBACK_URL;
-    const upstream = await fetch(targetUrl, { redirect: 'follow' });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const upstream = await fetch(targetUrl, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: { 'User-Agent': 'DealClose-Server' }
+    }).finally(() => clearTimeout(timer));
+
     if (upstream.ok && upstream.body) {
       const contentLen = upstream.headers.get('content-length');
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', 'attachment; filename="dealclose-sim-gateway.apk"');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (contentLen) res.setHeader('Content-Length', contentLen);
       const { Readable } = require('stream');
       return Readable.fromWeb(upstream.body).pipe(res);
@@ -1069,7 +1103,7 @@ exports.downloadLatestApk = async (req, res) => {
     return res.redirect(302, targetUrl);
   } catch (err) {
     console.warn('[Download APK Proxy] Redirecting to GitHub:', err.message);
-    return res.redirect(302, FALLBACK_URL);
+    return res.redirect(302, cachedReleaseInfo?.apkUrl || FALLBACK_URL);
   }
 };
 

@@ -7,7 +7,9 @@ import {
   applyWebUpdate,
   triggerApkDownloadOrInstall,
   openApkInExternalBrowser,
-  DEFAULT_APK_URL
+  copyApkDownloadLink,
+  DEFAULT_APK_URL,
+  PROXY_APK_URL
 } from '../utils/appVersion';
 
 function formatBuildTime(iso) {
@@ -95,7 +97,11 @@ export default function AppVersionCard({ compact = false }) {
         {/* Installed / Active Version Info */}
         <div className="bg-[#0b0b12] border border-gray-800 rounded-xl p-3 space-y-1">
           <div className="text-[10px] uppercase tracking-wider text-gray-400 font-bold">
-            {info.isNativeApk ? '📱 Installed Mobile App (APK)' : '💻 Installed Desktop / Web Build'}
+            {info.isNativeApk
+              ? '📱 Installed Mobile App (Native APK)'
+              : info.isPwaStandalone
+                ? '📲 Installed Web App (PWA Mode)'
+                : '💻 Web / Desktop Browser'}
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono font-bold text-emerald-300 text-sm">
@@ -168,13 +174,29 @@ export default function AppVersionCard({ compact = false }) {
             )}
           </div>
           {hasApkUpdate && (
-            <button
-              type="button"
-              onClick={() => openApkInExternalBrowser(status.apkUrl)}
-              className="w-full text-center text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
-            >
-              Browser se direct APK download karein 🌐
-            </button>
+            <div className="space-y-1.5">
+              {!info.canInAppSelfUpdate && (
+                <p className="text-[10px] text-amber-300/90 leading-relaxed">
+                  Note: Aapke purane APK (v{info.installedApkVersion}) me auto-installer nahi hai. Button dabane par file <strong>Downloads / Notification</strong> me aayegi, ya link copy karke Chrome me kholein.
+                </p>
+              )}
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openApkInExternalBrowser(status.apkUrl)}
+                  className="text-[11px] text-amber-300 hover:text-amber-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+                >
+                  Browser / Downloads se lein 🌐
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyApkDownloadLink(PROXY_APK_URL)}
+                  className="text-[11px] text-emerald-300 hover:text-emerald-200 underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+                >
+                  Copy APK Link 📋
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

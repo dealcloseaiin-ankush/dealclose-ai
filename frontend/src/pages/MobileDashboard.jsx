@@ -25,7 +25,7 @@ import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 import AppVersionCard from '../components/AppVersionCard';
-import { triggerApkDownloadOrInstall, DEFAULT_APK_URL } from '../utils/appVersion';
+import { triggerApkDownloadOrInstall, getInstalledAppInfo, DEFAULT_APK_URL, PROXY_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import {
   saveOfflineSnapshot,
@@ -4768,43 +4768,56 @@ export default function MobileDashboard() {
 
                 </div>
 
-                {/* Install App & Offline Storage Card */}
-                <div className="bg-gradient-to-br from-emerald-950/40 via-[#0e0e14] to-blue-950/30 border border-emerald-500/30 rounded-2xl p-4 space-y-3 mt-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-black text-white flex items-center gap-1.5">
-                        <Smartphone size={14} className="text-emerald-400" />
-                        <span>Install App &amp; Offline Mode</span>
+                {/* Install App & Offline Storage Card (Hidden when already inside Native Android APK) */}
+                {(() => {
+                  const appEnv = getInstalledAppInfo();
+                  if (appEnv.isNativeApk) {
+                    return null;
+                  }
+                  return (
+                    <div className="bg-gradient-to-br from-emerald-950/40 via-[#0e0e14] to-blue-950/30 border border-emerald-500/30 rounded-2xl p-4 space-y-3 mt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-black text-white flex items-center gap-1.5">
+                            <Smartphone size={14} className="text-emerald-400" />
+                            <span>
+                              {appEnv.isPwaStandalone ? 'PWA App Mode Active • Get Full Android APK' : 'Install App & Offline Mode'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-gray-400 mt-0.5">
+                            {appEnv.isPwaStandalone
+                              ? 'SIM Calling & WhatsApp Business App auto-reply ke liye Android APK install karein'
+                              : 'Cached images, catalog, contacts & Product Studio offline bhi chalte hain'}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">
-                        Cached images, catalog, contacts &amp; Product Studio offline bhi chalte hain
+                      <div className={`grid ${appEnv.isPwaStandalone ? 'grid-cols-1' : 'grid-cols-2'} gap-2 text-[11px] font-bold`}>
+                        {!appEnv.isPwaStandalone && (
+                          <button
+                            type="button"
+                            onClick={() => triggerDealCloseInstall(() => {
+                              toast('Browser Menu (⋮) → "Install app" / "Add to Home Screen" par tap karein 📱', { duration: 4500 });
+                            })}
+                            className="py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl flex items-center justify-center gap-1.5 shadow"
+                          >
+                            <Smartphone size={13} />
+                            <span>Install App</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerApkDownloadOrInstall(PROXY_APK_URL || DEFAULT_APK_URL, 'latest');
+                          }}
+                          className="py-2 px-3 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-xl flex items-center justify-center gap-1.5"
+                        >
+                          <Download size={13} />
+                          <span>{appEnv.isPwaStandalone ? 'Download Full Android APK' : 'Download APK'}</span>
+                        </button>
                       </div>
                     </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => triggerDealCloseInstall(() => {
-                        toast('Browser Menu (⋮) → "Install app" / "Add to Home Screen" par tap karein 📱', { duration: 4500 });
-                      })}
-                      className="py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl flex items-center justify-center gap-1.5 shadow"
-                    >
-                      <Smartphone size={13} />
-                      <span>Install App</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        toast.loading('APK update download shuru ho raha hai...', { id: 'apk-dl-toast', duration: 4000 });
-                        triggerApkDownloadOrInstall(DEFAULT_APK_URL, 'latest');
-                      }}
-                      className="py-2 px-3 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded-xl flex items-center justify-center gap-1.5"
-                    >
-                      <Download size={13} />
-                      <span>Download APK</span>
-                    </button>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* App Version & Update Checker */}
                 <div className="mt-2">
