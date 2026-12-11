@@ -1031,6 +1031,7 @@ exports.instagramConnectSelected = async (req, res) => {
       // ✅ FIX: The username and profile picture were not being saved correctly.
       // They exist in the 'selected' object from the pending connection.
       username: selected.username,
+      pageName: selected.pageName,
       profilePictureUrl: selected.profilePictureUrl,
       lastVerifiedAt: new Date(),
       loginType: pending.loginType || 'facebook_business', // 🚀 NEW: Save login type

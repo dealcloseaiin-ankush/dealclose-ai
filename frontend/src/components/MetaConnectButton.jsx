@@ -5,7 +5,7 @@ let globalIsSdkLoaded = false;
 let globalIsSdkLoading = false;
 const globalSdkLoadCallbacks = [];
 
-const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', workspaceId = 'main', onSuccess, variant, returnTo, skipConfirm = false }) => {
+const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', workspaceId = 'main', onSuccess, variant, returnTo, skipConfirm = false, reselectPages = false }) => {
   const [isSdkReady, setIsSdkReady] = useState(globalIsSdkLoaded);
   const [loading, setLoading] = useState(false);
 
@@ -137,7 +137,7 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
 
     let fbLoginConfig = {
       return_scopes: true,
-      auth_type: 'rerequest'
+      auth_type: reselectPages ? 'reauthenticate' : 'rerequest'
     };
 
     if (platform === 'whatsapp') {

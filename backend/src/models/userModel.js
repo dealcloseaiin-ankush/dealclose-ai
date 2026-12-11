@@ -20,6 +20,7 @@ const instagramConfigSchema = new Schema({
 
   // Metadata
   username: { type: String },
+  pageName: { type: String },
   profilePictureUrl: { type: String },
   lastVerifiedAt: { type: Date },
   // ✅ FIX: Added 'instagram_basic_display' to the enum list.

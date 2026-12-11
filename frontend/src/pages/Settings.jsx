@@ -48,6 +48,8 @@ export default function Settings() {
     igAccessToken: '',
     igAccountId: '',
     fbPageId: '',
+    igUsername: '',
+    igPageName: '',
     // 🎴 Smart Digital Card & NFC Visiting Card state
     ownerName: '',
     designation: '',
@@ -212,6 +214,8 @@ export default function Settings() {
         igAccessToken: savedData.instagramConfig?.accessToken || savedData.igConfig?.accessToken || '',
         igAccountId: savedData.instagramConfig?.instagramBusinessAccountId || savedData.igConfig?.accountId || savedData.igConfig?.instagramBusinessAccountId || '',
           fbPageId: savedData.instagramConfig?.facebookPageId || savedData.igConfig?.facebookPageId || savedData.igConfig?.pageId || prevConfig.fbPageId,
+          igUsername: savedData.instagramConfig?.username || savedData.igConfig?.username || '',
+          igPageName: savedData.instagramConfig?.pageName || savedData.igConfig?.pageName || '',
           brandKit: {
             ...(savedData.brandKit || prevConfig.brandKit || {}),
             logoUrl: savedData.brandKit?.logoUrl || savedData.logo || savedData.logoUrl || savedData.digitalCardConfig?.avatarUrl || savedData.instagramConfig?.profilePictureUrl || prevConfig.brandKit?.logoUrl || '/logo.png',
@@ -1235,15 +1239,27 @@ export default function Settings() {
                    
                     {/* 🚀 FIX: Show EITHER connect options OR a disconnect button, not both. */}
                     {mainIgConnected && (
-                      <div className="p-4 bg-green-500/10 border border-green-500/20 rounded-xl">
-                         <p className="text-sm text-green-400 font-semibold">Instagram is actively monitored by AI.</p>
-                         <button 
-                           type="button" 
-                           onClick={() => disconnectInstagram('main')} 
-                           className="mt-3 px-4 py-2 bg-rose-600/20 text-rose-300 hover:bg-rose-600 hover:text-white rounded-xl border border-rose-500/20 text-sm font-semibold transition-all"
-                         >
-                           Disconnect Instagram Account
-                         </button>
+                      <div className="p-4 bg-green-500/10 border border-green-500/20 rounded-xl space-y-3">
+                         <div>
+                           <p className="text-sm text-green-400 font-semibold">Instagram is actively monitored by AI.</p>
+                           <p className="text-xs text-gray-300 mt-1">
+                             <strong>Connected Account:</strong>{' '}
+                             {config.igUsername ? `@${config.igUsername}` : `IG ID: ${config.igAccountId || 'Linked'}`}
+                             {config.igPageName ? ` • FB Page: ${config.igPageName}` : (config.fbPageId ? ` • FB Page ID: ${config.fbPageId}` : '')}
+                           </p>
+                         </div>
+                         <div className="flex flex-wrap gap-3">
+                           <div className="min-w-[220px]">
+                             <MetaConnectButton variant="facebook" reselectPages={true} buttonText="🔄 Switch / Choose Another FB Page" platform="instagram" workspaceId="main" onSuccess={(data) => openInstagramPicker(data, 'main')} />
+                           </div>
+                           <button 
+                             type="button" 
+                             onClick={() => disconnectInstagram('main')} 
+                             className="px-4 py-2 bg-rose-600/20 text-rose-300 hover:bg-rose-600 hover:text-white rounded-xl border border-rose-500/20 text-sm font-semibold transition-all"
+                           >
+                             Disconnect Instagram Account
+                           </button>
+                         </div>
                       </div>
                     )}
                     {!mainIgConnected && (
@@ -1657,7 +1673,12 @@ export default function Settings() {
                            </div>
                            <div className="flex-1 bg-gray-900 p-3 rounded-lg border border-gray-800">
                              <p className="text-xs text-gray-400 mb-1">Instagram Status</p>
-                             {activeWs.instagramConfig?.accessToken ? <span className="text-sm font-bold text-pink-400">Dedicated Account Connected ✅</span> : <span className="text-sm font-bold text-gray-500">Not Connected</span>}
+                             {activeWs.instagramConfig?.accessToken ? (
+                               <span className="text-sm font-bold text-pink-400">
+                                 Connected ✅ {activeWs.instagramConfig?.username ? `(@${activeWs.instagramConfig.username})` : ''}
+                                 {activeWs.instagramConfig?.pageName ? ` — Page: ${activeWs.instagramConfig.pageName}` : (activeWs.instagramConfig?.facebookPageId ? ` — Page ID: ${activeWs.instagramConfig.facebookPageId}` : '')}
+                               </span>
+                             ) : <span className="text-sm font-bold text-gray-500">Not Connected</span>}
                            </div>
                          </div>
 
@@ -1682,14 +1703,19 @@ export default function Settings() {
                             </>
                          )}
                          
-                         {/* 🚀 FIX: Correctly check for accessToken to show Disconnect button */}
+                         {/* 🚀 FIX: Correctly check for accessToken to show Switch Page + Disconnect buttons */}
                          {activeWs.instagramConfig?.accessToken && (
-                            <button type="button"
-                              onClick={() => disconnectInstagram(activeWs?._id)}
-                              className="px-5 py-2.5 bg-red-600/20 text-red-400 text-sm font-bold rounded-xl border border-red-500/20 hover:bg-red-600 hover:text-white transition-all shadow-md"
-                            >
-                              Disconnect Instagram
-                            </button> 
+                            <div className="flex flex-wrap gap-3 items-center">
+                              <div className="min-w-[220px]">
+                                <MetaConnectButton buttonText="🔄 Switch / Choose Another FB Page" variant="facebook" reselectPages={true} platform="instagram" workspaceId={activeWs?._id} onSuccess={(data) => openInstagramPicker(data, activeWs?._id)} />
+                              </div>
+                              <button type="button"
+                                onClick={() => disconnectInstagram(activeWs?._id)}
+                                className="px-5 py-2.5 bg-red-600/20 text-red-400 text-sm font-bold rounded-xl border border-red-500/20 hover:bg-red-600 hover:text-white transition-all shadow-md"
+                              >
+                                Disconnect Instagram
+                              </button>
+                            </div>
                          )}
                          {!activeWs.instagramConfig?.accessToken && (
                            <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1773,7 +1799,7 @@ export default function Settings() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-lg rounded-2xl border border-pink-500/30 bg-[#111] p-6 shadow-2xl">
             <h2 className="text-xl font-bold text-pink-400">Choose an Instagram account</h2>
-            <p className="mt-2 text-sm text-gray-400">Select the Facebook Page and linked Instagram Business Account to connect.</p>
+            <p className="mt-2 text-sm text-gray-400">Select the Facebook Page and linked Instagram Business Account to connect ({instagramPicker.accounts.length} found).</p>
             <div className="mt-5 space-y-3">
               {instagramPicker.accounts.map((account) => (
                 <button
@@ -1783,12 +1809,17 @@ export default function Settings() {
                   onClick={() => saveInstagramSelection(account)}
                   className="w-full rounded-xl border border-gray-700 bg-[#0a0a0a] p-4 text-left transition hover:border-pink-500 disabled:opacity-50"
                 >
-                  <span className="block font-semibold text-white">{account.pageName}</span>
-                  <span className="mt-1 block text-xs text-gray-400">Page ID: {account.pageId}</span>
+                  <span className="block font-semibold text-white">
+                    {account.pageName} {account.username && account.username !== 'N/A' ? `(@${account.username})` : ''}
+                  </span>
+                  <span className="mt-1 block text-xs text-gray-400">FB Page ID: {account.pageId}</span>
                   <span className="block text-xs text-gray-400">Instagram Account ID: {account.accountId}</span>
                 </button>
               ))}
             </div>
+            <p className="mt-4 text-xs text-amber-300/90 bg-amber-950/30 border border-amber-500/30 rounded-lg p-2.5">
+              💡 Agar aapke saare Pages yahan nahi dikh rahe, to Facebook Login popup me <strong>"Edit previous settings"</strong> dabakar sabhi Facebook Pages aur Instagram accounts par tick (✓) lagayein.
+            </p>
             <button type="button" disabled={isSavingInstagramSelection} onClick={() => setInstagramPicker(null)} className="mt-5 text-sm font-semibold text-gray-400 hover:text-white">Cancel</button>
           </div>
         </div>

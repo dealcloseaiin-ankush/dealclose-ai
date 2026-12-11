@@ -1412,6 +1412,8 @@ export default function MobileDashboard() {
           : (isMain ? (liveUser?.instagramConfig?.accessToken ? liveUser.instagramConfig : liveUser?.igConfig) : (ws.instagramConfig || ws.igConfig)));
     const instaDp = activeIg?.profilePictureUrl || ws.instagramConfig?.profilePictureUrl || (isMain ? liveUser?.instagramConfig?.profilePictureUrl : '') || '';
     const instaUsername = activeIg?.username || ws.instagramConfig?.username || (isMain ? (liveUser?.instagramConfig?.username || liveUser?.igConfig?.username) : '') || '';
+    const instaPageName = activeIg?.pageName || ws.instagramConfig?.pageName || (isMain ? (liveUser?.instagramConfig?.pageName || liveUser?.igConfig?.pageName) : '') || '';
+    const fbPageIdVal = activeIg?.facebookPageId || activeIg?.pageId || ws.instagramConfig?.facebookPageId || (isMain ? (liveUser?.instagramConfig?.facebookPageId || liveUser?.igConfig?.pageId) : '') || '';
     const igExpiresAtMs = activeIg?.tokenExpiresAt ? new Date(activeIg.tokenExpiresAt).getTime() : 0;
     const isIgTokenExpired = Boolean(activeIg?.accessToken && igExpiresAtMs && igExpiresAtMs < Date.now());
     const resolvedLogo = ws.logoUrl || ws.logo || (isMain ? (liveUser?.brandKit?.logoUrl || liveUser?.logoUrl || liveUser?.logo || liveUser?.digitalCardConfig?.avatarUrl) : '') || instaDp || '/logo.png';
@@ -1446,6 +1448,8 @@ export default function MobileDashboard() {
       logoUrl: resolvedLogo,
       instagramDp: instaDp,
       instagramUsername: instaUsername,
+      instagramPageName: instaPageName,
+      facebookPageId: fbPageIdVal,
       instagramTokenExpired: isIgTokenExpired,
       instagramAccountId: activeIg?.instagramBusinessAccountId || activeIg?.accountId || activeIg?.instagramUserId || '',
       address: isProperty ? 'Prime Property Zone, Ring Road' : 'Shop #14, City Center Mall, Main Road',
@@ -7036,32 +7040,47 @@ export default function MobileDashboard() {
                     </div>
 
                     {/* Instagram Status & Actions */}
-                    <div className="flex items-center justify-between bg-black/60 border border-gray-800/80 p-2.5 rounded-xl">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-2.5 h-2.5 rounded-full ${isIgConnected ? 'bg-pink-400 animate-pulse' : 'bg-gray-600'}`} />
-                        <div>
-                          <div className="font-bold text-white text-[11px]">Instagram Business & Reels</div>
-                          <div className="text-[9px] text-gray-400">{isIgConnected ? 'Linked & Active 📸' : 'Not Connected'}</div>
+                    <div className="bg-black/60 border border-gray-800/80 p-2.5 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${isIgConnected ? 'bg-pink-400 animate-pulse' : 'bg-gray-600'}`} />
+                          <div className="min-w-0">
+                            <div className="font-bold text-white text-[11px]">Instagram Business &amp; Reels</div>
+                            <div className="text-[10px] text-pink-300 truncate">
+                              {isIgConnected
+                                ? `${profileData.instagramUsername ? `@${profileData.instagramUsername}` : `IG ID: ${String(igAccountId || profileData?.instagramAccountId || '').slice(-8)}`}${profileData.instagramPageName ? ` • Page: ${profileData.instagramPageName}` : (profileData.facebookPageId ? ` • Page ID: ${String(profileData.facebookPageId).slice(-8)}` : '')}`
+                                : 'Not Connected'}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div>
-                        {isIgConnected ? (
-                          <button
-                            type="button"
-                            onClick={handleDisconnectInstagram}
-                            className="px-2.5 py-1 bg-red-950/80 border border-red-500/40 text-red-300 hover:text-white font-bold text-[10px] rounded-lg transition-all"
-                          >
-                            Logout / Disconnect
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setShowIgConnectModal(true)}
-                            className="px-3 py-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold text-[10px] rounded-lg transition-all shadow-md"
-                          >
-                            📸 Link Instagram
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isIgConnected ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setShowIgConnectModal(true)}
+                                className="px-2 py-1 bg-purple-950/80 border border-purple-500/40 text-purple-200 hover:text-white font-bold text-[10px] rounded-lg transition-all"
+                              >
+                                🔄 Switch Page
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDisconnectInstagram}
+                                className="px-2 py-1 bg-red-950/80 border border-red-500/40 text-red-300 hover:text-white font-bold text-[10px] rounded-lg transition-all"
+                              >
+                                Logout
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setShowIgConnectModal(true)}
+                              className="px-3 py-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-bold text-[10px] rounded-lg transition-all shadow-md"
+                            >
+                              📸 Link Instagram
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -8893,11 +8912,45 @@ export default function MobileDashboard() {
               <div className="space-y-3 p-3 bg-pink-950/20 border border-pink-500/30 rounded-2xl">
                 <div className="flex items-center gap-2">
                   <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></div>
-                  <span className="text-xs font-bold text-emerald-400">Instagram Connected</span>
+                  <span className="text-xs font-bold text-emerald-400">Instagram Connected ({profileData?.businessName || 'Store'})</span>
                 </div>
-                <p className="text-[11px] text-gray-300">
-                  Connected Page/Account: <span className="font-semibold text-pink-300">{profileData.instagramUsername || (profileData?.businessName || 'DealClose AI')}</span>
-                </p>
+                <div className="text-[11px] text-gray-300 space-y-0.5 bg-black/40 p-2.5 rounded-xl border border-gray-800">
+                  <div>
+                    <strong>IG Handle:</strong>{' '}
+                    <span className="text-pink-300 font-semibold">
+                      {profileData.instagramUsername ? `@${profileData.instagramUsername}` : 'Username not saved yet'}
+                    </span>
+                  </div>
+                  {(profileData.instagramPageName || profileData.facebookPageId) && (
+                    <div>
+                      <strong>FB Page:</strong>{' '}
+                      <span className="text-blue-300 font-semibold">
+                        {profileData.instagramPageName ? `${profileData.instagramPageName} ` : ''}
+                        {profileData.facebookPageId ? `(ID: ${profileData.facebookPageId})` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {(igAccountId || profileData.instagramAccountId) && (
+                    <div className="text-[10px] text-gray-400 font-mono">
+                      IG Account ID: {igAccountId || profileData.instagramAccountId}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <MetaConnectButton
+                    variant="facebook"
+                    reselectPages={true}
+                    buttonText="🔄 Switch / Re-Select FB Page"
+                    platform="instagram"
+                    workspaceId={activeWorkspaceId}
+                    onSuccess={(data) => openInstagramPicker(data, activeWorkspaceId)}
+                  />
+                  <p className="text-[10px] text-amber-300/90 leading-relaxed">
+                    💡 Dusra Page add karne ke liye Facebook popup me <strong>"Edit previous settings"</strong> dabakar sabhi Pages ✓ (tick) karein.
+                  </p>
+                </div>
+
                 <button
                   type="button"
                   onClick={disconnectInstagram}
@@ -8956,7 +9009,9 @@ export default function MobileDashboard() {
                 ✕
               </button>
             </div>
-            <p className="text-[11px] text-gray-400">Select the account to link with <strong>{(profileData?.businessName || 'DealClose AI')}</strong>:</p>
+            <p className="text-[11px] text-gray-400">
+              Select the Facebook Page &amp; IG account to link with <strong>{(profileData?.businessName || 'DealClose AI')}</strong> ({instagramPicker.accounts.length} found):
+            </p>
             <div className="space-y-2 max-h-60 overflow-y-auto custom-scrollbar">
               {instagramPicker.accounts.map((account) => (
                 <button
@@ -8966,12 +9021,17 @@ export default function MobileDashboard() {
                   onClick={() => saveInstagramSelection(account)}
                   className="w-full rounded-2xl border border-gray-800 bg-black/60 p-3 text-left transition-all hover:border-pink-500 hover:bg-pink-950/20 disabled:opacity-50"
                 >
-                  <span className="block text-xs font-bold text-white">{account.pageName}</span>
-                  <span className="mt-0.5 block text-[10px] text-gray-400">Page ID: {account.pageId}</span>
+                  <span className="block text-xs font-bold text-white">
+                    {account.pageName} {account.username && account.username !== 'N/A' ? `(@${account.username})` : ''}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] text-gray-400">FB Page ID: {account.pageId}</span>
                   <span className="block text-[10px] text-pink-400">Instagram ID: {account.accountId}</span>
                 </button>
               ))}
             </div>
+            <p className="text-[10px] text-amber-300/90 leading-relaxed bg-amber-950/30 border border-amber-500/30 rounded-xl p-2">
+              💡 Agar aapke aur Pages yahan nahi dikh rahe, to Cancel karke Facebook Login popup me <strong>"Edit previous settings"</strong> par tap karein aur saare Pages tick (✓) karein.
+            </p>
           </div>
         </div>
       )}
