@@ -441,8 +441,24 @@ Rules:
 - Return ONLY the reply text ready to publish on Google.`;
 
   const sysContext = `You are the owner/representative of ${ctx.businessName}. ${ctx.aiRules || ''}`;
-  const replyText = await aiService.generateAIResponse(prompt, sysContext, 'whatsapp', userId, 'gbp-review-reply');
-  return String(replyText || '').trim();
+  try {
+    const replyText = await aiService.generateAIResponse(prompt, sysContext, 'whatsapp', userId, 'gbp-review-reply');
+    if (replyText && String(replyText).trim()) {
+      return String(replyText).trim();
+    }
+  } catch (err) {
+    console.warn('[GBP Review Reply AI Fallback]:', err.message);
+  }
+
+  const nameGreeting = reviewerName && reviewerName !== 'Customer' ? ` ${reviewerName} ji` : '';
+  if (numericRating <= 3) {
+    return language === 'English'
+      ? `Thank you for your feedback${reviewerName && reviewerName !== 'Customer' ? `, ${reviewerName}` : ''}. We sincerely apologize for any inconvenience at ${ctx.businessName}. Please call or WhatsApp us at ${ctx.phone || 'our store'} so we can resolve this for you right away.`
+      : `Namaste${nameGreeting}, aapke feedback ke liye dhanyavaad. ${ctx.businessName} par aapko jo bhi asuvidha hui uske liye hume khed hai — kripya hume ${ctx.phone || 'hamare number'} par call ya WhatsApp karein taaki hum isse turant sahi kar sakein.`;
+  }
+  return language === 'English'
+    ? `Thank you so much${reviewerName && reviewerName !== 'Customer' ? `, ${reviewerName}` : ''}, for your wonderful ${numericRating}-star review! We are delighted to serve you at ${ctx.businessName} and look forward to welcoming you again.`
+    : `Namaste${nameGreeting}! Aapke ${numericRating}-Star review ke liye dil se dhanyavaad 🙏 ${ctx.businessName} par aapka vishwas hamare liye sabse zaroori hai — aage bhi hum aapko best quality aur service dete rahenge!`;
 };
 
 exports.generateAiGbpPost = async ({ userId, ctx, topic = '', sourceCaption = '', language = 'Hinglish' }) => {
@@ -461,8 +477,19 @@ Rules:
 - Include clear benefit, location mention, and polite call-to-action (Visit shop or WhatsApp ${ctx.phone || 'us'}).
 - Return ONLY the ready-to-publish Google Post text.`;
 
-  const postText = await aiService.generateAIResponse(prompt, `You write crisp local SEO posts for ${ctx.businessName}.`, 'whatsapp', userId, 'gbp-post-writer');
-  return String(postText || '').trim().slice(0, 1500);
+  try {
+    const postText = await aiService.generateAIResponse(prompt, `You write crisp local SEO posts for ${ctx.businessName}.`, 'whatsapp', userId, 'gbp-post-writer');
+    if (postText && String(postText).trim()) {
+      return String(postText).trim().slice(0, 1500);
+    }
+  } catch (err) {
+    console.warn('[GBP Post Writer AI Fallback]:', err.message);
+  }
+
+  const baseCopy = String(sourceCaption || topic || 'Special offers & genuine products now available!').replace(/#\S+/g, '').trim();
+  const locLine = ctx.address ? `\n📍 Visit us: ${ctx.address}` : '';
+  const contactLine = ctx.phone ? `\n📞 Call / WhatsApp: ${ctx.phone}` : '';
+  return `${ctx.businessName}: ${baseCopy}${locLine}${contactLine}`.trim().slice(0, 1500);
 };
 
 exports.classifyGbpApiError = classifyGbpApiError;
