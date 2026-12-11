@@ -211,6 +211,9 @@ export default function MobileDashboard() {
   const [postTab, setPostTab] = useState('ai_studio');
   const [publishingPrebuiltId, setPublishingPrebuiltId] = useState('');
   const [importingCsvCatalog, setImportingCsvCatalog] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [textEditorModal, setTextEditorModal] = useState(null); // { id, title, value }
+  const [selectedScheduledPost, setSelectedScheduledPost] = useState(null);
 
   const resolveContactStage = (c) => {
     const raw = String(c?.stage || c?.status || '').trim().toLowerCase();
@@ -1240,7 +1243,8 @@ export default function MobileDashboard() {
             caption: p.caption || '',
             platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
             date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
-            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
+            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED'),
+            permalink: p.permalink || p.platformPostUrl || ''
           };
         }));
       }
@@ -1371,7 +1375,8 @@ export default function MobileDashboard() {
             caption: p.caption || '',
             platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
             date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
-            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
+            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED'),
+            permalink: p.permalink || p.platformPostUrl || ''
           };
         })
       });
@@ -1497,12 +1502,16 @@ export default function MobileDashboard() {
       setIsIgConnected(false);
     }
 
+    const savedDeliveryPolicy = isMain
+      ? (liveUser?.digitalCardConfig?.deliveryPolicy || liveUser?.deliveryPolicy || 'Free delivery on prepaid orders across India.')
+      : (ws.digitalCardConfig?.deliveryPolicy || ws.deliveryPolicy || 'Free delivery on prepaid orders across India.');
+
     // AI Knowledge Base
     setAiKnowledgeList([
       { id: 'k1', title: 'Active Store Name', content: ws.name },
       { id: 'k2', title: 'Business Description & Offerings', content: ws.businessDescription || `${ws.name} offerings, products and customer service.` },
       { id: 'k3', title: 'AI Automation Rules & Instructions', content: ws.aiRules || 'Always reply politely with price and catalog link.' },
-      { id: 'k4', title: 'Delivery & Shipping Policy', content: 'Free delivery on prepaid orders across India.' },
+      { id: 'k4', title: 'Delivery & Shipping Policy', content: savedDeliveryPolicy },
       { id: 'k5', title: 'Property & External Website Sync', content: `Auto posts property listings and synchronizes site visit appointments to ${ws.externalApiUrl || 'external website'}.` }
     ]);
 
@@ -2240,8 +2249,14 @@ export default function MobileDashboard() {
     }
   };
 
-  const handleSaveBusinessProfile = async (e) => {
-    e.preventDefault();
+  const handleSaveBusinessProfile = async (e, overrideKnowledgeList = null) => {
+    if (e?.preventDefault) e.preventDefault();
+    setIsSavingProfile(true);
+    const activeBrainList = Array.isArray(overrideKnowledgeList) ? overrideKnowledgeList : aiKnowledgeList;
+    const descContent = activeBrainList.find((k) => k.id === 'k2' || /description|offering/i.test(k.title))?.content || '';
+    const rulesContent = activeBrainList.find((k) => k.id === 'k3' || /rule|instruction/i.test(k.title))?.content || '';
+    const deliveryContent = activeBrainList.find((k) => k.id === 'k4' || /delivery|shipping|policy/i.test(k.title))?.content || '';
+
     try {
       if (activeWorkspaceId === 'main') {
         await api.put('/users/profile', {
@@ -2273,7 +2288,8 @@ export default function MobileDashboard() {
             facebook: profileData.facebookLink,
             googleBusiness: profileData.googleBusinessLink,
             googleReview: profileData.googleBusinessLink,
-            upiId: profileData.upiId
+            upiId: profileData.upiId,
+            deliveryPolicy: deliveryContent
           },
           externalApiUrl: profileData.externalApiUrl,
           externalApiPostUrl: profileData.externalApiPostUrl,
@@ -2282,7 +2298,9 @@ export default function MobileDashboard() {
           externalApiBlogUrl: profileData.externalApiBlogUrl,
           externalApiToken: profileData.externalApiToken,
           customWebhooks: profileData.customWebhooks,
-          aiName: profileData.aiName
+          aiName: profileData.aiName,
+          businessDescription: descContent || undefined,
+          aiRules: rulesContent || undefined
         });
       } else {
         const updatedWorkspaces = (rawDbUser?.workspaces || []).map(w => {
@@ -2304,6 +2322,10 @@ export default function MobileDashboard() {
                 ...(w.whatsappConfig || {}),
                 displayPhoneNumber: profileData.whatsappNumber
               },
+              digitalCardConfig: {
+                ...(w.digitalCardConfig || {}),
+                deliveryPolicy: deliveryContent
+              },
               instagramLink: profileData.instagramLink,
               youtubeLink: profileData.youtubeLink,
               facebookLink: profileData.facebookLink,
@@ -2315,7 +2337,9 @@ export default function MobileDashboard() {
               externalApiVisitUrl: profileData.externalApiVisitUrl,
               externalApiBlogUrl: profileData.externalApiBlogUrl,
               externalApiToken: profileData.externalApiToken,
-              customWebhooks: profileData.customWebhooks
+              customWebhooks: profileData.customWebhooks,
+              businessDescription: descContent || w.businessDescription,
+              aiRules: rulesContent || w.aiRules
             };
           }
           return w;
@@ -2327,9 +2351,11 @@ export default function MobileDashboard() {
       }
 
       await fetchLiveBackendData(activeWorkspaceId);
-      alert(`Profile & Phone Numbers for "${(profileData?.businessName || 'DealClose AI')}" Saved to Database! ✅`);
+      toast.success(`"${(profileData?.businessName || 'DealClose AI')}" settings & AI Brain save ho gaye! ✅`);
     } catch (err) {
-      alert(`Settings for "${(profileData?.businessName || 'DealClose AI')}" Saved Successfully! ✅`);
+      toast.error(err.response?.data?.message || 'Settings save nahi ho paaye — internet check karke dobara try karein.');
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
@@ -4809,7 +4835,11 @@ export default function MobileDashboard() {
                   </div>
                 ) : (
                   (scheduledPosts || []).map(pst => (
-                    <div key={pst.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2 shadow-md">
+                    <div
+                      key={pst.id}
+                      onClick={() => setSelectedScheduledPost(pst)}
+                      className="bg-[#0e0e14] border border-gray-800 hover:border-teal-500/50 p-3.5 rounded-2xl space-y-2 shadow-md cursor-pointer transition-all active:scale-[0.99]"
+                    >
                       <div className="flex items-start gap-2.5">
                         {pst.image && typeof pst.image === 'string' && (pst.image.startsWith('http') || pst.image.startsWith('/') || pst.image.startsWith('data:')) ? (
                           <div className="w-12 h-12 rounded-xl bg-gray-900 border border-gray-800 overflow-hidden shrink-0 flex items-center justify-center">
@@ -4835,12 +4865,12 @@ export default function MobileDashboard() {
                               ● {pst.status}
                             </span>
                           </div>
-                          <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed mt-1.5">{pst.caption}</p>
+                          <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed mt-1.5 line-clamp-2">{pst.caption}</p>
                         </div>
                       </div>
                       <div className="text-[10px] text-gray-500 font-mono flex items-center justify-between">
                         <span>{pst.platform}</span>
-                        <span>{pst.date}</span>
+                        <span className="text-teal-400 font-bold">Tap to view ↗ • {pst.date}</span>
                       </div>
                     </div>
                   ))
@@ -4924,7 +4954,7 @@ export default function MobileDashboard() {
                       </RouterLink>
 
                       <RouterLink
-                        to="/meta-ads"
+                        to={`/meta-ads?ws=${encodeURIComponent(activeWorkspaceId || 'main')}`}
                         className="bg-[#0e0e14] border border-blue-500/30 p-3.5 rounded-2xl text-left space-y-2 hover:border-blue-400 transition-all block"
                       >
                         <div className="w-8 h-8 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center">
@@ -6522,7 +6552,7 @@ export default function MobileDashboard() {
                 )}
 
                 {/* 1. Business Profile, Logo & Contact Numbers */}
-                <form onSubmit={handleSaveBusinessProfile} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2.5 text-xs shadow-sm">
+                <form noValidate onSubmit={handleSaveBusinessProfile} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2.5 text-xs shadow-sm">
                   <div className="flex items-center justify-between border-b border-gray-800/80 pb-2">
                     <span className="font-bold text-white flex items-center gap-1.5">
                       <Building size={15} className="text-amber-400" />
@@ -6535,8 +6565,8 @@ export default function MobileDashboard() {
                       >
                         <ExternalLink size={10} /> Full Settings
                       </RouterLink>
-                      <button type="submit" className="px-2.5 py-1 bg-amber-500 text-black font-black text-[10px] rounded-lg">
-                        Save Profile
+                      <button type="submit" disabled={isSavingProfile} className="px-2.5 py-1 bg-amber-500 text-black font-black text-[10px] rounded-lg disabled:opacity-50">
+                        {isSavingProfile ? 'Saving...' : 'Save Profile'}
                       </button>
                     </div>
                   </div>
@@ -6905,6 +6935,14 @@ export default function MobileDashboard() {
                       className="w-full bg-black border border-gray-800 rounded-xl p-1.5 text-[11px] text-emerald-300 font-mono"
                     />
                   </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-black font-black text-xs rounded-xl shadow-md disabled:opacity-50 mt-2"
+                  >
+                    {isSavingProfile ? 'Saving Profile...' : '💾 Save Business Profile & Links'}
+                  </button>
                 </form>
 
                 {/* 2. WhatsApp API (3 Boxes) & Instagram Channel Linking */}
@@ -7110,27 +7148,42 @@ export default function MobileDashboard() {
                   </div>
 
                   {aiKnowledgeList.map(item => (
-                    <div key={item.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl space-y-1 shadow-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-[11px] text-purple-300">{item.title}</span>
-                        <button 
-                          onClick={() => setAiKnowledgeList(aiKnowledgeList.filter(k => k.id !== item.id))}
-                          className="text-gray-500 hover:text-red-400 p-1"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                    <div key={item.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl space-y-1.5 shadow-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[11px] text-purple-300 truncate">{item.title}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setTextEditorModal({ id: item.id, title: item.title, value: item.content })}
+                            className="px-2 py-0.5 bg-purple-950/70 border border-purple-500/40 text-purple-200 hover:text-white rounded-md text-[10px] font-bold"
+                          >
+                            ⤢ Read / Edit Full
+                          </button>
+                          <button 
+                            type="button"
+                            onClick={() => setAiKnowledgeList(aiKnowledgeList.filter(k => k.id !== item.id))}
+                            className="text-gray-500 hover:text-red-400 p-1"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
-                      <textarea
-                        rows={2}
-                        value={item.content}
-                        onChange={(e) => {
-                          const updated = aiKnowledgeList.map(k => k.id === item.id ? { ...k, content: e.target.value } : k);
-                          setAiKnowledgeList(updated);
-                        }}
-                        className="w-full bg-black border border-gray-800/80 rounded-xl p-2 text-xs text-gray-200 focus:outline-none focus:border-purple-500"
-                      />
+                      <div
+                        onClick={() => setTextEditorModal({ id: item.id, title: item.title, value: item.content })}
+                        className="w-full bg-black border border-gray-800/80 hover:border-purple-500/50 rounded-xl p-2.5 text-xs text-gray-200 cursor-pointer max-h-20 overflow-hidden leading-relaxed"
+                      >
+                        <p className="line-clamp-3 whitespace-pre-wrap">{item.content || 'Tap to write...'}</p>
+                      </div>
                     </div>
                   ))}
+                  <button
+                    type="button"
+                    disabled={isSavingProfile}
+                    onClick={() => handleSaveBusinessProfile(null)}
+                    className="w-full py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-xs rounded-xl shadow-md disabled:opacity-50"
+                  >
+                    {isSavingProfile ? 'Saving AI Brain...' : '💾 Save AI Brain, Description & Rules'}
+                  </button>
                 </div>
 
               </div>
@@ -9348,6 +9401,88 @@ export default function MobileDashboard() {
                 Create & Save to MongoDB ⚡
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 7.4: Fullscreen Long Text Reader & Editor (Rules, Description, Delivery Policy) */}
+      {textEditorModal && (
+        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-3" onClick={() => setTextEditorModal(null)}>
+          <div className="bg-[#0e0e14] border border-purple-500/50 rounded-3xl p-4 w-full max-w-md space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2">
+              <h3 className="text-sm font-black text-purple-300 truncate pr-2">{textEditorModal.title}</h3>
+              <button type="button" onClick={() => setTextEditorModal(null)} className="text-gray-400 hover:text-white text-sm font-bold">✕</button>
+            </div>
+            <textarea
+              rows={12}
+              value={textEditorModal.value}
+              onChange={(e) => setTextEditorModal({ ...textEditorModal, value: e.target.value })}
+              className="w-full bg-black border border-gray-700 rounded-2xl p-3 text-xs text-white leading-relaxed focus:outline-none focus:border-purple-500"
+              placeholder="Yahan poori details likhein aur padhein..."
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setTextEditorModal(null)}
+                className="flex-1 py-2.5 bg-gray-800 text-gray-300 font-bold text-xs rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSavingProfile}
+                onClick={async () => {
+                  const nextList = aiKnowledgeList.map((k) =>
+                    k.id === textEditorModal.id ? { ...k, content: textEditorModal.value } : k
+                  );
+                  setAiKnowledgeList(nextList);
+                  setTextEditorModal(null);
+                  await handleSaveBusinessProfile(null, nextList);
+                }}
+                className="flex-1 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-xs rounded-xl shadow-lg disabled:opacity-50"
+              >
+                {isSavingProfile ? 'Saving...' : 'Save Changes ✅'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 7.45: Scheduled / Published Post Preview Modal */}
+      {selectedScheduledPost && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setSelectedScheduledPost(null)}>
+          <div className="bg-[#0e0e14] border border-teal-500/50 rounded-3xl p-4 w-full max-w-sm space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2">
+              <span className="text-xs font-black text-teal-300 uppercase">Post Details ({selectedScheduledPost.status})</span>
+              <button type="button" onClick={() => setSelectedScheduledPost(null)} className="text-gray-400 hover:text-white text-sm font-bold">✕</button>
+            </div>
+            {selectedScheduledPost.image && typeof selectedScheduledPost.image === 'string' && (selectedScheduledPost.image.startsWith('http') || selectedScheduledPost.image.startsWith('/') || selectedScheduledPost.image.startsWith('data:')) && (
+              <div className="rounded-2xl overflow-hidden border border-gray-800 bg-black max-h-60 flex items-center justify-center">
+                <img src={selectedScheduledPost.image} alt={selectedScheduledPost.title} referrerPolicy="no-referrer" className="w-full max-h-60 object-contain" />
+              </div>
+            )}
+            <div className="bg-black/60 border border-gray-800 rounded-xl p-3 max-h-48 overflow-y-auto text-xs text-gray-200 whitespace-pre-wrap leading-relaxed">
+              {selectedScheduledPost.caption || selectedScheduledPost.title}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-gray-400 font-mono">
+              <span>{selectedScheduledPost.platform}</span>
+              <span>{selectedScheduledPost.date}</span>
+            </div>
+            {selectedScheduledPost.permalink && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.AndroidBridge?.openInExternalBrowser) {
+                    window.AndroidBridge.openInExternalBrowser(selectedScheduledPost.permalink);
+                  } else {
+                    window.open(selectedScheduledPost.permalink, '_blank', 'noopener,noreferrer');
+                  }
+                }}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-black"
+              >
+                Open Live Post on Instagram ↗
+              </button>
+            )}
           </div>
         </div>
       )}

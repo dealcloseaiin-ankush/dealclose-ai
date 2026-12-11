@@ -141,7 +141,8 @@ export default function DigitalCard() {
               ownerName: cardCfg.ownerName || savedData.name || '',
               designation: cardCfg.designation || (targetWs ? 'Branch Manager' : 'Business Owner'),
               tagline: cardCfg.tagline || savedData.brandKit?.category || savedData.businessDescription || 'Welcome to our official digital hub',
-              phone: targetWs?.phone || savedData.phone || savedData.ownerPhone || '',
+              phone: targetWs?.whatsappConfig?.displayPhoneNumber || targetWs?.phone || targetWs?.ownerPhone || savedData.whatsappConfig?.displayPhoneNumber || savedData.phone || savedData.ownerPhone || '',
+              whatsappNumber: targetWs?.whatsappConfig?.displayPhoneNumber || targetWs?.phone || savedData.whatsappConfig?.displayPhoneNumber || savedData.phone || savedData.ownerPhone || '',
               email: targetWs?.email || savedData.email || '',
               logoUrl: targetWs?.logoUrl || targetWs?.logo || savedData.brandKit?.logoUrl || savedData.logo || cardCfg.avatarUrl || savedData.instagramConfig?.profilePictureUrl || '',
               address: targetWs?.address || cardCfg.address || savedData.brandKit?.address || '',
@@ -172,7 +173,7 @@ export default function DigitalCard() {
           setOwnerName(cardData.ownerName || '');
           setDesignation(cardData.designation || '');
           setBusinessTagline(cardData.tagline || 'Welcome to our official digital profile');
-          setBusinessPhone(cardData.phone || '');
+          setBusinessPhone(cardData.whatsappNumber || cardData.phone || '');
           setBusinessEmail(cardData.email || '');
           setBusinessAddress(cardData.address || '');
           setBusinessOpeningHours(cardData.openingHours || '');
@@ -432,10 +433,10 @@ export default function DigitalCard() {
       icon: <Phone className="w-4 h-4" />,
       tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25 hover:border-emerald-400/60',
     },
-    businessPhone && {
+    (cardData?.whatsappNumber || businessPhone) && {
       key: 'whatsapp',
-      label: 'WhatsApp',
-      href: `https://wa.me/${businessPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`,
+      label: `WhatsApp (${String(businessPhone).slice(-10)})`,
+      href: `https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`,
       external: true,
       icon: <MessageSquare className="w-4 h-4" />,
       tone: 'text-green-400 bg-green-500/15 border-green-500/25 hover:border-green-400/60',
@@ -603,10 +604,16 @@ export default function DigitalCard() {
                     href={act.href}
                     target={act.external ? '_blank' : undefined}
                     rel={act.external ? 'noreferrer' : undefined}
+                    onClick={(e) => {
+                      if (window.AndroidBridge?.openInExternalBrowser && (act.key === 'whatsapp' || act.key === 'map')) {
+                        e.preventDefault();
+                        window.AndroidBridge.openInExternalBrowser(act.href);
+                      }
+                    }}
                     className={`flex flex-col items-center justify-center py-2.5 px-2 bg-[#14161f] border rounded-2xl transition-all active:scale-95 ${act.tone}`}
                   >
                     <div className="mb-1">{act.icon}</div>
-                    <span className="text-[10px] font-bold text-gray-200">{act.label}</span>
+                    <span className="text-[10px] font-bold text-gray-200 text-center leading-tight">{act.label}</span>
                   </a>
                 ))}
               </div>

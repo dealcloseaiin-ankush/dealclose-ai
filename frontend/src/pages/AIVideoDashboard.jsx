@@ -211,44 +211,47 @@ export default function AIVideoDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-[#020202] text-white font-sans selection:bg-pink-500/30">
+    <div className="min-h-screen bg-[#020202] text-white font-sans selection:bg-pink-500/30 pb-20">
       {/* Top Navbar */}
-      <nav className="w-full bg-[#0a0a0a] border-b border-gray-800 py-4 px-6 flex justify-between items-center z-10 relative">
-        <div className="flex items-center gap-4">
-          <Link to="/" className="text-gray-400 hover:text-white transition-colors" title="Home"><Home size={22}/></Link>
-          <div className="flex items-center gap-2 text-xl font-bold tracking-tighter border-l border-gray-800 pl-4">
-            <span className="text-pink-500 text-2xl">🎥</span> DealClose Studio
+      <nav className="w-full bg-[#0a0a0a] border-b border-gray-800 py-3 px-4 sm:px-6 flex justify-between items-center z-10 relative gap-2">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+          <Link to="/mobile" className="px-2.5 py-1.5 rounded-lg bg-purple-950/70 border border-purple-500/40 text-purple-200 hover:text-white text-xs font-bold shrink-0">
+            ← App
+          </Link>
+          <div className="flex items-center gap-1.5 text-base sm:text-xl font-bold tracking-tighter truncate">
+            <span className="text-pink-500 text-xl sm:text-2xl">🎥</span>
+            <span className="truncate">DealClose Studio</span>
           </div>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
           {user ? (
             <span className="text-sm font-semibold text-gray-300 hidden md:flex items-center gap-2"><User size={16}/> {user.fullName || 'User'}</span>
           ) : (
-            <Link to="/login" className="text-sm font-semibold text-pink-400 hover:text-pink-300">Log In</Link>
+            <Link to="/login" className="text-xs sm:text-sm font-semibold text-pink-400 hover:text-pink-300">Log In</Link>
           )}
-          <span className="text-sm font-bold text-gray-400 bg-gray-900 px-3 py-1 rounded-full border border-gray-700">
-            Credits: 50 ⚡
+          <span className="text-xs sm:text-sm font-bold text-gray-300 bg-gray-900 px-2.5 py-1 rounded-full border border-gray-700">
+            ⚡ {user?.aiCredits ?? 50}
           </span>
-          <Link to="/dashboard" className="text-sm text-gray-300 hover:text-white transition-colors bg-gray-800 px-4 py-1.5 rounded-lg font-bold border border-gray-700">
+          <Link to="/dashboard" className="hidden sm:inline-block text-sm text-gray-300 hover:text-white transition-colors bg-gray-800 px-4 py-1.5 rounded-lg font-bold border border-gray-700">
             Back to CRM
           </Link>
         </div>
       </nav>
 
-      <div className="flex max-w-7xl mx-auto mt-8 px-4 gap-8">
-        {/* Left Sidebar Tools */}
-        <div className="w-64 flex flex-col gap-2">
-          <button onClick={() => setActiveTab('image')} className={`flex items-center gap-3 p-4 rounded-xl font-bold transition-all ${activeTab === 'image' ? 'bg-gradient-to-r from-pink-600/20 to-purple-600/20 text-pink-400 border border-pink-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
-            <Image size={20} /> Generate Image
+      <div className="flex flex-col md:flex-row max-w-7xl mx-auto mt-4 sm:mt-8 px-3 sm:px-4 gap-4 sm:gap-8">
+        {/* Tools Navigation (Responsive horizontal pills on mobile, sidebar on desktop) */}
+        <div className="w-full md:w-64 grid grid-cols-2 md:flex md:flex-col gap-2 shrink-0">
+          <button type="button" onClick={() => setActiveTab('image')} className={`flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'image' ? 'bg-gradient-to-r from-pink-600/20 to-purple-600/20 text-pink-400 border border-pink-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
+            <Image size={18} /> Generate Image
           </button>
-          <button onClick={() => setActiveTab('video')} className={`flex items-center gap-3 p-4 rounded-xl font-bold transition-all ${activeTab === 'video' ? 'bg-gradient-to-r from-purple-600/20 to-indigo-600/20 text-purple-400 border border-purple-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
-            <Video size={20} /> Image to Video
+          <button type="button" onClick={() => setActiveTab('video')} className={`flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'video' ? 'bg-gradient-to-r from-purple-600/20 to-indigo-600/20 text-purple-400 border border-purple-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
+            <Video size={18} /> Image to Video
           </button>
-          <button onClick={() => setActiveTab('audio')} className={`flex items-center gap-3 p-4 rounded-xl font-bold transition-all ${activeTab === 'audio' ? 'bg-gradient-to-r from-indigo-600/20 to-blue-600/20 text-indigo-400 border border-indigo-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
-            <Music size={20} /> AI Audio & BGM
+          <button type="button" onClick={() => setActiveTab('audio')} className={`flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'audio' ? 'bg-gradient-to-r from-indigo-600/20 to-blue-600/20 text-indigo-400 border border-indigo-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
+            <Music size={18} /> AI Audio & BGM
           </button>
-          <button onClick={() => setActiveTab('templates')} className={`flex items-center gap-3 p-4 rounded-xl font-bold transition-all ${activeTab === 'templates' ? 'bg-gradient-to-r from-orange-600/20 to-red-600/20 text-orange-400 border border-orange-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
-            <LayoutTemplate size={20} /> Video Templates
+          <button type="button" onClick={() => setActiveTab('templates')} className={`flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'templates' ? 'bg-gradient-to-r from-orange-600/20 to-red-600/20 text-orange-400 border border-orange-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
+            <LayoutTemplate size={18} /> Video Templates
           </button>
         </div>
 

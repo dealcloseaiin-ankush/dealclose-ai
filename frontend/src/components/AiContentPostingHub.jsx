@@ -7,6 +7,7 @@ import {
 import api from '../services/api';
 
 export default function AiContentPostingHub({ activeWorkspaceId = 'main', profileData = null }) {
+  const [selectedPostModal, setSelectedPostModal] = useState(null);
   const [postMode, setPostMode] = useState('shop'); // 'shop' | 'product'
   const [userProfile, setUserProfile] = useState(profileData || null);
   const [savedProducts, setSavedProducts] = useState([]);
@@ -436,7 +437,11 @@ export default function AiContentPostingHub({ activeWorkspaceId = 'main', profil
               const firstMedia = post.mediaUrls?.[0];
               const thumbUrl = typeof firstMedia === 'string' ? firstMedia : (firstMedia?.url || post.thumbnailUrl || '');
               return (
-                <div key={post._id} className="p-2.5 rounded-xl bg-[#08090f] border border-gray-800 flex items-center gap-3">
+                <div
+                  key={post._id}
+                  onClick={() => setSelectedPostModal({ ...post, resolvedThumb: thumbUrl })}
+                  className="p-2.5 rounded-xl bg-[#08090f] border border-gray-800 hover:border-indigo-500/50 flex items-center gap-3 cursor-pointer transition-all"
+                >
                   <div className="w-11 h-11 rounded-lg bg-gradient-to-br from-indigo-950/60 to-gray-900 border border-gray-800 shrink-0 overflow-hidden flex items-center justify-center">
                     {thumbUrl ? (
                       <img
@@ -469,6 +474,40 @@ export default function AiContentPostingHub({ activeWorkspaceId = 'main', profil
           </div>
         )}
       </div>
+
+      {/* Post Details Preview Modal */}
+      {selectedPostModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setSelectedPostModal(null)}>
+          <div className="w-full max-w-sm rounded-3xl border border-indigo-500/40 bg-[#0e1017] p-4 space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2">
+              <span className="text-xs font-black text-indigo-300 uppercase">Post Details ({selectedPostModal.status || 'scheduled'})</span>
+              <button type="button" onClick={() => setSelectedPostModal(null)} className="text-gray-400 hover:text-white text-xs font-bold">✕</button>
+            </div>
+            {selectedPostModal.resolvedThumb && (
+              <div className="rounded-2xl overflow-hidden border border-gray-800 bg-black max-h-60 flex items-center justify-center">
+                <img src={selectedPostModal.resolvedThumb} alt="Post" referrerPolicy="no-referrer" className="w-full max-h-60 object-contain" />
+              </div>
+            )}
+            <div className="bg-black/60 border border-gray-800 rounded-xl p-3 max-h-48 overflow-y-auto text-xs text-gray-200 whitespace-pre-wrap leading-relaxed">
+              {selectedPostModal.caption || 'No caption'}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-gray-400 font-mono">
+              <span>{(selectedPostModal.platforms || ['instagram']).join(', ')}</span>
+              {selectedPostModal.scheduledAt && <span>{new Date(selectedPostModal.scheduledAt).toLocaleString()}</span>}
+            </div>
+            {(selectedPostModal.permalink || selectedPostModal.platformPostUrl) && (
+              <a
+                href={selectedPostModal.permalink || selectedPostModal.platformPostUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="block w-full text-center py-2 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-bold"
+              >
+                Open Live Post on Instagram ↗
+              </a>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

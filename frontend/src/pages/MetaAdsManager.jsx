@@ -1,11 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
-import { DollarSign, Users, Loader, PlusCircle, Sparkles, RefreshCw, TrendingUp } from 'lucide-react';
+import { DollarSign, Users, Loader, PlusCircle, Sparkles, RefreshCw, TrendingUp, ArrowLeft } from 'lucide-react';
 import MetaConnectButton from '../components/MetaConnectButton';
 
 const MetaAdsManager = () => {
+  const location = useLocation();
+  const [workspaceId, setWorkspaceId] = useState(() => {
+    const q = new URLSearchParams(location.search).get('ws');
+    return q || localStorage.getItem('dealclose_active_workspace') || 'main';
+  });
+  const [workspaces, setWorkspaces] = useState([{ id: 'main', name: 'DealClose AI (Main)' }]);
   const [adAccounts, setAdAccounts] = useState([]);
   const [availablePages, setAvailablePages] = useState([]);
   const [selectedAdAccountId, setSelectedAdAccountId] = useState('');
@@ -13,7 +19,7 @@ const MetaAdsManager = () => {
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [loadingAudience, setLoadingAudience] = useState(false);
   const [savingSelection, setSavingSelection] = useState(false);
-  const [analytics, setAnalytics] = useState(null);
+  const [analytics, setAnalytics] = useState({ adSpend: 0, leads: 0, costPerLead: 0, roiPercent: 0, roas: 0 });
 
   // Form state for creating a new audience
   const [audienceName, setAudienceName] = useState('');
@@ -22,24 +28,30 @@ const MetaAdsManager = () => {
   const fetchMetaAdsData = useCallback(async () => {
     try {
       setLoadingAccounts(true);
+      const wsQuery = encodeURIComponent(workspaceId || 'main');
       const [accRes, analyticsRes] = await Promise.all([
-        api.get('/meta-ads/accounts'),
-        api.get('/meta-ads/analytics').catch(() => ({ data: {} })),
+        api.get(`/meta-ads/accounts?workspaceId=${wsQuery}`),
+        api.get(`/meta-ads/analytics?workspaceId=${wsQuery}`).catch(() => ({ data: {} })),
       ]);
       if (accRes.data?.success) {
         setAdAccounts(accRes.data.accounts || []);
+        if (Array.isArray(accRes.data.workspaces) && accRes.data.workspaces.length > 0) {
+          setWorkspaces(accRes.data.workspaces);
+        }
         setSelectedAdAccountId(accRes.data.config?.adAccountId || accRes.data.accounts?.[0]?.id || '');
         setSelectedPageId(accRes.data.config?.pageId || '');
       }
-      if (analyticsRes.data?.success) {
+      if (analyticsRes.data?.success && analyticsRes.data?.analytics) {
         setAnalytics(analyticsRes.data.analytics);
+      } else {
+        setAnalytics({ adSpend: 0, leads: 0, costPerLead: 0, roiPercent: 0, roas: 0 });
       }
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to fetch Ad Accounts.');
     } finally {
       setLoadingAccounts(false);
     }
-  }, []);
+  }, [workspaceId]);
 
   useEffect(() => {
     fetchMetaAdsData();
@@ -96,19 +108,36 @@ const MetaAdsManager = () => {
     <div className="p-4 sm:p-6 lg:p-8 bg-gray-50 min-h-screen">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Meta Ads Center</h1>
-          <p className="text-sm text-gray-600 mt-1">Connect Meta Ad Accounts, sync CRM audiences, and track ROI / Cost Per Lead (CPL).</p>
+          <div className="flex items-center gap-2 mb-2">
+            <Link to="/mobile" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-900 text-white text-xs font-bold">
+              <ArrowLeft size={13} /> Back to App
+            </Link>
+            <select
+              value={workspaceId}
+              onChange={(e) => setWorkspaceId(e.target.value)}
+              className="px-3 py-1 rounded-lg border border-indigo-300 bg-white text-gray-900 text-xs font-bold shadow-sm"
+            >
+              {workspaces.map((ws) => (
+                <option key={ws.id} value={ws.id}>
+                  🏢 {ws.name} {ws.hasAdAccount ? '• Ads Linked ✅' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Meta Ads &amp; ROI Center</h1>
+          <p className="text-sm text-gray-600 mt-1">Har Business / Store ID ka alag Meta Ad Account, AI Ad Creator &amp; Cost Per Lead (ROI) dekhein — chahe abhi ad chalu ho ya na ho.</p>
         </div>
         <div className="flex flex-wrap gap-3">
           <Link
             to="/campaigns"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm"
           >
-            <Sparkles size={16} /> Open AI Ads Studio & ROI
+            <Sparkles size={16} /> Open AI Ads Studio &amp; ROI
           </Link>
           <div className="w-64">
             <MetaConnectButton
               platform="meta-ads"
+              workspaceId={workspaceId}
               buttonText={adAccounts.length > 0 ? 'Reconnect Meta Ads' : 'Connect Meta Ads via Facebook'}
               onSuccess={(data) => {
                 if (data?.availableAdAccounts) setAdAccounts(data.availableAdAccounts);
@@ -121,27 +150,25 @@ const MetaAdsManager = () => {
         </div>
       </div>
 
-      {/* Live Summary KPI Strip */}
-      {analytics && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-            <p className="text-xs text-gray-500 font-semibold uppercase">30d Ad Spend</p>
-            <p className="text-2xl font-bold text-gray-900 mt-1">₹{Number(analytics.adSpend || 0).toLocaleString('en-IN')}</p>
-          </div>
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-            <p className="text-xs text-gray-500 font-semibold uppercase">Meta Ad Leads</p>
-            <p className="text-2xl font-bold text-green-600 mt-1">{analytics.leads || 0}</p>
-          </div>
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-            <p className="text-xs text-gray-500 font-semibold uppercase">Cost Per Lead (CPL)</p>
-            <p className="text-2xl font-bold text-amber-600 mt-1">₹{analytics.costPerLead || 0}</p>
-          </div>
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-            <p className="text-xs text-gray-500 font-semibold uppercase flex items-center gap-1"><TrendingUp size={13} /> ROI / ROAS</p>
-            <p className="text-2xl font-bold text-indigo-600 mt-1">{analytics.roiPercent || 0}% ({analytics.roas || 0}x)</p>
-          </div>
+      {/* Live Summary KPI Strip (Always visible per selected Business ID) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+          <p className="text-xs text-gray-500 font-semibold uppercase">30d Ad Spend</p>
+          <p className="text-2xl font-bold text-gray-900 mt-1">₹{Number(analytics?.adSpend || 0).toLocaleString('en-IN')}</p>
         </div>
-      )}
+        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+          <p className="text-xs text-gray-500 font-semibold uppercase">Meta Ad Leads</p>
+          <p className="text-2xl font-bold text-green-600 mt-1">{analytics?.leads || 0}</p>
+        </div>
+        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+          <p className="text-xs text-gray-500 font-semibold uppercase">Cost Per Lead (CPL)</p>
+          <p className="text-2xl font-bold text-amber-600 mt-1">₹{analytics?.costPerLead || 0}</p>
+        </div>
+        <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200">
+          <p className="text-xs text-gray-500 font-semibold uppercase flex items-center gap-1"><TrendingUp size={13} /> ROI / ROAS</p>
+          <p className="text-2xl font-bold text-indigo-600 mt-1">{analytics?.roiPercent || 0}% ({analytics?.roas || 0}x)</p>
+        </div>
+      </div>
 
       {/* Ad Accounts Section */}
       <div className="mb-8">

@@ -85,7 +85,8 @@ export default function GoogleBusinessProfile() {
         openingHours: card.openingHours || '',
         googleRating: Number(card.googleRating || 0),
         userRatingCount: Number(card.userRatingCount || card.googleReviewCount || 0),
-        lastRatingSyncedAt: card.lastRatingSyncedAt || null
+        lastRatingSyncedAt: card.lastRatingSyncedAt || null,
+        activeWhatsappPhone: dbUser.whatsappConfig?.displayPhoneNumber || dbUser.ownerPhone || dbUser.phone || ''
       });
       setSearchQuery([bizName, dbUser.city].filter(Boolean).join(' ').trim());
     } else {
@@ -104,7 +105,8 @@ export default function GoogleBusinessProfile() {
         openingHours: card.openingHours || ws?.openingHours || '',
         googleRating: Number(card.googleRating || 0),
         userRatingCount: Number(card.userRatingCount || card.googleReviewCount || 0),
-        lastRatingSyncedAt: card.lastRatingSyncedAt || null
+        lastRatingSyncedAt: card.lastRatingSyncedAt || null,
+        activeWhatsappPhone: ws?.whatsappConfig?.displayPhoneNumber || ws?.ownerPhone || ws?.phone || dbUser.whatsappConfig?.displayPhoneNumber || dbUser.ownerPhone || ''
       });
       setSearchQuery([bizName, ws?.city || dbUser.city].filter(Boolean).join(' ').trim());
     }
@@ -613,16 +615,28 @@ export default function GoogleBusinessProfile() {
               </button>
             </div>
 
-            <a
-              href={`https://wa.me/?text=${encodeURIComponent(
-                `Namaste! ${form.businessName} ke saath aapka anubhav kaisa raha? Kripya apna keemti feedback/review yahan dein: ${activeQrTarget}`
-              )}`}
-              target="_blank"
-              rel="noreferrer"
+            <div className="w-full px-3 py-2 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-[11px] text-emerald-200 text-left">
+              <strong>📱 Active Review &amp; Chat WhatsApp Number:</strong>{' '}
+              <span className="font-mono text-emerald-300">
+                {form.activeWhatsappPhone || 'Set number in Settings → Business Profile'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const msg = `Namaste! ${form.businessName} ke saath aapka anubhav kaisa raha? Kripya apna keemti feedback/review yahan dein: ${activeQrTarget}`;
+                const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                if (window.AndroidBridge?.openInExternalBrowser) {
+                  window.AndroidBridge.openInExternalBrowser(waUrl);
+                } else {
+                  window.open(waUrl, '_blank', 'noopener,noreferrer');
+                }
+              }}
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-md"
             >
               <Share2 size={14} /> WhatsApp par Review Maangein
-            </a>
+            </button>
           </div>
         </div>
       </div>

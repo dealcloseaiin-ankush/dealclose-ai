@@ -2074,6 +2074,7 @@ const resolveDigitalCardUserAndProfile = async (userId, wsParam) => {
     designation: targetWs?.designation || cardConfig.designation || (targetWs ? 'Branch Manager' : 'Business Owner'),
     tagline: (targetWs ? targetWs.description : '') || cardConfig.tagline || brandKit.category || user.businessDescription || 'Welcome to our official digital profile',
     phone,
+    whatsappNumber: (targetWs?.whatsappConfig?.displayPhoneNumber || targetWs?.phone || user.whatsappConfig?.displayPhoneNumber || phone || ''),
     email,
     logoUrl: resolvedLogoUrl,
     address,

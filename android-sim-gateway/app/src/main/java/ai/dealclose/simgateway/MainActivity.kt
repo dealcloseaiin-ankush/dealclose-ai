@@ -186,6 +186,35 @@ class MainActivity : AppCompatActivity() {
                     nativeBridge.downloadAndInstallUpdate(url, "latest")
                     return true
                 }
+                if (url.startsWith("tel:", ignoreCase = true) ||
+                    url.startsWith("mailto:", ignoreCase = true) ||
+                    url.startsWith("whatsapp:", ignoreCase = true) ||
+                    url.startsWith("upi:", ignoreCase = true) ||
+                    url.contains("wa.me/", ignoreCase = true) ||
+                    url.contains("api.whatsapp.com", ignoreCase = true) ||
+                    url.contains("maps.google.", ignoreCase = true) ||
+                    url.contains("maps.app.goo.gl", ignoreCase = true) ||
+                    url.contains("search.google.com/local/writereview", ignoreCase = true) ||
+                    url.contains("g.page/", ignoreCase = true)
+                ) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (e: Throwable) {
+                        Toast.makeText(this@MainActivity, "App open nahi ho paaya", Toast.LENGTH_SHORT).show()
+                    }
+                    return true
+                }
+                if (url.startsWith("intent://", ignoreCase = true)) {
+                    try {
+                        val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                    } catch (_: Throwable) {}
+                    return true
+                }
                 return false
             }
 

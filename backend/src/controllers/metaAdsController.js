@@ -53,11 +53,22 @@ exports.createAudience = async (req, res) => {
 exports.getAdAccounts = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
     const user = await User.findById(userId).lean();
-    const { accessToken, adAccountId, pageId, pixelId } = resolveMetaCredentials(user);
+    const { accessToken, adAccountId, pageId, pixelId } = resolveMetaCredentials(user, workspaceId);
+
+    const workspacesList = [
+      { id: 'main', name: user?.businessName || 'Main Business', hasAdAccount: Boolean(user?.metaAdsConfig?.adAccountId), adAccountId: user?.metaAdsConfig?.adAccountId || '' },
+      ...(user?.workspaces || []).map((w) => ({
+        id: String(w._id),
+        name: w.name,
+        hasAdAccount: Boolean(w.metaAdsConfig?.adAccountId),
+        adAccountId: w.metaAdsConfig?.adAccountId || ''
+      }))
+    ];
 
     if (!accessToken) {
-      return res.status(200).json({ success: true, accounts: [], config: { adAccountId, pageId, pixelId } });
+      return res.status(200).json({ success: true, accounts: [], config: { adAccountId, pageId, pixelId }, workspaces: workspacesList });
     }
 
     const accounts = await metaAdsService.getAdAccounts(accessToken);
@@ -65,6 +76,7 @@ exports.getAdAccounts = async (req, res) => {
       success: true,
       accounts: accounts || [],
       config: { adAccountId, pageId, pixelId },
+      workspaces: workspacesList,
     });
   } catch (error) {
     console.error('Meta Ad Accounts Controller Error:', error.message);
@@ -376,9 +388,15 @@ exports.getAnalyticsAndRoi = async (req, res) => {
     const user = await User.findById(userId).lean();
     const creds = resolveMetaCredentials(user, workspaceId);
 
+    const wsFilter = (!workspaceId || workspaceId === 'all')
+      ? {}
+      : (workspaceId === 'main'
+          ? { $or: [{ workspaceId: 'main' }, { workspaceId: { $exists: false } }, { workspaceId: null }, { workspaceId: '' }] }
+          : { workspaceId: String(workspaceId) });
+
     const [localCampaigns, crmLeads] = await Promise.all([
-      Campaign.find({ userId }).sort({ createdAt: -1 }).lean(),
-      Lead.find({ userId, status: { $ne: 'deleted' } }).select('status dealValue source metaCampaignId metaAdId createdAt').lean(),
+      Campaign.find({ userId, ...wsFilter }).sort({ createdAt: -1 }).lean(),
+      Lead.find({ userId, status: { $ne: 'deleted' }, ...wsFilter }).select('status dealValue source metaCampaignId metaAdId createdAt').lean(),
     ]);
 
     const warmLeadsCount = crmLeads.filter((l) => ['new', 'contacted', 'interested', 'negotiating', 'warm', 'hot'].includes(l.status)).length;
