@@ -4,7 +4,7 @@ import api from '../services/api';
 export const DEFAULT_APK_URL =
   'https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk';
 export const PROXY_APK_URL =
-  'https://dealclose-ai.onrender.com/api/gateway/download-apk';
+  'https://dealclose-ai.onrender.com/api/gateway/download-apk?file=dealclose-sim-gateway.apk';
 
 export function compareSemver(a = '', b = '') {
   const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -222,17 +222,25 @@ export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVers
       toast.error('Direct download slow hai — Browser download khol rahe hain...', { id: 'apk-dl-toast', duration: 5000 });
       onFinish?.({ mode: 'native_bridge', ok: false, downloadUrl: safeProxyUrl });
     };
-    window.AndroidBridge.downloadAndInstallUpdate(apkUrl || safeProxyUrl, latestVersion || 'latest');
+    window.AndroidBridge.downloadAndInstallUpdate(safeProxyUrl || apkUrl, latestVersion || 'latest');
     setTimeout(() => onFinish?.({ mode: 'native_bridge', timedOut: true, downloadUrl: safeProxyUrl }), 20000);
     return { mode: 'native_bridge', downloadUrl: safeProxyUrl };
   }
 
   // Legacy Android APK (< v1.8.6) without in-app FileProvider installer
   if (info.isNativeApk) {
-    startHiddenAnchorDownload(safeProxyUrl);
+    // Use direct window.open / navigation with .apk query param so older WebView DownloadListener & shouldOverrideUrlLoading intercept reliably
+    try {
+      const opened = window.open(safeProxyUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        startHiddenAnchorDownload(safeProxyUrl);
+      }
+    } catch {
+      startHiddenAnchorDownload(safeProxyUrl);
+    }
     toast.success(
-      'Download shuru kiya gaya! Upar Notification bar ya "Files → Downloads" me dealclose-sim-gateway.apk par tap karke Install karein (ya link copy karke Chrome me kholein).',
-      { id: 'apk-dl-toast', duration: 8000 }
+      'Download shuru ho gaya! Notification bar ya "Files → Downloads" me dealclose-sim-gateway.apk par tap karke Install karein (agar "App not installed" aaye toh purana app ek baar uninstall karke install karein).',
+      { id: 'apk-dl-toast', duration: 9000 }
     );
     const result = { mode: 'legacy_apk', legacyApkFallback: true, downloadUrl: safeProxyUrl };
     onFinish?.(result);
@@ -260,11 +268,15 @@ export function openApkInExternalBrowser(apkUrl = DEFAULT_APK_URL) {
     return;
   }
   if (typeof window !== 'undefined' && getInstalledAppInfo().isNativeApk) {
+    try {
+      window.location.href = safeProxyUrl;
+    } catch {
+      startHiddenAnchorDownload(safeProxyUrl);
+    }
     toast.success('Download Android Downloads me shuru ho raha hai — ya Chrome me link paste karein.', {
       id: 'apk-dl-toast',
       duration: 7000
     });
-    startHiddenAnchorDownload(safeProxyUrl);
     return;
   }
   window.open(safeProxyUrl || apkUrl, '_blank', 'noopener,noreferrer');

@@ -251,7 +251,7 @@ export default function AppUpdatePopup() {
           {legacyGuideUrl && (
             <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-[11px] text-amber-200 leading-relaxed space-y-1.5">
               <div>
-                📲 Purane v{apkUpdate.installedVersion} me auto-installer nahi tha. Download phone ke <strong>Notification / Downloads</strong> folder me gaya hai — wahan tap karke Install karein, ya link copy karke Chrome me kholein:
+                📲 Purane v{apkUpdate.installedVersion} me auto-installer nahi tha. Download phone ke <strong>Notification / Downloads</strong> folder me gaya hai — wahan tap karke Install karein (agar <em>App not installed</em> error aaye toh purana app ek baar uninstall karke install karein), ya Chrome me kholein:
               </div>
               <button
                 type="button"
