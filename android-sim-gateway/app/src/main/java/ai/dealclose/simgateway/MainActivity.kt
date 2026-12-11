@@ -145,7 +145,7 @@ class MainActivity : AppCompatActivity() {
 
         webViewApp.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             try {
-                if (url.contains(".apk", ignoreCase = true) || mimeType == "application/vnd.android.package-archive") {
+                if (url.contains(".apk", ignoreCase = true) || url.contains("download-apk", ignoreCase = true) || mimeType == "application/vnd.android.package-archive") {
                     nativeBridge.downloadAndInstallUpdate(url, "latest")
                     return@setDownloadListener
                 }
@@ -173,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         webViewApp.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
-                if (url.contains(".apk", ignoreCase = true)) {
+                if (url.contains(".apk", ignoreCase = true) || url.contains("download-apk", ignoreCase = true)) {
                     nativeBridge.downloadAndInstallUpdate(url, "latest")
                     return true
                 }
