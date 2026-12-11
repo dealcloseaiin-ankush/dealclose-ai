@@ -6,6 +6,7 @@ import MetaConnectButton from '../components/MetaConnectButton';
 import WhatsAppNumberModal from '../components/WhatsAppNumberModal';
 import AppVersionCard from '../components/AppVersionCard';
 import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
+import { normalizeSocialUrl, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
 export default function Settings() {
   const [waNumberModalWs, setWaNumberModalWs] = useState(null);
@@ -117,10 +118,24 @@ export default function Settings() {
   };
 
   const handleSelectGooglePlace = (place) => {
-    const reviewUrl = place.review_url || place.google_maps_url || `https://search.google.com/local/writereview?placeid=${place.place_id}`;
-    setConfig(prev => ({ ...prev, googleReviewLink: reviewUrl }));
+    const placeId = place.placeId || place.place_id || '';
+    const reviewUrl = place.review_url || (placeId ? `https://search.google.com/local/writereview?placeid=${placeId}` : (place.googleMapsUri || place.google_maps_url || ''));
+    const placeAddress = place.address || place.formattedAddress || '';
+    const mapsUrl = resolveMapsDirectionsUrl({
+      mapsUrl: place.googleMapsUri || place.google_maps_url || '',
+      googlePlaceId: placeId,
+      businessName: place.name || config.businessName,
+      address: placeAddress
+    });
+    setConfig(prev => ({
+      ...prev,
+      googleReviewLink: reviewUrl,
+      address: placeAddress || prev.address || '',
+      mapsUrl: mapsUrl || prev.mapsUrl || '',
+      googlePlaceId: placeId || prev.googlePlaceId || ''
+    }));
     setShowGoogleDropdown(false);
-    alert(`🎉 Google Business Linked: ${place.name} (⭐ ${place.rating || 'N/A'}★ - ${place.user_ratings_total || 0} reviews)`);
+    alert(`🎉 Google Business Linked: ${place.name} (⭐ ${place.rating || 'N/A'}★ - ${place.userRatingCount || place.user_ratings_total || 0} reviews)${placeAddress ? `\n📍 ${placeAddress}` : ''}`);
   };
 
   // --- Functions ---
@@ -407,11 +422,13 @@ export default function Settings() {
           phone: config.twilioPhone
         },
         digitalCardConfig: {
-          instagram: config.instagramLink,
-          facebook: config.facebookLink,
-          youtube: config.youtubeLink,
+          instagram: normalizeSocialUrl(config.instagramLink, 'instagram'),
+          facebook: normalizeSocialUrl(config.facebookLink, 'facebook'),
+          youtube: normalizeSocialUrl(config.youtubeLink, 'youtube'),
           googleReview: config.googleReviewLink,
-          website: config.websiteLink,
+          googleBusiness: config.googleReviewLink,
+          googlePlaceId: config.googlePlaceId || '',
+          website: config.websiteLink ? normalizeSocialUrl(config.websiteLink, 'website') : '',
           avatarUrl: finalLogoUrl || config.brandKit?.logoUrl || '',
           ownerName: config.ownerName || '',
           designation: config.designation || '',
@@ -802,7 +819,7 @@ export default function Settings() {
                               <input type="text" value={getUsername(config.facebookLink, 'https://facebook.com/')} onChange={(e) => handleSocialLinkChange('facebookLink', 'https://facebook.com/', e)} placeholder="page_name" className="w-full bg-transparent p-2 text-white text-sm outline-none" />
                             </div>
                           </div>
-                          <input type="text" name="youtubeLink" value={config.youtubeLink || ''} onChange={handleChange} placeholder="▶️ YouTube Channel URL" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-purple-500 outline-none md:col-span-2" />
+                          <input type="text" name="youtubeLink" value={config.youtubeLink || ''} onChange={handleChange} placeholder="▶️ YouTube Channel URL, @handle ya UC... ID" className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-2.5 text-white text-sm focus:border-purple-500 outline-none md:col-span-2" />
                           <div className="relative">
                             <div className="flex gap-2">
                               <input 

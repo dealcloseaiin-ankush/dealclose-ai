@@ -7,6 +7,7 @@ import {
   ShieldAlert, Star, Share2, Copy,
   Download, Mail, Navigation, Play, Tag, Zap, QrCode, X, UserPlus, CheckCircle2
 } from 'lucide-react';
+import { normalizeSocialUrl, resolveMapsDirectionsUrl, openExternalLink } from '../utils/socialLinks';
 
 const InstagramIcon = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -146,7 +147,9 @@ export default function DigitalCard() {
               email: targetWs?.email || savedData.email || '',
               logoUrl: targetWs?.logoUrl || targetWs?.logo || savedData.brandKit?.logoUrl || savedData.logo || cardCfg.avatarUrl || savedData.instagramConfig?.profilePictureUrl || '',
               address: targetWs?.address || cardCfg.address || savedData.brandKit?.address || '',
-              mapsUrl: targetWs?.mapsUrl || cardCfg.mapsUrl || targetWs?.googleBusinessLink || cardCfg.googleBusiness || '',
+              mapsUrl: targetWs?.mapsUrl || cardCfg.mapsUrl || '',
+              googlePlaceId: targetWs?.googlePlaceId || cardCfg.googlePlaceId || '',
+              openingHours: targetWs?.openingHours || cardCfg.openingHours || '',
               upiId: targetWs?.upiId || cardCfg.upiId || '',
               socialLinks: {
                 instagram: targetWs?.instagramLink || targetWs?.instagram || cardCfg.instagram || (savedData.instagramConfig?.username ? `https://instagram.com/${savedData.instagramConfig.username}` : ''),
@@ -154,7 +157,8 @@ export default function DigitalCard() {
                 facebook: targetWs?.facebookLink || targetWs?.facebook || cardCfg.facebook || '',
                 googleReview: targetWs?.googleBusinessLink || cardCfg.googleReview || '',
                 website: targetWs?.website || targetWs?.externalApiUrl || cardCfg.website || savedData.externalApiUrl || '',
-                upiId: targetWs?.upiId || cardCfg.upiId || ''
+                upiId: targetWs?.upiId || cardCfg.upiId || '',
+                hasWaCatalog: Boolean(cardCfg.hasWaCatalog || targetWs?.hasWaCatalog)
               },
               products: Array.isArray(cardCfg.products) ? cardCfg.products : [],
               customLinks: targetWs?.customLinks || cardCfg.customLinks || [],
@@ -178,13 +182,24 @@ export default function DigitalCard() {
           setBusinessAddress(cardData.address || '');
           setBusinessOpeningHours(cardData.openingHours || '');
           setBusinessTypeBadge(cardData.businessType || '');
-          setBusinessMapsUrl(cardData.mapsUrl || (cardData.address ? `https://maps.google.com/?q=${encodeURIComponent(cardData.address)}` : ''));
+          const rawLinks = cardData.socialLinks || {};
+          const normalizedLinks = {
+            ...rawLinks,
+            instagram: normalizeSocialUrl(rawLinks.instagram, 'instagram'),
+            youtube: normalizeSocialUrl(rawLinks.youtube, 'youtube'),
+            facebook: normalizeSocialUrl(rawLinks.facebook, 'facebook'),
+            website: rawLinks.website ? normalizeSocialUrl(rawLinks.website, 'website') : '',
+            upiId: rawLinks.upiId || cardData.upiId || ''
+          };
+          setBusinessMapsUrl(resolveMapsDirectionsUrl({
+            mapsUrl: cardData.mapsUrl,
+            googlePlaceId: cardData.googlePlaceId,
+            businessName: cardData.businessName,
+            address: cardData.address
+          }));
           setLogoUrl(cardData.logoUrl || '');
           setLogoError(false);
-          setCardLinks({
-            ...(cardData.socialLinks || {}),
-            upiId: cardData.socialLinks?.upiId || cardData.upiId || ''
-          });
+          setCardLinks(normalizedLinks);
           setCustomLinks(cardData.customLinks || []);
           setProducts(cardData.products || []);
           setRecentMedia(cardData.recentMedia || []);
@@ -278,7 +293,7 @@ export default function DigitalCard() {
     }
   };
 
-  // 🚀 Track Link Click on Server & CRM Lead Capture
+  // 🚀 Track Link Click on Server & CRM Lead Capture + route external apps cleanly inside APK
   const handleLinkClick = async (link, e) => {
     try {
       api.post('/tracking/click-link', {
@@ -288,7 +303,10 @@ export default function DigitalCard() {
         linkTitle: link.title,
         linkUrl: link.url
       }).catch(err => console.debug('Click track skipped:', err));
-    } catch (e) {}
+    } catch (err) {}
+    if (e && link?.url && /^https?:\/\//i.test(link.url)) {
+      openExternalLink(link.url, e);
+    }
   };
 
   // Helper to render icon by name
@@ -346,7 +364,7 @@ export default function DigitalCard() {
     const hasValidReviewUrl = rawReviewUrl && !rawReviewUrl.endsWith('-review');
 
     if (hasValidReviewUrl) {
-      window.open(rawReviewUrl, '_blank', 'noopener,noreferrer');
+      openExternalLink(rawReviewUrl);
       setCopiedMsg('✅ Review text copy ho gaya! Nayi tab me Google Review box me long-press karke Paste & Post karein.');
       setReviewCompleted(true);
     } else {
@@ -408,7 +426,7 @@ export default function DigitalCard() {
   const handleShareOnWhatsApp = () => {
     const currentUrl = window.location.href;
     const shareText = `Connect with *${businessName}*! Check our Smart NFC Visiting Card, 5-Star Reviews, & Location here:\n👉 ${currentUrl}`;
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank');
+    openExternalLink(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`);
   };
 
   // Copy Card Link
@@ -691,6 +709,7 @@ export default function DigitalCard() {
                       href={`https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hi ${businessName}! I am interested in "${item.name || item.title}" (${item.price || ''}) from your digital card.`)}`}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => openExternalLink(`https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hi ${businessName}! I am interested in "${item.name || item.title}" (${item.price || ''}) from your digital card.`)}`, e)}
                       className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/30 rounded-xl text-[10px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95"
                     >
                       <span>Inquire 💬</span>
@@ -700,41 +719,55 @@ export default function DigitalCard() {
               ))}
             </div>
 
-            {businessPhone && (
+            {businessPhone && (() => {
+              const catalogUrl = cardLinks?.hasWaCatalog
+                ? `https://wa.me/c/${formatWaDigits(businessPhone)}`
+                : `https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Namaste ${businessName}! Mujhe aapka product catalog aur price list WhatsApp par chahiye.`)}`;
+              return (
+                <a
+                  href={catalogUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => openExternalLink(catalogUrl, e)}
+                  className="w-full py-2.5 px-3 bg-[#122e1b]/80 hover:bg-[#163821] border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
+                >
+                  <ShoppingBag className="w-4 h-4 text-emerald-400" />
+                  <span>{cardLinks?.hasWaCatalog ? 'Open Full Catalog on WhatsApp ↗' : 'Ask Full Price List on WhatsApp ↗'}</span>
+                </a>
+              );
+            })()}
+          </div>
+        ) : businessPhone ? (() => {
+          const waCatalogFallbackUrl = cardLinks?.hasWaCatalog
+            ? `https://wa.me/c/${formatWaDigits(businessPhone)}`
+            : `https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Namaste ${businessName}! Please apna product catalog aur price list WhatsApp par bhejein.`)}`;
+          return (
+            <div className="pt-1">
               <a
-                href={`https://wa.me/c/${formatWaDigits(businessPhone)}`}
+                href={waCatalogFallbackUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="w-full py-2.5 px-3 bg-[#122e1b]/80 hover:bg-[#163821] border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
+                onClick={(e) => openExternalLink(waCatalogFallbackUrl, e)}
+                className="w-full p-3.5 bg-gradient-to-r from-emerald-950/40 to-[#122e1b] hover:from-emerald-950/70 hover:to-[#163821] border border-emerald-500/40 rounded-2xl flex items-center justify-between group transition-all shadow-md"
               >
-                <ShoppingBag className="w-4 h-4 text-emerald-400" />
-                <span>Open Full Catalog on WhatsApp ↗</span>
-              </a>
-            )}
-          </div>
-        ) : businessPhone ? (
-          <div className="pt-1">
-            <a
-              href={`https://wa.me/c/${businessPhone.replace(/[^0-9]/g, '')}`}
-              target="_blank"
-              rel="noreferrer"
-              className="w-full p-3.5 bg-gradient-to-r from-emerald-950/40 to-[#122e1b] hover:from-emerald-950/70 hover:to-[#163821] border border-emerald-500/40 rounded-2xl flex items-center justify-between group transition-all shadow-md"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                  <ShoppingBag className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white group-hover:text-emerald-300">
-                    Browse WhatsApp Business Catalog
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                    <ShoppingBag className="w-5 h-5" />
                   </div>
-                  <span className="text-[10px] text-gray-400">View all items & pricing directly on WhatsApp</span>
+                  <div>
+                    <div className="text-xs font-bold text-white group-hover:text-emerald-300">
+                      {cardLinks?.hasWaCatalog ? 'Browse WhatsApp Business Catalog' : 'Get Catalog & Price List on WhatsApp'}
+                    </div>
+                    <span className="text-[10px] text-gray-400">
+                      {cardLinks?.hasWaCatalog ? 'View all items & pricing directly on WhatsApp' : 'Chat directly on WhatsApp for products & pricing'}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <ExternalLink className="w-4 h-4 text-emerald-400" />
-            </a>
-          </div>
-        ) : null)}
+                <ExternalLink className="w-4 h-4 text-emerald-400" />
+              </a>
+            </div>
+          );
+        })() : null)}
 
         {/* ─────────────────────────────────────────────────────────────
             🎥 SCROLLABLE INSTAGRAM REELS & YOUTUBE VIDEOS SHOWCASE
@@ -752,6 +785,7 @@ export default function DigitalCard() {
                       href={cardLinks.instagram}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => openExternalLink(cardLinks.instagram, e)}
                       className="text-[10px] text-pink-400 hover:underline font-bold"
                     >
                       Open IG ↗
@@ -767,6 +801,7 @@ export default function DigitalCard() {
                         href={post.permalink || cardLinks?.instagram || '#'}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(e) => openExternalLink(post.permalink || cardLinks?.instagram, e)}
                         className="w-36 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-pink-500/60 group shadow-md flex flex-col"
                       >
                         <div className="relative h-40 w-full bg-gray-900 overflow-hidden">
@@ -800,6 +835,7 @@ export default function DigitalCard() {
                     href={cardLinks?.instagram}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={(e) => openExternalLink(cardLinks?.instagram, e)}
                     className="p-3 bg-gradient-to-r from-pink-950/30 to-purple-950/30 border border-pink-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-pink-400"
                   >
                     <span className="text-pink-200 font-bold">📸 View Latest Reels &amp; Updates on Instagram</span>
@@ -820,6 +856,7 @@ export default function DigitalCard() {
                       href={cardLinks.youtube}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) => openExternalLink(cardLinks.youtube, e)}
                       className="text-[10px] text-red-400 hover:underline font-bold"
                     >
                       Channel ↗
@@ -859,6 +896,7 @@ export default function DigitalCard() {
                     href={cardLinks?.youtube}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={(e) => openExternalLink(cardLinks?.youtube, e)}
                     className="p-3 bg-gradient-to-r from-red-950/30 to-gray-900 border border-red-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-red-400"
                   >
                     <span className="text-red-200 font-bold">▶️ Watch Our Latest Videos on YouTube</span>
@@ -913,6 +951,10 @@ export default function DigitalCard() {
                   href={businessMapsUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => {
+                    handleLinkClick({ title: 'Google Maps Directions', url: businessMapsUrl });
+                    openExternalLink(businessMapsUrl, e);
+                  }}
                   className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
                 >
                   <Navigation className="w-3.5 h-3.5" />
@@ -925,7 +967,10 @@ export default function DigitalCard() {
                   href={cardLinks.googleReview}
                   target="_blank"
                   rel="noreferrer"
-                  onClick={() => handleLinkClick({ title: 'Google Business Profile', url: cardLinks.googleReview })}
+                  onClick={(e) => {
+                    handleLinkClick({ title: 'Google Business Profile', url: cardLinks.googleReview });
+                    openExternalLink(cardLinks.googleReview, e);
+                  }}
                   className="w-full py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
@@ -1192,7 +1237,10 @@ export default function DigitalCard() {
                 href={cardLinks.instagram}
                 target="_blank"
                 rel="noreferrer"
-                onClick={() => handleLinkClick({ title: 'Instagram Profile', url: cardLinks.instagram })}
+                onClick={(e) => {
+                  handleLinkClick({ title: 'Instagram Profile', url: cardLinks.instagram });
+                  openExternalLink(cardLinks.instagram, e);
+                }}
                 className="py-2.5 px-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:opacity-90 transition-all active:scale-98"
               >
                 <InstagramIcon className="w-4 h-4" />
@@ -1205,7 +1253,10 @@ export default function DigitalCard() {
                 href={cardLinks.youtube}
                 target="_blank"
                 rel="noreferrer"
-                onClick={() => handleLinkClick({ title: 'YouTube Channel', url: cardLinks.youtube })}
+                onClick={(e) => {
+                  handleLinkClick({ title: 'YouTube Channel', url: cardLinks.youtube });
+                  openExternalLink(cardLinks.youtube, e);
+                }}
                 className="py-2.5 px-3 bg-red-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:bg-red-500 transition-all active:scale-98"
               >
                 <YoutubeIcon className="w-4 h-4" />
@@ -1218,7 +1269,10 @@ export default function DigitalCard() {
                 href={cardLinks.facebook}
                 target="_blank"
                 rel="noreferrer"
-                onClick={() => handleLinkClick({ title: 'Facebook Page', url: cardLinks.facebook })}
+                onClick={(e) => {
+                  handleLinkClick({ title: 'Facebook Page', url: cardLinks.facebook });
+                  openExternalLink(cardLinks.facebook, e);
+                }}
                 className="py-2.5 px-3 bg-blue-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:bg-blue-500 transition-all active:scale-98"
               >
                 <FacebookIcon className="w-4 h-4" />
@@ -1231,7 +1285,10 @@ export default function DigitalCard() {
                 href={cardLinks.website}
                 target="_blank"
                 rel="noreferrer"
-                onClick={() => handleLinkClick({ title: 'Official Website', url: cardLinks.website })}
+                onClick={(e) => {
+                  handleLinkClick({ title: 'Official Website', url: cardLinks.website });
+                  openExternalLink(cardLinks.website, e);
+                }}
                 className="py-2.5 px-3 bg-gray-900 border border-gray-700 text-gray-200 rounded-xl flex items-center justify-center gap-1.5 hover:text-white transition-all active:scale-98"
               >
                 <Globe className="w-4 h-4" />
@@ -1353,6 +1410,7 @@ export default function DigitalCard() {
                 href={activeYtVideo.url}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => openExternalLink(activeYtVideo.url, e)}
                 className="text-xs font-bold text-red-400 hover:underline flex items-center gap-1"
               >
                 Open in YouTube App <ExternalLink className="w-3.5 h-3.5" />

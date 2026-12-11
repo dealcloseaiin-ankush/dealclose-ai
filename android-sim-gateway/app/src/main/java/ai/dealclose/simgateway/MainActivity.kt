@@ -186,6 +186,10 @@ class MainActivity : AppCompatActivity() {
                     nativeBridge.downloadAndInstallUpdate(url, "latest")
                     return true
                 }
+                val isOAuthUrl = url.contains("oauth", ignoreCase = true) ||
+                    url.contains("dialog/", ignoreCase = true) ||
+                    url.contains("api.instagram.com", ignoreCase = true) ||
+                    url.contains("m.facebook.com/login", ignoreCase = true)
                 if (url.startsWith("tel:", ignoreCase = true) ||
                     url.startsWith("mailto:", ignoreCase = true) ||
                     url.startsWith("whatsapp:", ignoreCase = true) ||
@@ -194,8 +198,17 @@ class MainActivity : AppCompatActivity() {
                     url.contains("api.whatsapp.com", ignoreCase = true) ||
                     url.contains("maps.google.", ignoreCase = true) ||
                     url.contains("maps.app.goo.gl", ignoreCase = true) ||
+                    url.contains("google.com/maps", ignoreCase = true) ||
+                    url.contains("goo.gl/maps", ignoreCase = true) ||
                     url.contains("search.google.com/local/writereview", ignoreCase = true) ||
-                    url.contains("g.page/", ignoreCase = true)
+                    url.contains("g.page/", ignoreCase = true) ||
+                    url.contains("youtube.com", ignoreCase = true) ||
+                    url.contains("youtu.be", ignoreCase = true) ||
+                    (!isOAuthUrl && (
+                        url.contains("instagram.com/", ignoreCase = true) ||
+                        url.contains("facebook.com/", ignoreCase = true) ||
+                        url.contains("fb.com/", ignoreCase = true)
+                    ))
                 ) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

@@ -658,7 +658,7 @@ const performVerificationAndTriggerAPITests = async (igBusinessAccountId, access
     let nextUrl = accountsUrl;
     let nextParams = {
       access_token: longLivedToken,
-      fields: 'id,name,picture,access_token,instagram_business_account{id,username,profile_picture_url}',
+      fields: 'id,name,link,username,picture,access_token,instagram_business_account{id,username,profile_picture_url}',
       limit: 100,
     };
 
@@ -686,6 +686,7 @@ const performVerificationAndTriggerAPITests = async (igBusinessAccountId, access
             accountId: page.instagram_business_account.id, // This is the instagramBusinessAccountId
             pageId: page.id,
             pageName: page.name,
+            pageUrl: page.link || (page.username ? `https://www.facebook.com/${page.username}` : `https://www.facebook.com/${page.id}`),
             pageToken: page.access_token, // Page-specific access token
             // ✅ FIX: Add username and profile picture to the pending connection data.
             // This information is now required by the frontend account picker modal.
@@ -1039,13 +1040,37 @@ exports.instagramConnectSelected = async (req, res) => {
     console.log("[IG DEBUG] 6. Prepared final 'instagramConfig' object to save in DB.");
  
     // Step 3: Save the connection details to the correct workspace in the User model
+    // AND automatically sync connected Facebook Page URL so FB Page links along with IG in one step
     const workspaceId = pending.workspaceId || 'main';
+    const resolvedPageUrl = selected.pageUrl || (selected.pageId ? `https://www.facebook.com/${selected.pageId}` : '');
     const filter = workspaceId !== 'main' ? { _id: userId, 'workspaces._id': workspaceId } : { _id: userId };
-    const update = workspaceId !== 'main'
-      ? { $set: { 'workspaces.$.instagramConfig': instagramConfig } }
-      : { $set: { instagramConfig } };
- 
-    await User.updateOne(filter, update);
+
+    let setFields;
+    if (workspaceId !== 'main') {
+      const targetWsObj = (user.workspaces || []).find(w => String(w._id) === String(workspaceId));
+      const existingFb = targetWsObj?.facebookLink || targetWsObj?.facebook || '';
+      const shouldAutoFillFb = resolvedPageUrl && (!existingFb || /facebook\.com\/dealclose$/i.test(existingFb));
+      setFields = {
+        'workspaces.$.instagramConfig': instagramConfig,
+        ...(shouldAutoFillFb ? {
+          'workspaces.$.facebookLink': resolvedPageUrl,
+          'workspaces.$.facebook': resolvedPageUrl,
+          'workspaces.$.digitalCardConfig.facebook': resolvedPageUrl
+        } : {})
+      };
+    } else {
+      const existingFb = user.digitalCardConfig?.facebook || user.brandKit?.facebook || '';
+      const shouldAutoFillFb = resolvedPageUrl && (!existingFb || /facebook\.com\/dealclose$/i.test(existingFb));
+      setFields = {
+        instagramConfig,
+        ...(shouldAutoFillFb ? {
+          'digitalCardConfig.facebook': resolvedPageUrl,
+          'brandKit.facebook': resolvedPageUrl
+        } : {})
+      };
+    }
+
+    await User.updateOne(filter, { $set: setFields });
     console.log(`[IG DEBUG] 7. Saved configuration to DB for Workspace: ${workspaceId}.`);
  
     // Step 4: Subscribe app to the selected Facebook Page for webhooks
@@ -2038,7 +2063,15 @@ const resolveDigitalCardUserAndProfile = async (userId, wsParam) => {
     : pickRealPhone(brandKit.phone, user.ownerPhone, user.whatsappConfig?.displayPhoneNumber, user.phone, user.officePhone);
   const email = targetWs?.email || brandKit.email || user.email || '';
   const address = targetWs?.address || cardConfig.address || brandKit.address || '';
-  const mapsUrl = targetWs?.mapsUrl || cardConfig.mapsUrl || targetWs?.googleBusinessLink || cardConfig.googleBusiness || (address ? `https://maps.google.com/?q=${encodeURIComponent(address)}` : '');
+  const resolvedPlaceId = targetWs?.googlePlaceId || cardConfig.googlePlaceId || '';
+  const rawMapsUrl = targetWs?.mapsUrl || cardConfig.mapsUrl || '';
+  const isInvalidMapsUrl = /local\/writereview/i.test(rawMapsUrl) || /g\.page\/r\/.*-review$/i.test(rawMapsUrl);
+  const mapsQuery = [businessName, address].filter(Boolean).join(', ');
+  const mapsUrl = (rawMapsUrl && !isInvalidMapsUrl)
+    ? rawMapsUrl
+    : (resolvedPlaceId
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery || businessName)}&query_place_id=${encodeURIComponent(resolvedPlaceId)}`
+        : (address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery || address)}` : ''));
   const resolvedUpiId = targetWs?.upiId || cardConfig.upiId || '';
 
   const resolvedLogoUrl =
@@ -2060,10 +2093,38 @@ const resolveDigitalCardUserAndProfile = async (userId, wsParam) => {
         image: item.imageUrl || ''
       }));
 
-  const rawGoogleReview = targetWs?.googleBusinessLink || cardConfig.googleReview || cardConfig.googleReviewLink || (cardConfig.googlePlaceId ? `https://search.google.com/local/writereview?placeid=${cardConfig.googlePlaceId}` : '');
+  const rawGoogleReview = targetWs?.googleBusinessLink || cardConfig.googleReview || cardConfig.googleReviewLink || (resolvedPlaceId ? `https://search.google.com/local/writereview?placeid=${resolvedPlaceId}` : '');
   const cleanGoogleReview = /g\.page\/r\/.*-review$/i.test(rawGoogleReview) && /dealclose-review|newpropertyhub-review|ganeshtradershsarangarh-review/i.test(rawGoogleReview)
     ? ''
     : rawGoogleReview;
+
+  const normalizeSocialUrl = (rawVal, platform) => {
+    const val = String(rawVal || '').trim();
+    if (!val) return '';
+    if (/^https?:\/\//i.test(val)) return val;
+    const clean = val.replace(/^\/+/, '');
+    if (platform === 'youtube') {
+      if (/^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\//i.test(clean)) return `https://${clean}`;
+      if (clean.startsWith('@')) return `https://www.youtube.com/${clean}`;
+      if (/^UC[a-zA-Z0-9_-]{18,}$/.test(clean)) return `https://www.youtube.com/channel/${clean}`;
+      if (/^(?:channel|c|user|shorts)\//i.test(clean) || /^watch\?v=/i.test(clean)) return `https://www.youtube.com/${clean}`;
+      return `https://www.youtube.com/@${clean.replace(/^@+/, '')}`;
+    }
+    if (platform === 'instagram') {
+      if (/^(?:www\.)?instagram\.com\//i.test(clean)) return `https://${clean}`;
+      return `https://www.instagram.com/${clean.replace(/^@+/, '')}`;
+    }
+    if (platform === 'facebook') {
+      if (/^(?:www\.|m\.)?(?:facebook\.com|fb\.com)\//i.test(clean)) return `https://${clean}`;
+      return `https://www.facebook.com/${clean.replace(/^@+/, '')}`;
+    }
+    return `https://${clean}`;
+  };
+
+  const rawIgLink = (targetWs ? (targetWs.instagramLink || targetWs.instagram) : '') || cardConfig.instagram || (activeIG?.username ? `https://instagram.com/${activeIG.username}` : '');
+  const rawYtLink = (targetWs ? targetWs.youtubeLink : '') || cardConfig.youtube || '';
+  const rawFbLink = (targetWs ? (targetWs.facebookLink || targetWs.facebook) : '') || cardConfig.facebook || (activeIG?.facebookPageId ? `https://www.facebook.com/${activeIG.facebookPageId}` : '');
+  const rawWebLink = (targetWs ? (targetWs.website || targetWs.externalApiUrl) : '') || cardConfig.website || user.externalApiUrl || '';
 
   const publicProfile = {
     userId: user._id,
@@ -2078,16 +2139,18 @@ const resolveDigitalCardUserAndProfile = async (userId, wsParam) => {
     email,
     logoUrl: resolvedLogoUrl,
     address,
-    openingHours: cardConfig.openingHours || '',
+    googlePlaceId: resolvedPlaceId,
+    openingHours: targetWs?.openingHours || cardConfig.openingHours || '',
     mapsUrl,
     upiId: resolvedUpiId,
     socialLinks: {
-      instagram: (targetWs ? (targetWs.instagramLink || targetWs.instagram) : '') || cardConfig.instagram || (activeIG?.username ? `https://instagram.com/${activeIG.username}` : ''),
-      youtube: (targetWs ? targetWs.youtubeLink : '') || cardConfig.youtube || '',
-      facebook: (targetWs ? (targetWs.facebookLink || targetWs.facebook) : '') || cardConfig.facebook || '',
+      instagram: normalizeSocialUrl(rawIgLink, 'instagram'),
+      youtube: normalizeSocialUrl(rawYtLink, 'youtube'),
+      facebook: normalizeSocialUrl(rawFbLink, 'facebook'),
       googleReview: cleanGoogleReview,
-      website: (targetWs ? (targetWs.website || targetWs.externalApiUrl) : '') || cardConfig.website || user.externalApiUrl || '',
-      upiId: resolvedUpiId
+      website: rawWebLink ? normalizeSocialUrl(rawWebLink, 'website') : '',
+      upiId: resolvedUpiId,
+      hasWaCatalog: Boolean(cardConfig.hasWaCatalog || targetWs?.hasWaCatalog)
     },
     products: cardProducts,
     customLinks: Array.isArray(targetWs?.customLinks) && targetWs.customLinks.length > 0

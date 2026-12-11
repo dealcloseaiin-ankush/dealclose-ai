@@ -113,12 +113,22 @@ exports.syncUserGoogleRating = async (userId, workspaceId = 'main') => {
   const results = await exports.searchGoogleBusiness(bizName);
   if (results.length > 0) {
     const matched = results[0];
+    const reviewLink = matched.placeId
+      ? `https://search.google.com/local/writereview?placeid=${matched.placeId}`
+      : (matched.googleMapsUri || currentCardConfig.googleBusiness || '');
+    const mapsDirUrl = matched.googleMapsUri || currentCardConfig.mapsUrl || (matched.placeId
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([matched.name, matched.address].filter(Boolean).join(', '))}&query_place_id=${encodeURIComponent(matched.placeId)}`
+      : '');
     const updatePayload = {
       'digitalCardConfig.googleRating': matched.rating,
       'digitalCardConfig.userRatingCount': matched.userRatingCount,
+      'digitalCardConfig.googleReviewCount': matched.userRatingCount,
       'digitalCardConfig.lastRatingSyncedAt': new Date(),
       'digitalCardConfig.googlePlaceId': matched.placeId,
-      'digitalCardConfig.googleBusiness': matched.googleMapsUri || currentCardConfig.googleBusiness
+      'digitalCardConfig.address': matched.address || currentCardConfig.address || '',
+      'digitalCardConfig.mapsUrl': mapsDirUrl,
+      'digitalCardConfig.googleReview': currentCardConfig.googleReview || reviewLink,
+      'digitalCardConfig.googleBusiness': currentCardConfig.googleBusiness || reviewLink
     };
 
     if (workspaceId === 'main') {
@@ -128,11 +138,18 @@ exports.syncUserGoogleRating = async (userId, workspaceId = 'main') => {
         { _id: userId, 'workspaces._id': workspaceId },
         {
           $set: {
+            'workspaces.$.address': matched.address || currentCardConfig.address || '',
+            'workspaces.$.mapsUrl': mapsDirUrl,
+            'workspaces.$.googlePlaceId': matched.placeId,
             'workspaces.$.digitalCardConfig.googleRating': matched.rating,
             'workspaces.$.digitalCardConfig.userRatingCount': matched.userRatingCount,
+            'workspaces.$.digitalCardConfig.googleReviewCount': matched.userRatingCount,
             'workspaces.$.digitalCardConfig.lastRatingSyncedAt': new Date(),
             'workspaces.$.digitalCardConfig.googlePlaceId': matched.placeId,
-            'workspaces.$.digitalCardConfig.googleBusiness': matched.googleMapsUri || currentCardConfig.googleBusiness
+            'workspaces.$.digitalCardConfig.address': matched.address || currentCardConfig.address || '',
+            'workspaces.$.digitalCardConfig.mapsUrl': mapsDirUrl,
+            'workspaces.$.digitalCardConfig.googleReview': currentCardConfig.googleReview || reviewLink,
+            'workspaces.$.digitalCardConfig.googleBusiness': currentCardConfig.googleBusiness || reviewLink
           }
         }
       );

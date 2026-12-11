@@ -8,6 +8,7 @@ import {
   MapPin, Star, Search, RefreshCw, ExternalLink, Copy, CheckCircle2,
   ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2
 } from 'lucide-react';
+import { openExternalLink, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
 export default function GoogleBusinessProfile() {
   const { user, refreshUser } = useAuth() || {};
@@ -138,7 +139,12 @@ export default function GoogleBusinessProfile() {
     const isMain = !activeWorkspaceId || activeWorkspaceId === 'main';
     if (isMain) {
       const existingCard = dbUser?.digitalCardConfig || {};
+      const existingBrand = dbUser?.brandKit || {};
       await api.put('/users/profile', {
+        brandKit: {
+          ...existingBrand,
+          address: nextValues.address || existingBrand.address || ''
+        },
         digitalCardConfig: {
           ...existingCard,
           googleReview: nextValues.googleReviewUrl,
@@ -186,12 +192,19 @@ export default function GoogleBusinessProfile() {
     const reviewUrl = placeId
       ? `https://search.google.com/local/writereview?placeid=${placeId}`
       : place.googleMapsUri || '';
+    const resolvedAddress = place.address || place.formattedAddress || form.address;
+    const resolvedMapsUrl = resolveMapsDirectionsUrl({
+      mapsUrl: place.googleMapsUri || place.google_maps_url || '',
+      googlePlaceId: placeId,
+      businessName: place.name || form.businessName,
+      address: resolvedAddress
+    }) || form.mapsUrl;
     const nextValues = {
       ...form,
       googleReviewUrl: reviewUrl,
-      mapsUrl: place.googleMapsUri || form.mapsUrl,
+      mapsUrl: resolvedMapsUrl,
       googlePlaceId: placeId,
-      address: place.address || form.address,
+      address: resolvedAddress,
       googleRating: Number(place.rating || 0),
       userRatingCount: Number(place.userRatingCount || 0)
     };
@@ -345,6 +358,7 @@ export default function GoogleBusinessProfile() {
                   href={form.googleReviewUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => openExternalLink(form.googleReviewUrl, e)}
                   className="text-[11px] text-amber-300 hover:underline flex items-center gap-1 font-bold"
                 >
                   Write Review Link <ExternalLink size={11} />
@@ -355,6 +369,7 @@ export default function GoogleBusinessProfile() {
                   href={form.mapsUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => openExternalLink(form.mapsUrl, e)}
                   className="text-[11px] text-blue-400 hover:underline flex items-center gap-1 font-bold"
                 >
                   Maps Pin <ExternalLink size={11} />

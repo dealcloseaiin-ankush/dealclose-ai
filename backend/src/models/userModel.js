@@ -186,6 +186,8 @@ const userSchema = new Schema({
     upiId: { type: String },
     address: { type: String },
     mapsUrl: { type: String },
+    googlePlaceId: { type: String },
+    openingHours: { type: String },
     ownerName: { type: String },
     designation: { type: String },
     excludeFromWhatsappMenu: { type: Boolean, default: false },
@@ -299,6 +301,7 @@ const userSchema = new Schema({
       accountId: { type: String },
       pageId: { type: String },
       pageName: { type: String },
+      pageUrl: { type: String },
       pageToken: { type: String },
       // ✅ NEW: Add username and profile picture to the pending connection
       // This ensures the account picker UI can show the user which account they are selecting.

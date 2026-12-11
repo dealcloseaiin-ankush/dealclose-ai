@@ -34,6 +34,7 @@ import AiContentPostingHub from '../components/AiContentPostingHub';
 import AiCopilotChatPanel from '../components/AiCopilotChatPanel';
 import { triggerApkDownloadOrInstall, getInstalledAppInfo, DEFAULT_APK_URL, PROXY_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
+import { normalizeSocialUrl, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 import {
   saveOfflineSnapshot,
   loadOfflineSnapshot,
@@ -319,7 +320,10 @@ export default function MobileDashboard() {
     ivrForwardingPhone: '',
     managerPhone: '',
     logoUrl: '/logo.png',
-    address: 'Shop #14, City Center Mall, Main Road',
+    address: '',
+    mapsUrl: '',
+    googlePlaceId: '',
+    openingHours: '',
     instagramLink: 'https://instagram.com/dealclose_official',
     youtubeLink: 'https://youtube.com/@dealclose',
     facebookLink: 'https://facebook.com/dealclose',
@@ -1072,7 +1076,11 @@ export default function MobileDashboard() {
             managerPhone: liveUser.managerPhone || '',
             phone: liveUser.phone || liveUser.ownerPhone || '',
             logoUrl: liveUser.brandKit?.logoUrl || liveUser.logoUrl || liveUser.logo || '',
-            googleBusinessLink: liveUser.digitalCardConfig?.googleBusiness || '',
+            googleBusinessLink: liveUser.digitalCardConfig?.googleBusiness || liveUser.digitalCardConfig?.googleReview || '',
+            address: liveUser.digitalCardConfig?.address || liveUser.brandKit?.address || '',
+            mapsUrl: liveUser.digitalCardConfig?.mapsUrl || '',
+            googlePlaceId: liveUser.digitalCardConfig?.googlePlaceId || '',
+            openingHours: liveUser.digitalCardConfig?.openingHours || '',
             instagramLink: liveUser.digitalCardConfig?.instagram || '',
             youtubeLink: liveUser.digitalCardConfig?.youtube || '',
             facebookLink: liveUser.digitalCardConfig?.facebook || '',
@@ -1117,10 +1125,14 @@ export default function MobileDashboard() {
                 managerPhone: ws.managerPhone || '',
                 phone: ws.phone || ws.ownerPhone || '',
                 logoUrl: ws.logoUrl || ws.logo || '',
-                googleBusinessLink: ws.googleBusinessLink || '',
-                instagramLink: ws.instagramLink || '',
-                youtubeLink: ws.youtubeLink || '',
-                facebookLink: ws.facebookLink || '',
+                googleBusinessLink: ws.googleBusinessLink || ws.digitalCardConfig?.googleReview || ws.digitalCardConfig?.googleBusiness || '',
+                address: ws.address || ws.digitalCardConfig?.address || '',
+                mapsUrl: ws.mapsUrl || ws.digitalCardConfig?.mapsUrl || '',
+                googlePlaceId: ws.googlePlaceId || ws.digitalCardConfig?.googlePlaceId || '',
+                openingHours: ws.openingHours || ws.digitalCardConfig?.openingHours || '',
+                instagramLink: ws.instagramLink || ws.instagram || ws.digitalCardConfig?.instagram || '',
+                youtubeLink: ws.youtubeLink || ws.digitalCardConfig?.youtube || '',
+                facebookLink: ws.facebookLink || ws.facebook || ws.digitalCardConfig?.facebook || '',
                 upiId: ws.upiId || '',
                 externalApiUrl: ws.externalApiUrl || `https://${defaultDomain}`,
                 externalApiToken: ws.externalApiToken || '',
@@ -1457,7 +1469,10 @@ export default function MobileDashboard() {
       facebookPageId: fbPageIdVal,
       instagramTokenExpired: isIgTokenExpired,
       instagramAccountId: activeIg?.instagramBusinessAccountId || activeIg?.accountId || activeIg?.instagramUserId || '',
-      address: isProperty ? 'Prime Property Zone, Ring Road' : 'Shop #14, City Center Mall, Main Road',
+      address: ws.address || ws.digitalCardConfig?.address || (isMain ? (liveUser?.digitalCardConfig?.address || liveUser?.brandKit?.address || [liveUser?.area, liveUser?.city].filter(Boolean).join(', ')) : '') || '',
+      mapsUrl: ws.mapsUrl || ws.digitalCardConfig?.mapsUrl || (isMain ? (liveUser?.digitalCardConfig?.mapsUrl || '') : '') || '',
+      googlePlaceId: ws.googlePlaceId || ws.digitalCardConfig?.googlePlaceId || (isMain ? (liveUser?.digitalCardConfig?.googlePlaceId || '') : '') || '',
+      openingHours: ws.openingHours || ws.digitalCardConfig?.openingHours || (isMain ? (liveUser?.digitalCardConfig?.openingHours || '') : '') || '',
       instagramLink: defaultInstaLink,
       youtubeLink: defaultYoutubeLink,
       facebookLink: defaultFbLink,
@@ -2270,7 +2285,8 @@ export default function MobileDashboard() {
             ...(rawDbUser?.brandKit || {}),
             logoUrl: profileData.logoUrl,
             businessName: (profileData?.businessName || 'DealClose AI'),
-            phone: profileData.ownerPhone
+            phone: profileData.ownerPhone,
+            address: profileData.address || rawDbUser?.brandKit?.address || ''
           },
           phone: profileData.ownerPhone,
           ownerPhone: profileData.ownerPhone,
@@ -2283,11 +2299,15 @@ export default function MobileDashboard() {
           },
           digitalCardConfig: {
             ...(rawDbUser?.digitalCardConfig || {}),
-            instagram: profileData.instagramLink,
-            youtube: profileData.youtubeLink,
-            facebook: profileData.facebookLink,
+            instagram: normalizeSocialUrl(profileData.instagramLink, 'instagram'),
+            youtube: normalizeSocialUrl(profileData.youtubeLink, 'youtube'),
+            facebook: normalizeSocialUrl(profileData.facebookLink, 'facebook'),
             googleBusiness: profileData.googleBusinessLink,
             googleReview: profileData.googleBusinessLink,
+            address: profileData.address || rawDbUser?.digitalCardConfig?.address || '',
+            mapsUrl: profileData.mapsUrl || rawDbUser?.digitalCardConfig?.mapsUrl || '',
+            googlePlaceId: profileData.googlePlaceId || rawDbUser?.digitalCardConfig?.googlePlaceId || '',
+            openingHours: profileData.openingHours || rawDbUser?.digitalCardConfig?.openingHours || '',
             upiId: profileData.upiId,
             deliveryPolicy: deliveryContent
           },
@@ -2324,11 +2344,24 @@ export default function MobileDashboard() {
               },
               digitalCardConfig: {
                 ...(w.digitalCardConfig || {}),
+                instagram: normalizeSocialUrl(profileData.instagramLink, 'instagram'),
+                youtube: normalizeSocialUrl(profileData.youtubeLink, 'youtube'),
+                facebook: normalizeSocialUrl(profileData.facebookLink, 'facebook'),
+                googleBusiness: profileData.googleBusinessLink,
+                googleReview: profileData.googleBusinessLink,
+                address: profileData.address || w.address || w.digitalCardConfig?.address || '',
+                mapsUrl: profileData.mapsUrl || w.mapsUrl || w.digitalCardConfig?.mapsUrl || '',
+                googlePlaceId: profileData.googlePlaceId || w.googlePlaceId || w.digitalCardConfig?.googlePlaceId || '',
+                openingHours: profileData.openingHours || w.openingHours || w.digitalCardConfig?.openingHours || '',
                 deliveryPolicy: deliveryContent
               },
-              instagramLink: profileData.instagramLink,
-              youtubeLink: profileData.youtubeLink,
-              facebookLink: profileData.facebookLink,
+              address: profileData.address || w.address || '',
+              mapsUrl: profileData.mapsUrl || w.mapsUrl || '',
+              googlePlaceId: profileData.googlePlaceId || w.googlePlaceId || '',
+              openingHours: profileData.openingHours || w.openingHours || '',
+              instagramLink: normalizeSocialUrl(profileData.instagramLink, 'instagram'),
+              youtubeLink: normalizeSocialUrl(profileData.youtubeLink, 'youtube'),
+              facebookLink: normalizeSocialUrl(profileData.facebookLink, 'facebook'),
               googleBusinessLink: profileData.googleBusinessLink,
               upiId: profileData.upiId,
               externalApiUrl: profileData.externalApiUrl,
@@ -2895,30 +2928,74 @@ export default function MobileDashboard() {
     const rating = place.rating || 0;
     const reviewsCount = place.userRatingCount || place.user_ratings_total || 0;
     const reviewUrl = place.review_url || (placeId ? `https://search.google.com/local/writereview?placeid=${placeId}` : (place.googleMapsUri || place.google_maps_url || ''));
-    
+    const placeAddress = place.address || place.formattedAddress || '';
+    const mapsDirectionsUrl = resolveMapsDirectionsUrl({
+      mapsUrl: place.googleMapsUri || place.google_maps_url || '',
+      googlePlaceId: placeId,
+      businessName: place.name || profileData?.businessName,
+      address: placeAddress
+    });
+
     setProfileData(prev => ({
       ...prev,
       googleBusinessLink: reviewUrl,
       googlePlaceId: placeId,
       googleRating: rating,
-      googleReviewCount: reviewsCount
+      googleReviewCount: reviewsCount,
+      address: placeAddress || prev.address,
+      mapsUrl: mapsDirectionsUrl || prev.mapsUrl
     }));
 
     try {
-      await api.put('/users/profile', {
-        digitalCardConfig: {
-          ...(rawDbUser?.digitalCardConfig || {}),
-          googleBusiness: reviewUrl,
-          googlePlaceId: placeId,
-          googleRating: rating,
-          googleReviewCount: reviewsCount
-        }
-      });
+      const isMain = !activeWorkspaceId || activeWorkspaceId === 'main' || activeWorkspaceId === 'ws_main';
+      if (isMain) {
+        await api.put('/users/profile', {
+          brandKit: {
+            ...(rawDbUser?.brandKit || {}),
+            address: placeAddress || rawDbUser?.brandKit?.address || ''
+          },
+          digitalCardConfig: {
+            ...(rawDbUser?.digitalCardConfig || {}),
+            googleBusiness: reviewUrl,
+            googleReview: reviewUrl,
+            googlePlaceId: placeId,
+            googleRating: rating,
+            googleReviewCount: reviewsCount,
+            userRatingCount: reviewsCount,
+            address: placeAddress || rawDbUser?.digitalCardConfig?.address || '',
+            mapsUrl: mapsDirectionsUrl || rawDbUser?.digitalCardConfig?.mapsUrl || ''
+          }
+        });
+      } else {
+        const updatedWorkspaces = (rawDbUser?.workspaces || []).map((w) => {
+          if (String(w._id) !== String(activeWorkspaceId) && w.name !== profileData?.businessName) return w;
+          return {
+            ...w,
+            address: placeAddress || w.address || '',
+            mapsUrl: mapsDirectionsUrl || w.mapsUrl || '',
+            googlePlaceId: placeId || w.googlePlaceId || '',
+            googleBusinessLink: reviewUrl,
+            digitalCardConfig: {
+              ...(w.digitalCardConfig || {}),
+              googleBusiness: reviewUrl,
+              googleReview: reviewUrl,
+              googlePlaceId: placeId,
+              googleRating: rating,
+              googleReviewCount: reviewsCount,
+              userRatingCount: reviewsCount,
+              address: placeAddress || w.address || w.digitalCardConfig?.address || '',
+              mapsUrl: mapsDirectionsUrl || w.mapsUrl || w.digitalCardConfig?.mapsUrl || ''
+            }
+          };
+        });
+        await api.put('/users/profile', { workspaces: updatedWorkspaces });
+      }
+      await fetchLiveBackendData(activeWorkspaceId);
       setShowGoogleSearchModal(false);
-      alert(`🎉 Google Business Profile Linked Successfully!\n\n🏢 Business: ${place.name}\n⭐ Rating: ${rating || 'N/A'}★ (${reviewsCount} reviews)\n📍 Address: ${place.address || 'Synced'}\n\nAb 5-Star Review Booster is business ke liye auto-sync ho chuka hai! 🚀`);
+      alert(`🎉 Google Business Profile Linked Successfully!\n\n🏢 Business: ${place.name}\n⭐ Rating: ${rating || 'N/A'}★ (${reviewsCount} reviews)\n📍 Address Auto-Saved: ${placeAddress || 'Synced'}\n🗺️ Google Maps Directions & Review Links Ready! 🚀`);
     } catch (err) {
       setShowGoogleSearchModal(false);
-      alert(`Google Business Review Link set ho gaya: ${reviewUrl}`);
+      alert(`Google Business details synced locally: ${reviewUrl}`);
     }
   };
 
@@ -6922,10 +6999,31 @@ export default function MobileDashboard() {
                     </div>
                     <input
                       type="text"
-                      placeholder="YouTube Channel URL"
+                      placeholder="YouTube URL, @handle ya Channel ID (e.g. @dealclose)"
                       value={profileData.youtubeLink}
                       onChange={(e) => setProfileData({ ...profileData, youtubeLink: e.target.value })}
                       className="w-full bg-black border border-gray-800 rounded-xl p-1.5 text-[11px] text-red-300 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Facebook Page URL (auto-filled when Meta connected)"
+                      value={profileData.facebookLink || ''}
+                      onChange={(e) => setProfileData({ ...profileData, facebookLink: e.target.value })}
+                      className="w-full bg-black border border-gray-800 rounded-xl p-1.5 text-[11px] text-blue-300 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Shop Full Address / Location (auto-filled from Google Search)"
+                      value={profileData.address || ''}
+                      onChange={(e) => setProfileData({ ...profileData, address: e.target.value })}
+                      className="w-full bg-black border border-gray-800 rounded-xl p-1.5 text-[11px] text-gray-200 font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Google Maps Directions URL (auto-filled from Google Search)"
+                      value={profileData.mapsUrl || ''}
+                      onChange={(e) => setProfileData({ ...profileData, mapsUrl: e.target.value })}
+                      className="w-full bg-black border border-gray-800 rounded-xl p-1.5 text-[11px] text-sky-300 font-mono"
                     />
                     <input
                       type="text"
