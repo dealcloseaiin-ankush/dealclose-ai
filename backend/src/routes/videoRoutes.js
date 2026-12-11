@@ -5,6 +5,7 @@ const { upload } = require('../middleware/uploadMiddleware');
 
 // Image Generation Route
 router.post('/generate-image', videoController.generateImage);
+router.post('/distribute-script', videoController.distributeScript);
 
 // Image to Video Animation Route
 router.post('/animate-image', videoController.animateImage);

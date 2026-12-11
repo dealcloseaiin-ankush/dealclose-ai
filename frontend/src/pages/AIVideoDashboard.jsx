@@ -14,7 +14,11 @@ export default function AIVideoDashboard() {
     ? user.digitalCardConfig.products[0]
     : null;
 
-  const [activeTab, setActiveTab] = useState('image'); // image, video, audio, templates
+  const [activeTab, setActiveTab] = useState('auto_split'); // auto_split, image, video, audio, templates
+  const [rawScriptBundle, setRawScriptBundle] = useState('');
+  const [distributing, setDistributing] = useState(false);
+  const [videoPrompt, setVideoPrompt] = useState('Confident presenter smiling & reacting naturally, gentle camera push-in, bright commercial lighting');
+  const [igCaption, setIgCaption] = useState('');
   const [prompt, setPrompt] = useState(() =>
     topProd?.name
       ? `Commercial studio product ad for ${topProd.name} by ${bName} (${bCat}) in ${bLoc}, ultra realistic, bright lighting, 8k`
@@ -127,7 +131,7 @@ export default function AIVideoDashboard() {
       const { data } = await api.post('/video/animate-image', {
         imageUrl: isDataUri ? undefined : generatedAsset.url,
         imageData: isDataUri ? generatedAsset.url : undefined,
-        prompt
+        prompt: videoPrompt || prompt
       });
 
       if (data.jobId) {
@@ -175,7 +179,7 @@ export default function AIVideoDashboard() {
     toast.loading(`Publishing ${type} to Instagram...`, { id: 'ig-publish' });
     try {
       // Hits your backend route which calls Meta Graph API to post a REEL or IMAGE
-      await api.post('/instagram/publish-media', { mediaUrl: url, mediaType: type, caption: prompt });
+      await api.post('/instagram/publish-media', { mediaUrl: url, mediaType: type, caption: igCaption || prompt });
       toast.success("🚀 Successfully published to Instagram!", { id: 'ig-publish' });
     } catch (err) {
       console.error("IG Publish Error:", err);
@@ -241,6 +245,9 @@ export default function AIVideoDashboard() {
       <div className="flex flex-col md:flex-row max-w-7xl mx-auto mt-4 sm:mt-8 px-3 sm:px-4 gap-4 sm:gap-8">
         {/* Tools Navigation (Responsive horizontal pills on mobile, sidebar on desktop) */}
         <div className="w-full md:w-64 grid grid-cols-2 md:flex md:flex-col gap-2 shrink-0">
+          <button type="button" onClick={() => setActiveTab('auto_split')} className={`col-span-2 md:col-span-1 flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'auto_split' ? 'bg-gradient-to-r from-emerald-600/25 to-teal-600/25 text-emerald-300 border border-emerald-500/40' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
+            <Sparkles size={18} /> 1-Paste Auto-Distribute
+          </button>
           <button type="button" onClick={() => setActiveTab('image')} className={`flex items-center gap-2 sm:gap-3 p-3 sm:p-4 rounded-xl text-xs sm:text-sm font-bold transition-all ${activeTab === 'image' ? 'bg-gradient-to-r from-pink-600/20 to-purple-600/20 text-pink-400 border border-pink-500/30' : 'bg-[#111] text-gray-400 hover:bg-gray-900 border border-gray-800'}`}>
             <Image size={18} /> Generate Image
           </button>
@@ -256,7 +263,82 @@ export default function AIVideoDashboard() {
         </div>
 
         {/* Main Workspace */}
-        <div className="flex-1 bg-[#0a0a0a] border border-gray-800 rounded-3xl p-8 relative overflow-hidden shadow-2xl shadow-pink-900/10">
+        <div className="flex-1 bg-[#0a0a0a] border border-gray-800 rounded-3xl p-4 sm:p-8 relative overflow-hidden shadow-2xl shadow-pink-900/10">
+
+          {activeTab === 'auto_split' && (
+            <div className="animate-fade-in space-y-4">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold mb-1 flex items-center gap-2">
+                  ✨ 1-Paste AI Script Auto-Distribute
+                </h2>
+                <p className="text-gray-400 text-xs sm:text-sm">
+                  Agar ChatGPT / AI ne aapko Character, Reaction, Voiceover aur Caption sab ek hi paragraph me diya hai — yahan paste karein. System khud sab tabs me baat dega!
+                </p>
+              </div>
+              <textarea
+                rows="5"
+                value={rawScriptBundle}
+                onChange={(e) => setRawScriptBundle(e.target.value)}
+                placeholder={'Example:\nCharacter: Smiling Indian hardware shop owner in bright showroom holding paint bucket\nReaction: Excitedly points toward 20% OFF festive board, smooth camera zoom\nVoiceover: Namaste Dosto! Iss tyohar apne ghar ko dein naya rang, seedha 20% discount ke saath!\nCaption: Best Asian Paints deals at Ganesh Traders! #Offer #HomeDecor'}
+                className="w-full bg-[#111] border border-gray-700 rounded-xl p-3.5 text-xs sm:text-sm text-white focus:border-emerald-500 outline-none leading-relaxed"
+              />
+              <button
+                type="button"
+                disabled={distributing || !rawScriptBundle.trim()}
+                onClick={async () => {
+                  setDistributing(true);
+                  toast.loading('AI aapke text ko sabhi sections me baant raha hai...', { id: 'split-toast' });
+                  try {
+                    const { data } = await api.post('/video/distribute-script', {
+                      rawText: rawScriptBundle,
+                      businessName: bName
+                    });
+                    const d = data?.distributed || {};
+                    if (d.imagePrompt) setPrompt(d.imagePrompt);
+                    if (d.videoMotionPrompt) setVideoPrompt(d.videoMotionPrompt);
+                    if (d.voiceoverScript) setAudioText(d.voiceoverScript);
+                    if (d.captionHashtags) setIgCaption(d.captionHashtags);
+                    toast.success('Sabhi tabs (Image, Video Reaction, Voiceover & Caption) auto-fill ho gaye! ✅', { id: 'split-toast', duration: 4000 });
+                  } catch (err) {
+                    toast.error(err.response?.data?.message || 'Split failed.', { id: 'split-toast' });
+                  } finally {
+                    setDistributing(false);
+                  }
+                }}
+                className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-black rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {distributing ? <><Loader2 className="animate-spin" size={16} /> Distributing...</> : '✨ Auto-Distribute to Image, Video & Audio'}
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
+                <div className="bg-[#111] border border-pink-500/30 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-pink-300">1. Character &amp; Scene (Image)</span>
+                    <button type="button" onClick={() => setActiveTab('image')} className="text-[10px] text-pink-400 underline font-bold">Open Image Tab →</button>
+                  </div>
+                  <p className="text-gray-300 line-clamp-3">{prompt}</p>
+                </div>
+                <div className="bg-[#111] border border-purple-500/30 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-purple-300">2. Reaction &amp; Motion (Video)</span>
+                    <button type="button" onClick={() => setActiveTab('video')} className="text-[10px] text-purple-400 underline font-bold">Open Video Tab →</button>
+                  </div>
+                  <p className="text-gray-300 line-clamp-3">{videoPrompt}</p>
+                </div>
+                <div className="bg-[#111] border border-indigo-500/30 rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-indigo-300">3. Spoken Voiceover (Audio)</span>
+                    <button type="button" onClick={() => setActiveTab('audio')} className="text-[10px] text-indigo-400 underline font-bold">Open Audio Tab →</button>
+                  </div>
+                  <p className="text-gray-300 line-clamp-3">{audioText}</p>
+                </div>
+                <div className="bg-[#111] border border-amber-500/30 rounded-xl p-3 space-y-1.5">
+                  <span className="font-bold text-amber-300 block">4. IG Caption &amp; Hashtags</span>
+                  <p className="text-gray-300 line-clamp-3">{igCaption || 'Auto-generated hashtags appear here after distribute.'}</p>
+                </div>
+              </div>
+            </div>
+          )}
           
           {activeTab === 'image' && (
             <div className="animate-fade-in">
@@ -307,9 +389,9 @@ export default function AIVideoDashboard() {
               
               <form onSubmit={handleAnimateVideo} className="mb-8">
                 <textarea 
-                  value={prompt} onChange={(e) => setPrompt(e.target.value)}
+                  value={videoPrompt} onChange={(e) => setVideoPrompt(e.target.value)}
                   className="w-full bg-[#111] border border-gray-700 rounded-xl p-4 text-white focus:border-purple-500 outline-none resize-none mb-4"
-                  rows="2" placeholder="Optional: Describe the motion (e.g. Camera slowly pans forward, lights flashing)"
+                  rows="2" placeholder="Optional: Describe reaction & motion (e.g. Presenter smiles & points, slow zoom in)"
                 ></textarea>
                 <button type="submit" disabled={loading || !generatedAsset || generatedAsset.type !== 'image'} className="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl shadow-lg shadow-purple-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2">
                   {loading ? <><Loader2 className="animate-spin" size={18} /> Animating Scene...</> : (!generatedAsset || generatedAsset.type !== 'image') ? '🔒 Generate an Image First' : '🎬 Animate Video'}

@@ -433,7 +433,7 @@ export default function DigitalCard() {
       icon: <Phone className="w-4 h-4" />,
       tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25 hover:border-emerald-400/60',
     },
-    (cardData?.whatsappNumber || businessPhone) && {
+    businessPhone && {
       key: 'whatsapp',
       label: `WhatsApp (${String(businessPhone).slice(-10)})`,
       href: `https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`,

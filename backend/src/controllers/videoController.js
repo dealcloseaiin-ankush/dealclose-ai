@@ -4,6 +4,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { uploadToCloudinary } = require('../services/cloudinaryService');
 const { hasValidReplicateToken, getReplicateClient, extractReplicateUrl } = require('../utils/replicateHelper');
+const aiService = require('../services/aiService');
 
 // Resolve FFmpeg binary (Bundled via @ffmpeg-installer/ffmpeg or system PATH)
 let ffmpegPath = 'ffmpeg';
@@ -460,5 +461,68 @@ exports.createProductAdPipeline = async (req, res) => {
       success: false,
       message: error.message || 'Failed to generate product ad video'
     });
+  }
+};
+
+// 🧩 Split 1 Combined Script / Prompt into Image Prompt, Video Reaction/Motion, Voiceover & Caption
+exports.distributeScript = async (req, res) => {
+  try {
+    const rawText = String(req.body?.rawText || '').trim();
+    const businessName = String(req.body?.businessName || 'My Business').trim();
+    const userId = req.user?._id || req.user?.id || null;
+
+    if (!rawText) {
+      return res.status(400).json({ success: false, message: 'Kripya apna combined script ya prompt text paste karein.' });
+    }
+
+    const systemPrompt = `You are a video production prompt splitter for ${businessName}.
+The user will paste ONE combined text containing character look, background, reaction/expressions, camera motion, voiceover dialogue, or caption ideas.
+Split it cleanly into 4 separate production-ready fields. Return ONLY valid JSON (no markdown code fences) with these exact keys:
+{
+  "imagePrompt": "Visual English prompt describing the character, outfit, product, setting, and lighting for the starting image frame (photorealistic, 8k)",
+  "videoMotionPrompt": "Visual English motion & facial reaction prompt describing expressions, hand gestures, product reveal, and camera movement",
+  "voiceoverScript": "Only the exact spoken Hindi/Hinglish/English dialogue lines to be spoken aloud (no brackets, no character labels)",
+  "captionHashtags": "Ready-to-post engaging social caption in Hinglish/English with emojis and 4-6 relevant hashtags"
+}`;
+
+    let parsed = null;
+    try {
+      const aiReply = await aiService.generateDashboardAssistantResponse(rawText, systemPrompt, userId);
+      const replyStr = typeof aiReply === 'string' ? aiReply : (aiReply?.content || '');
+      const cleaned = replyStr.replace(/```json\n?/gi, '').replace(/```\n?/g, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiErr) {
+      console.warn('[Video distributeScript AI fallback]:', aiErr.message);
+    }
+
+    // Smart deterministic fallback if AI key isn't active or JSON failed
+    if (!parsed || !parsed.imagePrompt) {
+      const voMatch = rawText.match(/(?:voice\s*over|vo|dialogue|audio|bolna|script)\s*[:\-]\s*([^\n]+)/i);
+      const charMatch = rawText.match(/(?:character|look|scene|visual|image|background|model)\s*[:\-]\s*([^\n]+)/i);
+      const reactMatch = rawText.match(/(?:reaction|expression|motion|camera|action|video)\s*[:\-]\s*([^\n]+)/i);
+      const capMatch = rawText.match(/(?:caption|hashtag|offer|post)\s*[:\-]\s*([^\n]+)/i);
+
+      parsed = {
+        imagePrompt: charMatch?.[1]?.trim() || `Photorealistic commercial showcase for ${businessName}, ${rawText.slice(0, 220)}, studio lighting, 8k`,
+        videoMotionPrompt: reactMatch?.[1]?.trim() || `Natural confident presenter reaction, subtle camera zoom-in, smooth commercial motion`,
+        voiceoverScript: voMatch?.[1]?.trim() || rawText.replace(/\[[^\]]*\]/g, '').trim(),
+        captionHashtags: capMatch?.[1]?.trim() || `✨ ${businessName} Special!\n${rawText.slice(0, 140)}\n\n#DealCloseAI #BusinessReels #Trending`
+      };
+    }
+
+    return res.status(200).json({
+      success: true,
+      distributed: {
+        imagePrompt: String(parsed.imagePrompt || '').trim(),
+        videoMotionPrompt: String(parsed.videoMotionPrompt || '').trim(),
+        voiceoverScript: String(parsed.voiceoverScript || '').trim(),
+        captionHashtags: String(parsed.captionHashtags || '').trim()
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to split script.' });
   }
 };

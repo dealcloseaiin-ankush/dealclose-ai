@@ -1083,7 +1083,9 @@ exports.downloadLatestApk = async (req, res) => {
     }
 
     const targetUrl = cachedReleaseInfo?.apkUrl || FALLBACK_URL;
-    if (req.query.direct === '1') {
+    // Fast direct redirect by default so Android OkHttp/Chrome downloads at full GitHub CDN speed
+    // instead of stalling on Render free-tier proxy bandwidth/timeouts.
+    if (req.query.proxy !== '1') {
       return res.redirect(302, targetUrl);
     }
     const controller = new AbortController();
