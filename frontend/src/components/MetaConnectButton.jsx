@@ -103,10 +103,21 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
         'instagram_business_manage_messages',
         'instagram_business_manage_insights'
       ].join(',');
-      const instagramOAuthUrl = `https://www.instagram.com/oauth/authorize?client_id=${IG_APP_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scopes}`;
+      const resolvedReturnTo = returnTo || window.location.pathname || '/settings';
+      let oauthState = '';
+      try {
+        oauthState = btoa(unescape(encodeURIComponent(JSON.stringify({
+          workspaceId: workspaceId || 'main',
+          returnTo: resolvedReturnTo,
+          origin: window.location.origin
+        }))));
+      } catch (e) {
+        oauthState = '';
+      }
+      const instagramOAuthUrl = `https://www.instagram.com/oauth/authorize?client_id=${IG_APP_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scopes}${oauthState ? `&state=${encodeURIComponent(oauthState)}` : ''}`;
       localStorage.setItem('instagramLoginWorkspaceId', workspaceId);
       localStorage.setItem('instagramLoginRedirectUri', redirectUri);
-      localStorage.setItem('instagramLoginReturnTo', returnTo || window.location.pathname || '/settings');
+      localStorage.setItem('instagramLoginReturnTo', resolvedReturnTo);
 
       window.location.href = instagramOAuthUrl;
       return;
@@ -130,6 +141,11 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
     };
 
     if (platform === 'whatsapp') {
+      if (!CONFIG_ID) {
+        alert('Configuration Error: VITE_META_CONFIG_ID is missing in frontend environment. WhatsApp Embedded Signup requires a Meta Config ID.');
+        setLoading(false);
+        return;
+      }
       fbLoginConfig = {
         ...fbLoginConfig,
         scope: 'whatsapp_business_management,whatsapp_business_messaging',
@@ -138,14 +154,15 @@ const MetaConnectButton = ({ buttonText = 'Connect', platform = 'whatsapp', work
         override_default_response_type: true
       };
     } else if (platform === 'instagram' && variant === 'facebook') {
-      // FLOW 1: Facebook Login for Business (Page-linked IG + Facebook Page Post/Messenger base)
+      // FLOW 1: Facebook Login for Business (Page-linked IG)
+      // Only request approved / Page-lookup scopes — avoid unapproved pages_manage_posts etc.
       fbLoginConfig = {
         ...fbLoginConfig,
         scope: [
           'business_management',
           'instagram_basic',
           'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_insights', 'instagram_manage_messages',
-          'pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'pages_manage_posts', 'pages_messaging'
+          'pages_show_list', 'pages_read_engagement'
         ].join(',')
       };
     } else if (platform === 'meta-ads') {

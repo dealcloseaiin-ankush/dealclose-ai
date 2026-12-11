@@ -271,9 +271,15 @@ exports.handleInstagramWebhook = async (req, res) => {
                   { "instagramConfig.instagramBusinessAccountId": igAccountId },
                   { "instagramConfig.instagramUserId": igAccountId },
                   { "instagramConfig.facebookPageId": igAccountId },
+                  { "igConfig.accountId": igAccountId },
+                  { "igConfig.instagramBusinessAccountId": igAccountId },
+                  { "igConfig.facebookPageId": igAccountId },
+                  { "igConfig.pageId": igAccountId },
                   { "workspaces.instagramConfig.instagramBusinessAccountId": igAccountId },
                   { "workspaces.instagramConfig.instagramUserId": igAccountId },
                   { "workspaces.instagramConfig.facebookPageId": igAccountId },
+                  { "workspaces.igConfig.accountId": igAccountId },
+                  { "workspaces.igConfig.facebookPageId": igAccountId },
                 ]
               }).lean();
               if (!user) continue;
@@ -281,11 +287,15 @@ exports.handleInstagramWebhook = async (req, res) => {
               const workspace = user.workspaces?.find(w =>
                 w.instagramConfig?.instagramBusinessAccountId === igAccountId ||
                 w.instagramConfig?.instagramUserId === igAccountId ||
-                w.instagramConfig?.facebookPageId === igAccountId
+                w.instagramConfig?.facebookPageId === igAccountId ||
+                w.igConfig?.accountId === igAccountId ||
+                w.igConfig?.facebookPageId === igAccountId
               );
               const incomingWorkspaceId = workspace?._id ? workspace._id.toString() : 'main';
-              const igToken = workspace?.instagramConfig?.accessToken || user.instagramConfig?.accessToken;
-              const loginType = workspace?.instagramConfig?.loginType || user.instagramConfig?.loginType || 'facebook_business';
+              const mainAttIg = user.instagramConfig?.accessToken ? user.instagramConfig : user.igConfig;
+              const wsAttIg = workspace?.instagramConfig?.accessToken ? workspace.instagramConfig : workspace?.igConfig;
+              const igToken = workspace ? wsAttIg?.accessToken : mainAttIg?.accessToken;
+              const loginType = (workspace ? wsAttIg?.loginType : mainAttIg?.loginType) || 'facebook_business';
 
               if (igToken) {
                 const replyText = "Thanks for sharing! Let me know if you have any questions about this.";
@@ -319,9 +329,15 @@ exports.handleInstagramWebhook = async (req, res) => {
                   { "instagramConfig.instagramBusinessAccountId": igAccountId },
                   { "instagramConfig.instagramUserId": igAccountId },
                   { "instagramConfig.facebookPageId": igAccountId },
+                  { "igConfig.accountId": igAccountId },
+                  { "igConfig.instagramBusinessAccountId": igAccountId },
+                  { "igConfig.facebookPageId": igAccountId },
+                  { "igConfig.pageId": igAccountId },
                   { "workspaces.instagramConfig.instagramBusinessAccountId": igAccountId },
                   { "workspaces.instagramConfig.instagramUserId": igAccountId },
                   { "workspaces.instagramConfig.facebookPageId": igAccountId },
+                  { "workspaces.igConfig.accountId": igAccountId },
+                  { "workspaces.igConfig.facebookPageId": igAccountId },
                 ]
               }).lean();
               
@@ -353,21 +369,26 @@ exports.handleInstagramWebhook = async (req, res) => {
                   activeWorkspace = user.workspaces.find(w =>
                     w?.instagramConfig?.instagramBusinessAccountId === igAccountId ||
                     w?.instagramConfig?.instagramUserId === igAccountId ||
-                    w?.instagramConfig?.facebookPageId === igAccountId
+                    w?.instagramConfig?.facebookPageId === igAccountId ||
+                    w?.igConfig?.accountId === igAccountId ||
+                    w?.igConfig?.facebookPageId === igAccountId
                   );
-                  const workspaceInstagram = activeWorkspace?.instagramConfig;
+                  const workspaceInstagram = activeWorkspace?.instagramConfig?.accessToken
+                    ? activeWorkspace.instagramConfig
+                    : activeWorkspace?.igConfig;
                   if (workspaceInstagram?.accessToken) {
                      igToken = workspaceInstagram.accessToken;
-                     igPageId = workspaceInstagram.facebookPageId;
+                     igPageId = workspaceInstagram.facebookPageId || workspaceInstagram.pageId;
                      loginType = workspaceInstagram.loginType || 'facebook_business';
                      incomingWorkspaceId = activeWorkspace._id ? activeWorkspace._id.toString() : 'main';
                  }
               }
               
-              if (!igToken && user && user.instagramConfig && user.instagramConfig.accessToken) {
-                  igToken = user.instagramConfig.accessToken;
-                  igPageId = user.instagramConfig.facebookPageId;
-                  loginType = user.instagramConfig.loginType || 'facebook_business';
+              const mainTextIg = user?.instagramConfig?.accessToken ? user.instagramConfig : user?.igConfig;
+              if (!igToken && mainTextIg?.accessToken) {
+                  igToken = mainTextIg.accessToken;
+                  igPageId = mainTextIg.facebookPageId || mainTextIg.pageId;
+                  loginType = mainTextIg.loginType || 'facebook_business';
                   incomingWorkspaceId = 'main';
               }
 
@@ -1159,10 +1180,14 @@ with whatever information is available (leave budget field empty/null if not pro
              $or: [
                { "instagramConfig.instagramBusinessAccountId": igAccountId }, // New schema
                { "instagramConfig.instagramUserId": igAccountId },          // New schema (native login)
+               { "igConfig.accountId": igAccountId },                       // Main igConfig schema
                { "igConfig.instagramBusinessAccountId": igAccountId }, // Legacy
+               { "igConfig.facebookPageId": igAccountId },
+               { "igConfig.pageId": igAccountId },
                { "workspaces.instagramConfig.instagramBusinessAccountId": igAccountId }, // New schema in workspace
                { "workspaces.instagramConfig.instagramUserId": igAccountId },          // New schema in workspace (native login)
                { "workspaces.igConfig.instagramBusinessAccountId": igAccountId }, // Legacy
+               { "workspaces.igConfig.accountId": igAccountId },
              ]
           });
           
@@ -1174,20 +1199,25 @@ with whatever information is available (leave budget field empty/null if not pro
           let incomingWorkspaceId = 'main';
           let activeWorkspaceNode = null;
           let igToken = user.instagramConfig?.accessToken || user.igConfig?.accessToken;
-          let igPageId = user.instagramConfig?.facebookPageId || user.igConfig?.facebookPageId || null;
-          let loginType = user.instagramConfig?.loginType || 'facebook_business';
+          let igPageId = user.instagramConfig?.facebookPageId || user.igConfig?.facebookPageId || user.igConfig?.pageId || null;
+          let loginType = user.instagramConfig?.loginType || user.igConfig?.loginType || 'facebook_business';
           console.log("[COMMENT WEBHOOK DEBUG] initial pageId:", igPageId, "initial token present:", Boolean(igToken));
 
           if (user.workspaces && user.workspaces.length > 0) {
              activeWorkspaceNode = user.workspaces.find(w => 
                w?.instagramConfig?.instagramBusinessAccountId === igAccountId ||
                w?.instagramConfig?.instagramUserId === igAccountId ||
-               w?.instagramConfig?.facebookPageId === igAccountId
+               w?.instagramConfig?.facebookPageId === igAccountId ||
+               w?.igConfig?.accountId === igAccountId ||
+               w?.igConfig?.facebookPageId === igAccountId
              );
-             if (activeWorkspaceNode?.instagramConfig?.accessToken) {
-                igToken = activeWorkspaceNode.instagramConfig.accessToken;
-                loginType = activeWorkspaceNode.instagramConfig.loginType || 'facebook_business';
-                igPageId = activeWorkspaceNode.instagramConfig.facebookPageId || igPageId;
+             const wsCommentIg = activeWorkspaceNode?.instagramConfig?.accessToken
+               ? activeWorkspaceNode.instagramConfig
+               : activeWorkspaceNode?.igConfig;
+             if (wsCommentIg?.accessToken) {
+                igToken = wsCommentIg.accessToken;
+                loginType = wsCommentIg.loginType || 'facebook_business';
+                igPageId = wsCommentIg.facebookPageId || wsCommentIg.pageId || igPageId;
                 incomingWorkspaceId = activeWorkspaceNode._id ? activeWorkspaceNode._id.toString() : 'main';
              }
           }

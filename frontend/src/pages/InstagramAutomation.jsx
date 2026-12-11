@@ -691,12 +691,32 @@ export default function InstagramAutomation() {
                   <div className="flex items-start gap-4 mb-4">
                     <a href={post.permalink} target="_blank" rel="noopener noreferrer" className="block w-24 h-24 bg-gray-900 rounded-xl flex-shrink-0 relative overflow-hidden border border-gray-800 group shadow-lg">
                       {post.media_type === 'VIDEO' ? (
-                        <img src={post.thumbnail_url || post.media_url} alt="Reel Video Thumbnail" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                        <img
+                          src={post.thumbnail_url || post.media_url}
+                          alt="Reel Video Thumbnail"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                            if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'flex';
+                          }}
+                        />
                       ) : post.media_url ? (
-                        <img src={post.media_url} alt="Feed Asset Representation" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-gray-900 text-[10px] text-gray-600 font-bold uppercase p-2 text-center">Asset Missing</div>
-                      )}
+                        <img
+                          src={post.media_url}
+                          alt="Feed Asset Representation"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                            if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'flex';
+                          }}
+                        />
+                      ) : null}
+                      <div className={`${(post.thumbnail_url || post.media_url) ? 'hidden' : 'flex'} w-full h-full flex-col items-center justify-center bg-gradient-to-br from-pink-950/60 to-gray-900 text-[10px] text-pink-300 font-bold uppercase p-2 text-center`}>
+                        <span className="text-xl mb-1">{post.media_type === 'VIDEO' ? '🎬' : '📸'}</span>
+                        <span>{post.media_type || 'IG POST'}</span>
+                      </div>
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[10px] font-bold text-white uppercase">Open In IG ↗</div>
                     </a>
 

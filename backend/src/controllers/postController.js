@@ -154,9 +154,10 @@ exports.getPosts = async (req, res) => {
     const user = await User.findById(userId).lean();
     const resolveIgConfig = async (workspaceId) => {
       if (workspaceId && workspaceId !== 'main') {
-        return user?.workspaces?.find(ws => String(ws._id) === String(workspaceId))?.instagramConfig || null;
+        const ws = user?.workspaces?.find(w => String(w._id) === String(workspaceId));
+        return ws?.instagramConfig?.accessToken ? ws.instagramConfig : (ws?.igConfig?.accessToken ? ws.igConfig : (ws?.instagramConfig || null));
       }
-      return user?.instagramConfig || null;
+      return user?.instagramConfig?.accessToken ? user.instagramConfig : (user?.igConfig?.accessToken ? user.igConfig : (user?.instagramConfig || user?.igConfig || null));
     };
 
     // Refresh only imported, published posts (these are the ones backed by

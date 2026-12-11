@@ -183,26 +183,25 @@ exports.getRecentPosts = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
-    // 🚀 FIX: More robustly find the correct Instagram configuration.
+    // 🚀 FIX: Strictly isolate IG credentials per workspace & support both instagramConfig and legacy igConfig on main.
     const workspaceId = req.query.workspaceId || 'main';
-    let selectedWorkspace = workspaceId !== 'main'
+    const selectedWorkspace = workspaceId !== 'main'
       ? user.workspaces?.find((workspace) => String(workspace._id) === String(workspaceId))
       : null;
-    let accessToken = selectedWorkspace?.instagramConfig?.accessToken || user.instagramConfig?.accessToken; // ✅ FIX: Correctly find the access token for the active workspace or fallback to the main one.
-    let accountId = selectedWorkspace?.instagramConfig?.instagramBusinessAccountId
-      || user.instagramConfig?.instagramBusinessAccountId;
-    let source = selectedWorkspace ? `Workspace: ${selectedWorkspace.name}` : 'Main Config';
 
-    // If main is selected but has no token, find the first available workspace token
-    if (!accessToken && user?.workspaces) {
-      const ws = user.workspaces.find(w => w.instagramConfig?.accessToken);
-      if (ws) {
-        selectedWorkspace = ws;
-        accessToken = ws.instagramConfig.accessToken;
-        accountId = ws.instagramConfig.instagramBusinessAccountId; // ✅ FIX: Only use the correct 'instagramBusinessAccountId' field.
-        source = `Workspace: ${ws.name}`;
-      }
-    }
+    const mainIgCfg = user.instagramConfig?.accessToken
+      ? user.instagramConfig
+      : (user.igConfig?.accessToken ? user.igConfig : (user.instagramConfig || user.igConfig || null));
+    const wsIgCfg = selectedWorkspace
+      ? (selectedWorkspace.instagramConfig?.accessToken
+          ? selectedWorkspace.instagramConfig
+          : (selectedWorkspace.igConfig?.accessToken ? selectedWorkspace.igConfig : (selectedWorkspace.instagramConfig || selectedWorkspace.igConfig || null)))
+      : null;
+
+    const activeIgCfg = selectedWorkspace ? wsIgCfg : mainIgCfg;
+    const accessToken = activeIgCfg?.accessToken || '';
+    const accountId = activeIgCfg?.instagramBusinessAccountId || activeIgCfg?.accountId || activeIgCfg?.instagramUserId || '';
+    const source = selectedWorkspace ? `Workspace: ${selectedWorkspace.name}` : 'Main Config';
 
     console.log(`🔍 2. Checking IG Credentials...`);
     console.log(`   - Account ID: ${accountId ? accountId : 'MISSING ❌'}`);
@@ -210,29 +209,26 @@ exports.getRecentPosts = async (req, res) => {
     console.log(`   - Found In: ${source}`);
 
     if (!accessToken || !accountId) {
-      console.log(`❌ 3. Failed: Instagram is not properly connected.`);
+      console.log(`❌ 3. Failed: Instagram is not properly connected for ${source}.`);
       console.log(`======================================================\n`);
-      return res.status(400).json({ success: false, message: 'Instagram is not properly connected. Please reconnect in Settings.' });
+      return res.status(400).json({
+        success: false,
+        needsReconnect: true,
+        message: `Instagram ${selectedWorkspace ? selectedWorkspace.name : 'Main Business'} se connected nahi hai. Please connect in Settings.`
+      });
     }
 
     console.log(`📡 3. Calling Meta Graph API for Account ID: ${accountId}...`);
-    const loginType = selectedWorkspace?.instagramConfig?.loginType || user.instagramConfig?.loginType || 'facebook_business'; // Fallback to default
+    const loginType = activeIgCfg?.loginType || 'facebook_business';
 
-    // ✅ CRITICAL FIX: The "Invalid OAuth access token" error was caused by always calling graph.facebook.com.
-    // This now correctly checks the `loginType` to determine if the Instagram-native domain (`graph.instagram.com`)
-    // should be used, which is required for accounts connected via the "Connect with Instagram Login" button.
-    // 🚀 FIX: Use the correct API domain based on the connection type.
-    // Hardcoding graph.facebook.com was causing post fetching to fail for native Instagram connections.
     const useInstagramDomain = loginType === 'instagram_business_login' || loginType === 'instagram_basic_display';
     const baseUrl = useInstagramDomain ? 'https://graph.instagram.com/v19.0' : 'https://graph.facebook.com/v19.0';
     const url = `${baseUrl}/${accountId}/media`;
 
-    // Added more detailed logging for easier debugging in the future.
     console.log(`   - Login Type: ${loginType}, Using URL: ${url}`);
     const response = await axios.get(url, {
-      timeout: 5000,
+      timeout: 12000,
       params: {
-        // ✅ FIX: The fields are slightly different for the two domains.
         fields: 'id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count',
         limit: req.query.limit || 15,
         access_token: accessToken

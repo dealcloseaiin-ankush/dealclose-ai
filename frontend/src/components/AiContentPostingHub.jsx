@@ -432,24 +432,40 @@ export default function AiContentPostingHub({ activeWorkspaceId = 'main', profil
           <p className="text-xs text-gray-500">Abhi koi post queued/published nahi hai — upar se apna pehla AI Post banayein!</p>
         ) : (
           <div className="space-y-2">
-            {postsList.map((post) => (
-              <div key={post._id} className="p-2.5 rounded-xl bg-[#08090f] border border-gray-800 flex items-center gap-3">
-                {post.mediaUrls?.[0]?.url && (
-                  <img src={post.mediaUrls[0].url} alt="" className="w-11 h-11 rounded-lg object-cover shrink-0 bg-black" />
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs text-white font-semibold truncate">{post.caption || 'Scheduled Post'}</div>
-                  <div className="text-[10px] text-gray-400 mt-0.5 flex items-center gap-2">
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                      post.status === 'published' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-                    }`}>
-                      {post.status || 'scheduled'}
-                    </span>
-                    {post.scheduledAt && <span>{new Date(post.scheduledAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+            {postsList.map((post) => {
+              const firstMedia = post.mediaUrls?.[0];
+              const thumbUrl = typeof firstMedia === 'string' ? firstMedia : (firstMedia?.url || post.thumbnailUrl || '');
+              return (
+                <div key={post._id} className="p-2.5 rounded-xl bg-[#08090f] border border-gray-800 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-lg bg-gradient-to-br from-indigo-950/60 to-gray-900 border border-gray-800 shrink-0 overflow-hidden flex items-center justify-center">
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                          if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'inline';
+                        }}
+                      />
+                    ) : null}
+                    <span className={`${thumbUrl ? 'hidden' : 'inline'} text-base`}>📸</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs text-white font-semibold truncate">{post.caption || 'Scheduled Post'}</div>
+                    <div className="text-[10px] text-gray-400 mt-0.5 flex items-center gap-2">
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        post.status === 'published' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                      }`}>
+                        {post.status || 'scheduled'}
+                      </span>
+                      {post.scheduledAt && <span>{new Date(post.scheduledAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -1054,7 +1054,15 @@ export default function MobileDashboard() {
             name: liveUser.businessName || 'DealClose AI', 
             category: 'Main Business',
             whatsappConfig: liveUser.whatsappConfig || {},
-            instagramConfig: liveUser.instagramConfig || {},
+            instagramConfig: liveUser.instagramConfig?.accessToken
+              ? liveUser.instagramConfig
+              : (liveUser.igConfig?.accessToken
+                  ? {
+                      ...liveUser.igConfig,
+                      instagramBusinessAccountId: liveUser.igConfig.instagramBusinessAccountId || liveUser.igConfig.accountId || '',
+                      facebookPageId: liveUser.igConfig.facebookPageId || liveUser.igConfig.pageId || ''
+                    }
+                  : (liveUser.instagramConfig || liveUser.igConfig || {})),
             ownerPhone: liveUser.ownerPhone || liveUser.phone || liveUser.brandKit?.phone || '',
             officePhone: liveUser.officePhone || '',
             ivrForwardingPhone: liveUser.ivrForwardingPhone || '',
@@ -1091,7 +1099,15 @@ export default function MobileDashboard() {
                 name: ws.name,
                 category: ws.description || 'Branch / Sub-store',
                 whatsappConfig: ws.whatsappConfig || {},
-                instagramConfig: ws.instagramConfig || {},
+                instagramConfig: ws.instagramConfig?.accessToken
+                  ? ws.instagramConfig
+                  : (ws.igConfig?.accessToken
+                      ? {
+                          ...ws.igConfig,
+                          instagramBusinessAccountId: ws.igConfig.instagramBusinessAccountId || ws.igConfig.accountId || '',
+                          facebookPageId: ws.igConfig.facebookPageId || ws.igConfig.pageId || ''
+                        }
+                      : (ws.instagramConfig || ws.igConfig || {})),
                 ownerPhone: ws.ownerPhone || ws.phone || '',
                 officePhone: ws.officePhone || '',
                 ivrForwardingPhone: ws.ivrForwardingPhone || '',
@@ -1206,21 +1222,27 @@ export default function MobileDashboard() {
             deliveryMode: p.automation?.deliveryMode || p.deliveryMode || 'instant_shortcut',
             commentAiReplyEnabled: p.commentAiReplyEnabled !== false
           })));
+        } else {
+          setLiveIgPosts([]);
         }
-      }).catch(() => {});
+      }).catch(() => setLiveIgPosts([]));
 
       // 5.5 Process Backend Scheduled Posts
       const loadedPosts = Array.isArray(postsData?.data?.posts) ? postsData.data.posts : (Array.isArray(postsData?.data) ? postsData.data : (postsData?.data?.data || []));
       if (loadedPosts.length > 0) {
-        setScheduledPosts(loadedPosts.map(p => ({
-          id: p._id || p.id,
-          title: p.caption ? (p.caption.slice(0, 35) + '...') : 'Social Post',
-          image: p.mediaUrls?.[0] || '📸',
-          caption: p.caption || '',
-          platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
-          date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
-          status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
-        })));
+        setScheduledPosts(loadedPosts.map(p => {
+          const firstMedia = p.mediaUrls?.[0];
+          const resolvedImg = typeof firstMedia === 'string' ? firstMedia : (firstMedia?.url || p.thumbnailUrl || '📸');
+          return {
+            id: p._id || p.id,
+            title: p.caption ? (p.caption.slice(0, 35) + '...') : 'Social Post',
+            image: resolvedImg,
+            caption: p.caption || '',
+            platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
+            date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
+            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
+          };
+        }));
       }
 
       // 6. Fetch Live Catalog Items for Selected Workspace
@@ -1339,15 +1361,19 @@ export default function MobileDashboard() {
           image: p.imageUrl || p.image || '🛍️',
           inStock: true
         })),
-        scheduledPosts: (loadedPosts || []).map(p => ({
-          id: p._id || p.id,
-          title: p.caption ? (p.caption.slice(0, 35) + '...') : 'Social Post',
-          image: p.mediaUrls?.[0] || '📸',
-          caption: p.caption || '',
-          platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
-          date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
-          status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
-        }))
+        scheduledPosts: (loadedPosts || []).map(p => {
+          const firstMedia = p.mediaUrls?.[0];
+          const resolvedImg = typeof firstMedia === 'string' ? firstMedia : (firstMedia?.url || p.thumbnailUrl || '📸');
+          return {
+            id: p._id || p.id,
+            title: p.caption ? (p.caption.slice(0, 35) + '...') : 'Social Post',
+            image: resolvedImg,
+            caption: p.caption || '',
+            platform: (p.platforms || ['Instagram', 'Facebook']).join(' & '),
+            date: p.scheduledAt ? new Date(p.scheduledAt).toLocaleString() : (p.publishedAt ? new Date(p.publishedAt).toLocaleString() : 'Scheduled'),
+            status: p.status === 'published' ? 'LIVE' : (p.status?.toUpperCase() || 'SCHEDULED')
+          };
+        })
       });
 
     } catch (err) {
@@ -1379,9 +1405,16 @@ export default function MobileDashboard() {
     const defaultFbLink = ws.facebookLink || (isMain ? (liveUser?.digitalCardConfig?.facebook || 'https://facebook.com/dealclose') : `https://facebook.com/${cleanName}`);
     const defaultUpi = ws.upiId || (isMain ? (liveUser?.digitalCardConfig?.upiId || 'dealclose@upi') : `${cleanName}@upi`);
 
-    const instaDp = ws.instagramConfig?.profilePictureUrl || liveUser?.instagramConfig?.profilePictureUrl || '';
-    const instaUsername = ws.instagramConfig?.username || liveUser?.instagramConfig?.username || '';
-    const resolvedLogo = ws.logoUrl || ws.logo || liveUser?.brandKit?.logoUrl || liveUser?.logoUrl || liveUser?.logo || instaDp || '/logo.png';
+    const activeIg = ws.instagramConfig?.accessToken
+      ? ws.instagramConfig
+      : (ws.igConfig?.accessToken
+          ? ws.igConfig
+          : (isMain ? (liveUser?.instagramConfig?.accessToken ? liveUser.instagramConfig : liveUser?.igConfig) : (ws.instagramConfig || ws.igConfig)));
+    const instaDp = activeIg?.profilePictureUrl || ws.instagramConfig?.profilePictureUrl || (isMain ? liveUser?.instagramConfig?.profilePictureUrl : '') || '';
+    const instaUsername = activeIg?.username || ws.instagramConfig?.username || (isMain ? (liveUser?.instagramConfig?.username || liveUser?.igConfig?.username) : '') || '';
+    const igExpiresAtMs = activeIg?.tokenExpiresAt ? new Date(activeIg.tokenExpiresAt).getTime() : 0;
+    const isIgTokenExpired = Boolean(activeIg?.accessToken && igExpiresAtMs && igExpiresAtMs < Date.now());
+    const resolvedLogo = ws.logoUrl || ws.logo || (isMain ? (liveUser?.brandKit?.logoUrl || liveUser?.logoUrl || liveUser?.logo || liveUser?.digitalCardConfig?.avatarUrl) : '') || instaDp || '/logo.png';
 
     const savedOwnerPhone = isMain 
       ? (liveUser?.ownerPhone || liveUser?.phone || liveUser?.brandKit?.phone || '') 
@@ -1413,6 +1446,8 @@ export default function MobileDashboard() {
       logoUrl: resolvedLogo,
       instagramDp: instaDp,
       instagramUsername: instaUsername,
+      instagramTokenExpired: isIgTokenExpired,
+      instagramAccountId: activeIg?.instagramBusinessAccountId || activeIg?.accountId || activeIg?.instagramUserId || '',
       address: isProperty ? 'Prime Property Zone, Ring Road' : 'Shop #14, City Center Mall, Main Road',
       instagramLink: defaultInstaLink,
       youtubeLink: defaultYoutubeLink,
@@ -1448,10 +1483,10 @@ export default function MobileDashboard() {
     }
 
     // Instagram for this specific store
-    if (ws.instagramConfig) {
-      setIgAccessToken(ws.instagramConfig.accessToken || '');
-      setIgAccountId(ws.instagramConfig.instagramBusinessAccountId || '');
-      setIsIgConnected(!!ws.instagramConfig.accessToken);
+    if (activeIg?.accessToken || activeIg?.instagramBusinessAccountId || activeIg?.accountId) {
+      setIgAccessToken(activeIg.accessToken || '');
+      setIgAccountId(activeIg.instagramBusinessAccountId || activeIg.accountId || activeIg.instagramUserId || '');
+      setIsIgConnected(!!activeIg.accessToken);
     } else {
       setIgAccessToken('');
       setIgAccountId('');
@@ -1653,7 +1688,8 @@ export default function MobileDashboard() {
           });
         });
 
-        setChats(Object.values(groupedMap));
+        const sortedChats = Object.values(groupedMap).sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+        setChats(sortedChats);
       }
     } catch (err) {
       console.warn('Chats sync error:', err.message);
@@ -3001,8 +3037,10 @@ export default function MobileDashboard() {
                 <img 
                   src={profileData.logoUrl || "/logo.png"} 
                   alt="Business Logo" 
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-contain rounded-lg" 
                   onError={(e) => { 
+                    e.currentTarget.onerror = null;
                     e.currentTarget.src = '/logo.png'; 
                   }} 
                 />
@@ -3156,6 +3194,75 @@ export default function MobileDashboard() {
               >
                 <span>{(chatChannel === 'whatsapp' ? channelToggles?.whatsapp : channelToggles?.instagram_dm) ? 'AUTO ON ⚡' : 'PAUSED ⏸️'}</span>
               </button>
+            </div>
+
+            {/* Channel Login / Connection Status Bar */}
+            <div className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 text-[11px] ${
+              chatChannel === 'instagram'
+                ? (!isIgConnected
+                    ? 'bg-rose-950/30 border-rose-500/40 text-rose-200'
+                    : profileData?.instagramTokenExpired
+                      ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                      : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200')
+                : (isWaConnected
+                    ? 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'
+                    : 'bg-rose-950/30 border-rose-500/40 text-rose-200')
+            }`}>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${
+                  chatChannel === 'instagram'
+                    ? (!isIgConnected ? 'bg-rose-400' : profileData?.instagramTokenExpired ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400 animate-pulse')
+                    : (isWaConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400')
+                }`} />
+                <div className="truncate">
+                  {chatChannel === 'instagram' ? (
+                    !isIgConnected ? (
+                      <span><strong>Instagram Not Logged In</strong> ({profileData?.businessName || 'DealClose AI'})</span>
+                    ) : profileData?.instagramTokenExpired ? (
+                      <span><strong>IG Session Expired</strong> — Re-Login karein</span>
+                    ) : (
+                      <span><strong>IG Logged In:</strong> {profileData?.instagramUsername ? `@${profileData.instagramUsername}` : `ID ${String(igAccountId || profileData?.instagramAccountId || '').slice(-6)}`}</span>
+                    )
+                  ) : (
+                    isWaConnected ? (
+                      <span><strong>WhatsApp Linked:</strong> {waDisplayPhone || 'Cloud API Active'}</span>
+                    ) : (
+                      <span><strong>WhatsApp Not Linked</strong> ({profileData?.businessName || 'DealClose AI'})</span>
+                    )
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => fetchChatsForWorkspace(activeWorkspaceId)}
+                  className="px-2 py-1 rounded-lg bg-black/50 border border-gray-700 text-gray-200 text-[10px] font-bold hover:text-white"
+                  title="Refresh Messages"
+                >
+                  ↻
+                </button>
+                {chatChannel === 'instagram' ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowIgConnectModal(true)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${
+                      !isIgConnected || profileData?.instagramTokenExpired
+                        ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white'
+                        : 'bg-black/50 border border-gray-700 text-gray-200'
+                    }`}
+                  >
+                    {!isIgConnected ? 'Login IG' : profileData?.instagramTokenExpired ? 'Re-Login' : 'Account'}
+                  </button>
+                ) : !isWaConnected && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWaConnectModal(true)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black"
+                  >
+                    Link WA
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Visual Native Sub-Tabs */}
@@ -4378,16 +4485,21 @@ export default function MobileDashboard() {
                   <div key={item.id || item._id} className="bg-[#0e0e14] border border-gray-800 hover:border-purple-500/40 p-3 rounded-2xl flex items-center justify-between shadow-sm transition-all">
                     <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
                       <div className="w-14 h-14 rounded-2xl bg-gray-900 flex items-center justify-center overflow-hidden border border-gray-800 shrink-0 shadow-inner">
-                        {item.image && typeof item.image === 'string' && (item.image.startsWith('http') || item.image.startsWith('/') || item.image.startsWith('data:')) ? (
+                        {item.image && typeof item.image === 'string' && (item.image.startsWith('http') || item.image.startsWith('/') || item.image.startsWith('data:')) && !item.image.includes('logo.png') ? (
                           <img
                             src={item.image}
                             alt={item.name}
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
-                            onError={(e) => { e.currentTarget.src = '/logo.png'; }}
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'inline';
+                            }}
                           />
-                        ) : (
-                          <span className="text-2xl">{(item.image && String(item.image).length <= 4) ? item.image : '🛍️'}</span>
-                        )}
+                        ) : null}
+                        <span className={`text-2xl ${(item.image && typeof item.image === 'string' && (item.image.startsWith('http') || item.image.startsWith('/') || item.image.startsWith('data:')) && !item.image.includes('logo.png')) ? 'hidden' : 'inline'}`}>
+                          {(item.image && String(item.image).length <= 4) ? item.image : '🛍️'}
+                        </span>
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-xs text-white truncate">{item.name}</div>
@@ -4694,15 +4806,34 @@ export default function MobileDashboard() {
                 ) : (
                   (scheduledPosts || []).map(pst => (
                     <div key={pst.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2 shadow-md">
-                      <div className="flex items-center justify-between">
-                        <div className="font-bold text-xs text-white">{pst.title}</div>
-                        <span className={`text-[9px] font-black px-2 py-0.5 rounded-full font-mono ${
-                          pst.status === 'LIVE' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : 'bg-purple-950 text-purple-300 border border-purple-500/40'
-                        }`}>
-                          ● {pst.status}
-                        </span>
+                      <div className="flex items-start gap-2.5">
+                        {pst.image && typeof pst.image === 'string' && (pst.image.startsWith('http') || pst.image.startsWith('/') || pst.image.startsWith('data:')) ? (
+                          <div className="w-12 h-12 rounded-xl bg-gray-900 border border-gray-800 overflow-hidden shrink-0 flex items-center justify-center">
+                            <img
+                              src={pst.image}
+                              alt={pst.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                                if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'inline';
+                              }}
+                            />
+                            <span className="hidden text-lg">📸</span>
+                          </div>
+                        ) : null}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-bold text-xs text-white truncate">{pst.title}</div>
+                            <span className={`text-[9px] font-black px-2 py-0.5 rounded-full font-mono shrink-0 ${
+                              pst.status === 'LIVE' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : 'bg-purple-950 text-purple-300 border border-purple-500/40'
+                            }`}>
+                              ● {pst.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed mt-1.5">{pst.caption}</p>
+                        </div>
                       </div>
-                      <p className="text-xs text-gray-300 bg-black/40 p-2 rounded-xl leading-relaxed">{pst.caption}</p>
                       <div className="text-[10px] text-gray-500 font-mono flex items-center justify-between">
                         <span>{pst.platform}</span>
                         <span>{pst.date}</span>
@@ -5410,13 +5541,17 @@ export default function MobileDashboard() {
                               <img 
                                 src={post.thumbnail_url || post.media_url} 
                                 alt="Post Thumbnail" 
+                                referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover" 
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                  if (e.currentTarget.nextSibling) e.currentTarget.nextSibling.style.display = 'flex';
+                                }}
                               />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-xl bg-gray-900">
-                                📸
-                              </div>
-                            )}
+                            ) : null}
+                            <div className={`${(post.thumbnail_url || post.media_url) ? 'hidden' : 'flex'} w-full h-full items-center justify-center text-xl bg-gradient-to-br from-pink-950/60 to-gray-900`}>
+                              {post.media_type === 'VIDEO' ? '🎬' : '📸'}
+                            </div>
                             {post.media_type === 'VIDEO' && (
                               <span className="absolute bottom-1 right-1 bg-black/80 text-[8px] px-1 rounded text-pink-400 font-bold">REEL</span>
                             )}
@@ -6429,9 +6564,18 @@ export default function MobileDashboard() {
                   <div className="flex items-center gap-3 pt-1">
                     <div className="w-12 h-12 rounded-2xl bg-white/10 border border-gray-700 flex items-center justify-center text-2xl overflow-hidden shadow-md shrink-0">
                       {profileData.logoUrl ? (
-                        <img src={profileData.logoUrl} alt="Logo" className="w-full h-full object-cover" />
+                        <img
+                          src={profileData.logoUrl}
+                          alt="Logo"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = '/logo.png';
+                          }}
+                        />
                       ) : (
-                        <span className="text-xl">🏢</span>
+                        <img src="/logo.png" alt="Logo" className="w-full h-full object-cover opacity-80" />
                       )}
                     </div>
                     <div className="flex-1 space-y-1">

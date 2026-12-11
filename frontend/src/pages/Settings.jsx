@@ -209,12 +209,12 @@ export default function Settings() {
           externalApiBlogUrl: savedData.externalApiBlogUrl || prevConfig.externalApiBlogUrl,
           externalApiVisitUrl: savedData.externalApiVisitUrl || prevConfig.externalApiVisitUrl,
           customWebhooks: savedData.customWebhooks || prevConfig.customWebhooks,
-        igAccessToken: savedData.instagramConfig?.accessToken || '',
-        igAccountId: savedData.instagramConfig?.instagramBusinessAccountId || '', // ✅ FIX: Use the correct field 'instagramBusinessAccountId' from the backend schema.
-          fbPageId: savedData.instagramConfig?.facebookPageId || prevConfig.fbPageId,
+        igAccessToken: savedData.instagramConfig?.accessToken || savedData.igConfig?.accessToken || '',
+        igAccountId: savedData.instagramConfig?.instagramBusinessAccountId || savedData.igConfig?.accountId || savedData.igConfig?.instagramBusinessAccountId || '',
+          fbPageId: savedData.instagramConfig?.facebookPageId || savedData.igConfig?.facebookPageId || savedData.igConfig?.pageId || prevConfig.fbPageId,
           brandKit: {
             ...(savedData.brandKit || prevConfig.brandKit || {}),
-            logoUrl: savedData.brandKit?.logoUrl || savedData.logo || savedData.digitalCardConfig?.avatarUrl || prevConfig.brandKit?.logoUrl || '',
+            logoUrl: savedData.brandKit?.logoUrl || savedData.logo || savedData.logoUrl || savedData.digitalCardConfig?.avatarUrl || savedData.instagramConfig?.profilePictureUrl || prevConfig.brandKit?.logoUrl || '/logo.png',
           },
           businessName: savedData.brandKit?.businessName || savedData.businessName || '',
           ownerPhone: savedData.brandKit?.phone || savedData.ownerPhone || '',
@@ -681,9 +681,15 @@ export default function Settings() {
                         {logoFile ? (
                           <img src={URL.createObjectURL(logoFile)} alt="Logo Preview" className="w-full h-full object-cover" />
                         ) : config.brandKit.logoUrl ? (
-                          <img src={config.brandKit.logoUrl} alt="Brand Logo" className="w-full h-full object-cover" />
+                          <img
+                            src={config.brandKit.logoUrl}
+                            alt="Brand Logo"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                            onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = '/logo.png'; }}
+                          />
                         ) : (
-                          <Upload size={32} className="text-gray-500" />
+                          <img src="/logo.png" alt="Default Logo" className="w-full h-full object-cover opacity-80" />
                         )}
                       </div>
                       <label className="text-xs bg-gray-800 hover:bg-gray-700 text-white font-bold px-4 py-2 rounded-lg cursor-pointer transition-colors">

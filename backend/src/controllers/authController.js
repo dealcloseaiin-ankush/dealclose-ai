@@ -315,16 +315,22 @@ exports.whatsappConnect = async (req, res) => {
     
     if (!APP_ID || !APP_SECRET) return res.status(400).json({ success: false, message: 'Backend .env is missing META_APP_ID or META_APP_SECRET' });
 
-    // 1. Exchange the authCode for a System User Access Token
-    const tokenResponse = await axios.get(`https://graph.facebook.com/v19.0/oauth/access_token`, {
-      params: {
-        client_id: APP_ID,
-        client_secret: APP_SECRET,
-        code: authCode
-      }
-    });
+    // 1. Exchange the authCode for a System User Access Token (unless already an access token)
+    let clientAccessToken = String(authCode || '').trim();
+    if (!clientAccessToken.startsWith('EAA')) {
+      const tokenResponse = await axios.get(`https://graph.facebook.com/v19.0/oauth/access_token`, {
+        params: {
+          client_id: APP_ID,
+          client_secret: APP_SECRET,
+          code: clientAccessToken
+        }
+      });
+      clientAccessToken = tokenResponse.data?.access_token;
+    }
 
-    const clientAccessToken = tokenResponse.data.access_token;
+    if (!clientAccessToken) {
+      return res.status(400).json({ success: false, message: 'Meta returned no WhatsApp access token. Please retry Embedded Signup.' });
+    }
 
     // 2. Fetch the WABA (WhatsApp Business Account) ID and Phone Number ID using the new token
     // Meta's debug_token endpoint gives us the business boundaries
@@ -335,7 +341,11 @@ exports.whatsappConnect = async (req, res) => {
       }
     });
 
-    const wabaIds = debugResponse.data.data.granular_scopes.find(s => s.scope === 'whatsapp_business_messaging')?.target_ids || [];
+    const granularScopes = debugResponse.data?.data?.granular_scopes || [];
+    const wabaIds =
+      granularScopes.find(s => s.scope === 'whatsapp_business_messaging')?.target_ids ||
+      granularScopes.find(s => s.scope === 'whatsapp_business_management')?.target_ids ||
+      [];
     
     console.log(`\n================== [META WHATSAPP DEBUG] ==================`);
     console.log(`🔍 1. WABA IDs Found from Meta:`, wabaIds);
@@ -489,7 +499,8 @@ exports.whatsappConnect = async (req, res) => {
     res.status(200).json({ success: true, message: 'WhatsApp successfully connected via Meta!', data: savedData });
   } catch (error) {
     console.error('Meta Connect Error:', error.response?.data || error.message);
-    res.status(500).json({ success: false, message: 'Failed to connect Meta account. Check server logs.' });
+    const metaErrMsg = error.response?.data?.error?.message || error.message || 'Failed to connect Meta account. Check server logs.';
+    res.status(500).json({ success: false, message: metaErrMsg });
   }
 };
 
@@ -866,7 +877,7 @@ const performInstagramBasicVerification = async (igUserId, accessToken) => {
     'instagram_business_content_publish',
     'instagram_business_manage_messages',
     'instagram_business_manage_insights',
-    'instagram_manage_comments' // ✅ FIX: Added the missing permission to read/manage comments.
+    'instagram_business_manage_comments'
   ];
 
   return results;

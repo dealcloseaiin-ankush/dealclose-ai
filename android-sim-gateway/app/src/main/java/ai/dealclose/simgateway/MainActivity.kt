@@ -2,6 +2,7 @@ package ai.dealclose.simgateway
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -132,9 +133,17 @@ class MainActivity : AppCompatActivity() {
         settings.allowFileAccess = true
         settings.allowContentAccess = true
         settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
         settings.cacheMode = if (isNetworkAvailable()) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ELSE_NETWORK
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+
+        try {
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(webViewApp, true)
+        } catch (ignored: Throwable) {}
 
         // User Agent Identifier
         settings.userAgentString = "${settings.userAgentString} DealCloseApp/1.7.12 (Android Native Luxury)"
@@ -236,6 +245,50 @@ class MainActivity : AppCompatActivity() {
 
             override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                 result?.confirm()
+                return true
+            }
+
+            // Support Meta / Facebook / WhatsApp OAuth popups (window.FB.login) inside Android WebView
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val popupDialog = Dialog(this@MainActivity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                val popupWebView = WebView(this@MainActivity)
+                popupWebView.settings.javaScriptEnabled = true
+                popupWebView.settings.domStorageEnabled = true
+                popupWebView.settings.javaScriptCanOpenWindowsAutomatically = true
+                popupWebView.settings.setSupportMultipleWindows(true)
+                try {
+                    val cm = CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
+                    cm.setAcceptThirdPartyCookies(popupWebView, true)
+                } catch (ignored: Throwable) {}
+
+                popupWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                        return false
+                    }
+                }
+                popupWebView.webChromeClient = object : WebChromeClient() {
+                    override fun onCloseWindow(window: WebView?) {
+                        try {
+                            popupDialog.dismiss()
+                            popupWebView.destroy()
+                        } catch (ignored: Throwable) {}
+                    }
+                }
+
+                popupDialog.setContentView(popupWebView)
+                popupDialog.setOnDismissListener {
+                    try { popupWebView.destroy() } catch (ignored: Throwable) {}
+                }
+                popupDialog.show()
+                transport.webView = popupWebView
+                resultMsg.sendToTarget()
                 return true
             }
 
