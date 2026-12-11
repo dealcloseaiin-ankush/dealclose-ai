@@ -205,41 +205,62 @@ export async function copyApkDownloadLink(url = PROXY_APK_URL) {
 export function triggerApkDownloadOrInstall(apkUrl = DEFAULT_APK_URL, latestVersion = '', onFinish) {
   const info = getInstalledAppInfo();
   const safeProxyUrl = PROXY_APK_URL;
+  const preferredNativeUrl = (apkUrl && /\.apk(\?|$)/i.test(apkUrl)) ? apkUrl : safeProxyUrl;
 
   if (typeof window !== 'undefined' && window.AndroidBridge?.downloadAndInstallUpdate) {
+    let finished = false;
+    let safetyTimer = null;
+    const finishOnce = (payload) => {
+      if (finished) return;
+      finished = true;
+      if (safetyTimer) clearTimeout(safetyTimer);
+      onFinish?.(payload);
+    };
+    const armSafetyTimer = () => {
+      if (safetyTimer) clearTimeout(safetyTimer);
+      safetyTimer = setTimeout(() => {
+        finishOnce({ mode: 'native_bridge', timedOut: true, downloadUrl: safeProxyUrl });
+      }, 60000);
+    };
+    armSafetyTimer();
+
     toast.loading(`APK v${latestVersion || 'latest'} download shuru ho raha hai...`, {
       id: 'apk-dl-toast',
       duration: 8000
     });
     window.__onApkDownloadProgress = (pct) => {
+      armSafetyTimer();
       toast.loading(`APK Download ho raha hai: ${pct}%`, { id: 'apk-dl-toast', duration: 8000 });
+    };
+    window.__onApkPermissionRequired = () => {
+      toast('Install Unknown Apps permission ON karein — Back aate hi update apne-aap shuru hoga ✅', {
+        id: 'apk-dl-toast',
+        duration: 7000
+      });
+      finishOnce({ mode: 'native_bridge', permissionRequired: true, downloadUrl: safeProxyUrl });
     };
     window.__onApkUpdateReady = () => {
       toast.success('APK Download complete! Install par tap karein.', { id: 'apk-dl-toast', duration: 6000 });
-      onFinish?.({ mode: 'native_bridge', ok: true, downloadUrl: safeProxyUrl });
+      finishOnce({ mode: 'native_bridge', ok: true, downloadUrl: safeProxyUrl });
     };
     window.__onApkUpdateFailed = () => {
-      toast.error('Direct download slow hai — Browser download khol rahe hain...', { id: 'apk-dl-toast', duration: 5000 });
-      onFinish?.({ mode: 'native_bridge', ok: false, downloadUrl: safeProxyUrl });
+      toast.error('In-app download slow/fail hua — Browser download khol rahe hain...', { id: 'apk-dl-toast', duration: 5000 });
+      finishOnce({ mode: 'native_bridge', ok: false, downloadUrl: safeProxyUrl });
     };
-    window.AndroidBridge.downloadAndInstallUpdate(safeProxyUrl || apkUrl, latestVersion || 'latest');
-    setTimeout(() => onFinish?.({ mode: 'native_bridge', timedOut: true, downloadUrl: safeProxyUrl }), 20000);
-    return { mode: 'native_bridge', downloadUrl: safeProxyUrl };
+    window.AndroidBridge.downloadAndInstallUpdate(preferredNativeUrl, latestVersion || 'latest');
+    return { mode: 'native_bridge', downloadUrl: preferredNativeUrl };
   }
 
   // Legacy Android APK (< v1.8.6) without in-app FileProvider installer
   if (info.isNativeApk) {
-    // Use direct window.open / navigation with .apk query param so older WebView DownloadListener & shouldOverrideUrlLoading intercept reliably
+    // Direct location navigation triggers WebView DownloadListener / shouldOverrideUrlLoading reliably (unlike blocked window.open popups)
     try {
-      const opened = window.open(safeProxyUrl, '_blank', 'noopener,noreferrer');
-      if (!opened) {
-        startHiddenAnchorDownload(safeProxyUrl);
-      }
+      window.location.href = safeProxyUrl;
     } catch {
       startHiddenAnchorDownload(safeProxyUrl);
     }
     toast.success(
-      'Download shuru ho gaya! Notification bar ya "Files → Downloads" me dealclose-sim-gateway.apk par tap karke Install karein (agar "App not installed" aaye toh purana app ek baar uninstall karke install karein).',
+      'Download shuru ho gaya! Notification bar ya "Files → Downloads" me dealclose-sim-gateway.apk par tap karke Install karein.',
       { id: 'apk-dl-toast', duration: 9000 }
     );
     const result = { mode: 'legacy_apk', legacyApkFallback: true, downloadUrl: safeProxyUrl };

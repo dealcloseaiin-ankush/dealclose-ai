@@ -1083,8 +1083,11 @@ exports.downloadLatestApk = async (req, res) => {
     }
 
     const targetUrl = cachedReleaseInfo?.apkUrl || FALLBACK_URL;
+    if (req.query.direct === '1') {
+      return res.redirect(302, targetUrl);
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), 30000);
     const upstream = await fetch(targetUrl, {
       redirect: 'follow',
       signal: controller.signal,

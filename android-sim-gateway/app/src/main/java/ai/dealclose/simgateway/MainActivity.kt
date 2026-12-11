@@ -413,8 +413,11 @@ class MainActivity : AppCompatActivity() {
         if (!url.isNullOrBlank()) {
             val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
             if (canInstall) {
+                val ver = pendingUpdateVersion
                 pendingUpdateUrl = null
-                nativeBridge.downloadAndInstallUpdate(url, pendingUpdateVersion)
+                webViewApp.postDelayed({
+                    nativeBridge.downloadAndInstallUpdate(url, ver)
+                }, 400)
             }
         }
     }
@@ -564,6 +567,7 @@ class MainActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                     pendingUpdateUrl = apkUrl
                     pendingUpdateVersion = versionName
+                    webViewApp.evaluateJavascript("window.__onApkPermissionRequired && window.__onApkPermissionRequired();", null)
                     Toast.makeText(
                         context,
                         "Install permission ON karein — wapas aate hi update apne aap shuru ho jayega ✅",
@@ -599,6 +603,8 @@ class MainActivity : AppCompatActivity() {
             Thread {
                 val candidateUrls = listOf(
                     apkUrl,
+                    "https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk",
+                    "https://dealclose-ai.onrender.com/api/gateway/download-apk?direct=1",
                     "https://dealclose-ai.onrender.com/api/gateway/download-apk",
                     "https://dealcloseai.in/api/gateway/download-apk"
                 ).filter { it.isNotBlank() }.distinct()
@@ -610,10 +616,10 @@ class MainActivity : AppCompatActivity() {
 
                 try {
                     val downloadClient = OkHttpClient.Builder()
-                        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                        .writeTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                        .callTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                        .writeTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
                         .followRedirects(true)
                         .followSslRedirects(true)
                         .build()
@@ -631,6 +637,10 @@ class MainActivity : AppCompatActivity() {
                             downloadClient.newCall(request).execute().use { response ->
                                 if (!response.isSuccessful) {
                                     throw IllegalStateException("HTTP ${response.code}")
+                                }
+                                val contentType = response.header("Content-Type") ?: ""
+                                if (contentType.contains("text/html", ignoreCase = true)) {
+                                    throw IllegalStateException("Mirror returned HTML instead of APK")
                                 }
                                 val body = response.body ?: throw IllegalStateException("Empty APK body")
                                 val totalBytes = body.contentLength()
@@ -667,8 +677,13 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             if (apkFile.exists() && apkFile.length() > 500_000L) {
-                                downloadedSuccessfully = true
-                                break
+                                val header = ByteArray(2)
+                                java.io.FileInputStream(apkFile).use { fis -> fis.read(header) }
+                                if (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()) {
+                                    downloadedSuccessfully = true
+                                    break
+                                }
+                                throw IllegalStateException("Downloaded file is not a valid APK package")
                             }
                         } catch (attemptErr: Throwable) {
                             lastError = attemptErr
