@@ -1,0 +1,24 @@
+const express = require('express');
+const router = express.Router();
+const { protect } = require('../middleware/authMiddleware');
+const googleBusinessController = require('../controllers/googleBusinessController');
+
+router.get('/status', protect, googleBusinessController.getGbpStatus);
+router.get('/auth-url', protect, googleBusinessController.getGbpAuthUrl);
+router.post('/connect', protect, googleBusinessController.connectGbpAccount);
+router.get('/locations', protect, googleBusinessController.listGbpLocations);
+router.post('/select-location', protect, googleBusinessController.selectGbpLocation);
+router.post('/disconnect', protect, googleBusinessController.disconnectGbpAccount);
+
+router.post('/audit', protect, googleBusinessController.auditGbpProfile);
+router.post('/apply-profile-fix', protect, googleBusinessController.applyGbpProfileFix);
+
+router.get('/reviews', protect, googleBusinessController.getGbpReviews);
+router.post('/reviews/ai-reply', protect, googleBusinessController.generateAiReviewReply);
+router.post('/reviews/reply', protect, googleBusinessController.postGbpReviewReply);
+
+router.get('/posts', protect, googleBusinessController.getGbpPosts);
+router.post('/posts/ai-draft', protect, googleBusinessController.generateAiGbpPostDraft);
+router.post('/posts/publish', protect, googleBusinessController.publishGbpPost);
+
+module.exports = router;

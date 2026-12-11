@@ -1,0 +1,491 @@
+const User = require('../models/userModel');
+const Post = require('../models/postModel');
+const googleBusinessService = require('../services/googleBusinessService');
+
+const getWorkspaceScope = (workspaceId = 'main') => {
+  const clean = String(workspaceId || 'main').trim();
+  const isMain = !clean || clean === 'main' || clean === 'ws_main';
+  return { clean, isMain };
+};
+
+const updateWorkspaceGbpConfig = async (userId, workspaceId, patch) => {
+  const { clean, isMain } = getWorkspaceScope(workspaceId);
+  const filter = isMain ? { _id: userId } : { _id: userId, 'workspaces._id': clean };
+  const setObj = {};
+  for (const [k, v] of Object.entries(patch)) {
+    setObj[isMain ? `gbpConfig.${k}` : `workspaces.$.gbpConfig.${k}`] = v;
+  }
+  await User.updateOne(filter, { $set: setObj });
+};
+
+// @route   GET /api/gbp/status
+exports.getGbpStatus = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const ws = !isMain ? (user.workspaces || []).find((w) => String(w._id) === clean) : null;
+    const gbp = isMain ? user.gbpConfig : ws?.gbpConfig;
+
+    // Recent DealClose/Instagram posts for 1-click cross-posting to GBP
+    const recentPosts = await Post.find({
+      userId,
+      ...(isMain
+        ? { $or: [{ workspaceId: 'main' }, { workspaceId: { $exists: false } }, { workspaceId: '' }, { workspaceId: null }] }
+        : { workspaceId: clean })
+    })
+      .sort({ createdAt: -1 })
+      .limit(12)
+      .select('_id caption mediaUrls platforms status publishedAt createdAt')
+      .lean();
+
+    res.json({
+      success: true,
+      data: {
+        connected: Boolean(gbp?.refreshToken || gbp?.accessToken),
+        connectedEmail: gbp?.connectedEmail || '',
+        accountName: gbp?.accountName || '',
+        accountDisplayName: gbp?.accountDisplayName || '',
+        locationName: gbp?.locationName || '',
+        locationTitle: gbp?.locationTitle || '',
+        lastSyncedAt: gbp?.lastSyncedAt || null,
+        recentSocialPosts: recentPosts.map((p) => ({
+          _id: p._id,
+          caption: p.caption || '',
+          mediaUrl: p.mediaUrls?.[0]?.url || '',
+          mediaType: p.mediaUrls?.[0]?.type || 'image',
+          platforms: p.platforms || [],
+          status: p.status,
+          publishedAt: p.publishedAt || p.createdAt
+        }))
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   GET /api/gbp/auth-url
+exports.getGbpAuthUrl = async (req, res) => {
+  try {
+    const { redirectUri, workspaceId = 'main' } = req.query;
+    const url = googleBusinessService.getAuthUrl({ req, redirectUri, workspaceId });
+    res.json({ success: true, url });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+// @route   POST /api/gbp/connect
+exports.connectGbpAccount = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { code, redirectUri, state, workspaceId: reqWorkspaceId } = req.body;
+    if (!code) return res.status(400).json({ success: false, message: 'Authorization code is required.' });
+
+    const decodedState = googleBusinessService.decodeState(state);
+    const workspaceId = reqWorkspaceId || decodedState.workspaceId || 'main';
+    const effectiveRedirect = redirectUri || decodedState.redirectUri || '';
+
+    const { tokens, connectedEmail } = await googleBusinessService.exchangeCodeForTokens({
+      code,
+      redirectUri: effectiveRedirect,
+      req
+    });
+
+    const gbpPatch = {
+      accessToken: tokens.access_token || '',
+      refreshToken: tokens.refresh_token || '',
+      expiryDate: tokens.expiry_date || (Date.now() + 3500 * 1000),
+      connectedEmail: connectedEmail || '',
+      lastSyncedAt: new Date()
+    };
+
+    // Preserve previous refresh_token if Google omitted it on re-consent
+    if (!gbpPatch.refreshToken) {
+      const existingUser = await User.findById(userId).lean();
+      const { clean, isMain } = getWorkspaceScope(workspaceId);
+      const ws = !isMain ? (existingUser?.workspaces || []).find((w) => String(w._id) === clean) : null;
+      const prevRefresh = isMain ? existingUser?.gbpConfig?.refreshToken : ws?.gbpConfig?.refreshToken;
+      if (prevRefresh) gbpPatch.refreshToken = prevRefresh;
+    }
+
+    await updateWorkspaceGbpConfig(userId, workspaceId, gbpPatch);
+
+    let locations = [];
+    let apiWarning = null;
+    try {
+      const listed = await googleBusinessService.listAccountsAndLocations(tokens.access_token);
+      locations = listed.locations || [];
+      if (locations.length > 0) {
+        const first = locations[0];
+        await updateWorkspaceGbpConfig(userId, workspaceId, {
+          accountName: first.accountName,
+          accountDisplayName: first.accountDisplayName,
+          locationName: first.locationName,
+          locationTitle: first.title,
+          lastSyncedAt: new Date()
+        });
+      }
+    } catch (apiErr) {
+      apiWarning = googleBusinessService.classifyGbpApiError(apiErr);
+    }
+
+    res.json({
+      success: true,
+      message: locations.length > 0
+        ? `Google Business Profile connected (${locations[0].title || connectedEmail})!`
+        : 'Google account linked! Select/verify GBP location once Google GBP API access is enabled.',
+      connectedEmail,
+      locations,
+      apiWarning
+    });
+  } catch (error) {
+    console.error('[GBP Connect Error]:', error.response?.data || error.message);
+    res.status(500).json({
+      success: false,
+      message: error.response?.data?.error_description || error.message || 'Failed to connect Google Business Profile.'
+    });
+  }
+};
+
+// @route   GET /api/gbp/locations
+exports.listGbpLocations = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const { accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    if (!accessToken) {
+      return res.status(400).json({ success: false, message: 'Google Business Profile connect karein pehle.' });
+    }
+    const result = await googleBusinessService.listAccountsAndLocations(accessToken);
+    res.json({ success: true, locations: result.locations, accounts: result.accounts });
+  } catch (error) {
+    const info = googleBusinessService.classifyGbpApiError(error);
+    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+      success: false,
+      message: info.message,
+      needsGbpApproval: info.needsGbpApproval,
+      helpText: info.helpText
+    });
+  }
+};
+
+// @route   POST /api/gbp/select-location
+exports.selectGbpLocation = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', accountName, accountDisplayName = '', locationName, locationTitle = '' } = req.body;
+    if (!locationName) return res.status(400).json({ success: false, message: 'locationName is required.' });
+
+    await updateWorkspaceGbpConfig(userId, workspaceId, {
+      accountName: accountName || '',
+      accountDisplayName,
+      locationName,
+      locationTitle,
+      lastSyncedAt: new Date()
+    });
+    res.json({ success: true, message: `Location "${locationTitle || locationName}" selected!` });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   POST /api/gbp/disconnect
+exports.disconnectGbpAccount = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main' } = req.body;
+    await updateWorkspaceGbpConfig(userId, workspaceId, {
+      accessToken: '',
+      refreshToken: '',
+      expiryDate: null,
+      connectedEmail: '',
+      accountName: '',
+      accountDisplayName: '',
+      locationName: '',
+      locationTitle: ''
+    });
+    res.json({ success: true, message: 'Google Business Profile disconnected.' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   POST /api/gbp/audit
+exports.auditGbpProfile = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.body.workspaceId || 'main';
+    const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
+
+    let liveLocation = null;
+    let liveWarning = null;
+    if (accessToken && cfg?.locationName) {
+      try {
+        liveLocation = await googleBusinessService.getLiveLocation(accessToken, cfg.locationName);
+      } catch (err) {
+        liveWarning = googleBusinessService.classifyGbpApiError(err);
+      }
+    }
+
+    const audit = await googleBusinessService.auditProfileAndGenerateFill({
+      userId,
+      ctx,
+      liveLocation
+    });
+
+    res.json({
+      success: true,
+      data: {
+        ...audit,
+        liveLocationConnected: Boolean(liveLocation),
+        liveWarning
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   POST /api/gbp/apply-profile-fix
+exports.applyGbpProfileFix = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', description, openingHours, category, websiteUri, primaryPhone, pushToGoogle = true } = req.body;
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+
+    // 1. Always save improvements into DealClose AI DB
+    const setObj = {};
+    if (isMain) {
+      if (description) setObj.businessDescription = description;
+      if (openingHours) setObj['digitalCardConfig.openingHours'] = openingHours;
+      if (category) {
+        setObj.category = category;
+        setObj['brandKit.category'] = category;
+      }
+      if (websiteUri) setObj['digitalCardConfig.website'] = websiteUri;
+      if (primaryPhone) setObj.ownerPhone = primaryPhone;
+      if (Object.keys(setObj).length > 0) await User.updateOne({ _id: userId }, { $set: setObj });
+    } else {
+      if (description) setObj['workspaces.$.businessDescription'] = description;
+      if (openingHours) {
+        setObj['workspaces.$.openingHours'] = openingHours;
+        setObj['workspaces.$.digitalCardConfig.openingHours'] = openingHours;
+      }
+      if (category) setObj['workspaces.$.category'] = category;
+      if (websiteUri) setObj['workspaces.$.website'] = websiteUri;
+      if (primaryPhone) setObj['workspaces.$.phone'] = primaryPhone;
+      if (Object.keys(setObj).length > 0) {
+        await User.updateOne({ _id: userId, 'workspaces._id': clean }, { $set: setObj });
+      }
+    }
+
+    // 2. Push to live Google Business Profile if requested & connected
+    let pushedToGoogle = false;
+    let googlePushWarning = null;
+    if (pushToGoogle && accessToken && cfg?.locationName) {
+      try {
+        await googleBusinessService.patchLiveLocation(accessToken, cfg.locationName, {
+          description,
+          websiteUri,
+          primaryPhone
+        });
+        pushedToGoogle = true;
+      } catch (err) {
+        googlePushWarning = googleBusinessService.classifyGbpApiError(err);
+      }
+    }
+
+    res.json({
+      success: true,
+      pushedToGoogle,
+      googlePushWarning,
+      message: pushedToGoogle
+        ? 'AI profile improvements DealClose AI aur Google Business Profile dono par update ho gayi!'
+        : 'AI profile improvements DealClose AI me save ho gayi!'
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   GET /api/gbp/reviews
+exports.getGbpReviews = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+
+    if (!accessToken || !cfg?.locationName || !cfg?.accountName) {
+      return res.json({
+        success: true,
+        connected: Boolean(accessToken),
+        hasLocation: Boolean(cfg?.locationName && cfg?.accountName),
+        reviews: [],
+        averageRating: 0,
+        totalReviewCount: 0,
+        apiWarning: accessToken
+          ? { needsGbpApproval: true, helpText: 'Google account linked hai, lekin live GBP location/reviews load karne ke liye Google Business Profile API access/location select hona zaroori hai.' }
+          : null
+      });
+    }
+
+    const result = await googleBusinessService.listReviews(accessToken, cfg.accountName, cfg.locationName);
+    res.json({
+      success: true,
+      connected: true,
+      hasLocation: true,
+      ...result
+    });
+  } catch (error) {
+    const info = googleBusinessService.classifyGbpApiError(error);
+    res.json({
+      success: true,
+      connected: true,
+      hasLocation: true,
+      reviews: [],
+      apiWarning: info
+    });
+  }
+};
+
+// @route   POST /api/gbp/reviews/ai-reply
+exports.generateAiReviewReply = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', reviewerName, starRating = 'FIVE', comment = '', language = 'Hinglish' } = req.body;
+    const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
+    const replyText = await googleBusinessService.generateAiReviewReply({
+      userId,
+      ctx,
+      reviewerName,
+      starRating,
+      comment,
+      language
+    });
+
+    res.json({ success: true, replyText });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to generate AI review reply.' });
+  }
+};
+
+// @route   POST /api/gbp/reviews/reply
+exports.postGbpReviewReply = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', reviewId, comment } = req.body;
+    if (!reviewId || !comment?.trim()) {
+      return res.status(400).json({ success: false, message: 'reviewId and reply comment are required.' });
+    }
+
+    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    if (!accessToken || !cfg?.accountName || !cfg?.locationName) {
+      return res.status(400).json({ success: false, message: 'Google Business Profile location connected nahi hai.' });
+    }
+
+    const result = await googleBusinessService.replyToReview(
+      accessToken,
+      cfg.accountName,
+      cfg.locationName,
+      reviewId,
+      comment
+    );
+    res.json({ success: true, data: result, message: 'Google Review par reply publish ho gaya! ✅' });
+  } catch (error) {
+    const info = googleBusinessService.classifyGbpApiError(error);
+    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+      success: false,
+      message: info.message,
+      needsGbpApproval: info.needsGbpApproval,
+      helpText: info.helpText
+    });
+  }
+};
+
+// @route   GET /api/gbp/posts
+exports.getGbpPosts = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+
+    if (!accessToken || !cfg?.accountName || !cfg?.locationName) {
+      return res.json({ success: true, localPosts: [], connected: Boolean(accessToken), hasLocation: false });
+    }
+
+    const localPosts = await googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName);
+    res.json({ success: true, localPosts, connected: true, hasLocation: true });
+  } catch (error) {
+    const info = googleBusinessService.classifyGbpApiError(error);
+    res.json({ success: true, localPosts: [], connected: true, hasLocation: true, apiWarning: info });
+  }
+};
+
+// @route   POST /api/gbp/posts/ai-draft
+exports.generateAiGbpPostDraft = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', topic = '', sourceCaption = '', language = 'Hinglish' } = req.body;
+    const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
+    const summary = await googleBusinessService.generateAiGbpPost({
+      userId,
+      ctx,
+      topic,
+      sourceCaption,
+      language
+    });
+
+    res.json({ success: true, summary, suggestedCtaUrl: ctx.website });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to generate AI Google Post.' });
+  }
+};
+
+// @route   POST /api/gbp/posts/publish
+exports.publishGbpPost = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', summary, topicType = 'STANDARD', mediaUrl = '', ctaType = 'LEARN_MORE', ctaUrl = '' } = req.body;
+    if (!summary?.trim()) {
+      return res.status(400).json({ success: false, message: 'Post text (summary) is required.' });
+    }
+
+    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    if (!accessToken || !cfg?.accountName || !cfg?.locationName) {
+      return res.status(400).json({
+        success: false,
+        needsGbpApproval: true,
+        message: 'Google Business Profile location connect nahi hai. Pehle Google Account Connect & Location Select karein.'
+      });
+    }
+
+    const post = await googleBusinessService.createLocalPost(
+      accessToken,
+      cfg.accountName,
+      cfg.locationName,
+      { summary, topicType, mediaUrl, ctaType, ctaUrl }
+    );
+    res.json({ success: true, post, message: 'Google Business Profile par post live publish ho gaya! 🎉' });
+  } catch (error) {
+    const info = googleBusinessService.classifyGbpApiError(error);
+    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+      success: false,
+      message: info.message,
+      needsGbpApproval: info.needsGbpApproval,
+      helpText: info.helpText
+    });
+  }
+};

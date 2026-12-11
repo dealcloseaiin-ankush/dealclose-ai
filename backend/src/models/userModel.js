@@ -35,6 +35,18 @@ const instagramConfigSchema = new Schema({
   }, // 🚀 NEW: To differentiate OAuth flows
 }, { _id: false });
 
+const gbpConfigSchema = new Schema({
+  accessToken: { type: String, default: '' },
+  refreshToken: { type: String, default: '' },
+  expiryDate: { type: Number },
+  connectedEmail: { type: String, default: '' },
+  accountName: { type: String, default: '' },
+  accountDisplayName: { type: String, default: '' },
+  locationName: { type: String, default: '' },
+  locationTitle: { type: String, default: '' },
+  lastSyncedAt: { type: Date }
+}, { _id: false });
+
 const userSchema = new Schema({
   email: {
     type: String,
@@ -208,6 +220,7 @@ const userSchema = new Schema({
       ownerBusinessId: { type: String }
     },
     instagramConfig: instagramConfigSchema, // ✅ USE: Using the new comprehensive schema
+    gbpConfig: gbpConfigSchema,
   metaAdsConfig: {
     pixelId: { type: String, default: '' },
     accessToken: { type: String, default: '' },
@@ -279,6 +292,7 @@ const userSchema = new Schema({
     ownerBusinessId: { type: String }
   },
   instagramConfig: instagramConfigSchema, // ✅ USE: Using the new comprehensive schema
+  gbpConfig: gbpConfigSchema,
   metaAdsConfig: {
     pixelId: { type: String, default: '' },
     accessToken: { type: String, default: '' },

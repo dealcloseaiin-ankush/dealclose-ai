@@ -6,7 +6,8 @@ import { useAuth } from '../hooks/useAuth';
 import useWorkspaceStore from '../store/workspaceStore';
 import {
   MapPin, Star, Search, RefreshCw, ExternalLink, Copy, CheckCircle2,
-  ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2
+  ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2,
+  Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink
 } from 'lucide-react';
 import { openExternalLink, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
@@ -40,6 +41,55 @@ export default function GoogleBusinessProfile() {
   const [copiedKey, setCopiedKey] = useState('');
   const [qrMode, setQrMode] = useState('shield'); // 'shield' (/card/:id) | 'direct' (direct google write review)
 
+  // Tabs & Live GBP OAuth + AI Audit + Reviews + Posts state
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'audit' | 'reviews' | 'posts'
+  const [gbpStatus, setGbpStatus] = useState({
+    connected: false,
+    connectedEmail: '',
+    accountName: '',
+    locationName: '',
+    locationTitle: '',
+    recentSocialPosts: []
+  });
+  const [gbpLocations, setGbpLocations] = useState([]);
+  const [connectingGbp, setConnectingGbp] = useState(false);
+  const [gbpWarning, setGbpWarning] = useState(null);
+
+  // AI Profile Audit
+  const [auditing, setAuditing] = useState(false);
+  const [auditData, setAuditData] = useState(null);
+  const [applyingAuditFix, setApplyingAuditFix] = useState(false);
+  const [auditDraft, setAuditDraft] = useState({
+    description: '',
+    openingHours: '',
+    category: '',
+    websiteUri: '',
+    primaryPhone: ''
+  });
+
+  // Live Google Reviews & AI Reply
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewsList, setReviewsList] = useState([]);
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  const [replyLanguage, setReplyLanguage] = useState('Hinglish');
+  const [generatingReplyId, setGeneratingReplyId] = useState('');
+  const [postingReplyId, setPostingReplyId] = useState('');
+  const [manualReview, setManualReview] = useState({ reviewerName: '', starRating: '5', comment: '', aiReply: '' });
+
+  // GBP Posts & Cross-Post from IG
+  const [loadingPosts, setLoadingPosts] = useState(false);
+  const [liveLocalPosts, setLiveLocalPosts] = useState([]);
+  const [postDraft, setPostDraft] = useState({
+    topicType: 'STANDARD',
+    topic: '',
+    summary: '',
+    mediaUrl: '',
+    ctaType: 'LEARN_MORE',
+    ctaUrl: ''
+  });
+  const [generatingPostDraft, setGeneratingPostDraft] = useState(false);
+  const [publishingPost, setPublishingPost] = useState(false);
+
   const workspaces = useMemo(() => {
     const src = dbUser || user || {};
     const mainName =
@@ -69,6 +119,279 @@ export default function GoogleBusinessProfile() {
   useEffect(() => {
     loadUserProfile();
   }, []);
+
+  const loadGbpStatus = async (wsId = activeWorkspaceId || 'main') => {
+    try {
+      const res = await api.get('/gbp/status', { params: { workspaceId: wsId || 'main' } });
+      if (res.data?.success && res.data?.data) {
+        setGbpStatus(res.data.data);
+      }
+    } catch (_) {}
+  };
+
+  // Handle Google OAuth redirect callback (?code=...&state=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state') || '';
+    if (!code) return;
+
+    const finishConnect = async () => {
+      setConnectingGbp(true);
+      try {
+        const redirectUri = `${window.location.origin}/google-business`;
+        const res = await api.post('/gbp/connect', {
+          code,
+          state,
+          redirectUri,
+          workspaceId: activeWorkspaceId || 'main'
+        });
+        if (res.data?.locations?.length) {
+          setGbpLocations(res.data.locations);
+        }
+        if (res.data?.apiWarning) {
+          setGbpWarning(res.data.apiWarning);
+        }
+        toast.success(res.data?.message || 'Google account linked!');
+        await loadGbpStatus();
+      } catch (err) {
+        toast.error(err.response?.data?.message || 'Google OAuth connect failed.');
+      } finally {
+        setConnectingGbp(false);
+        window.history.replaceState({}, document.title, '/google-business');
+      }
+    };
+    finishConnect();
+  }, []);
+
+  useEffect(() => {
+    loadGbpStatus(activeWorkspaceId || 'main');
+    setAuditData(null);
+    setReviewsList([]);
+    setLiveLocalPosts([]);
+    setGbpWarning(null);
+  }, [activeWorkspaceId]);
+
+  const handleConnectGbpOAuth = async () => {
+    setConnectingGbp(true);
+    try {
+      const redirectUri = `${window.location.origin}/google-business`;
+      const res = await api.get('/gbp/auth-url', {
+        params: { redirectUri, workspaceId: activeWorkspaceId || 'main' }
+      });
+      if (res.data?.url) {
+        window.location.href = res.data.url;
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Google OAuth URL generate nahi ho paya.');
+      setConnectingGbp(false);
+    }
+  };
+
+  const handleDisconnectGbp = async () => {
+    try {
+      await api.post('/gbp/disconnect', { workspaceId: activeWorkspaceId || 'main' });
+      setGbpStatus((prev) => ({ ...prev, connected: false, connectedEmail: '', locationName: '', locationTitle: '' }));
+      setGbpLocations([]);
+      toast.success('Google Business Profile disconnected.');
+    } catch (err) {
+      toast.error('Disconnect fail hua.');
+    }
+  };
+
+  const handleFetchLocations = async () => {
+    try {
+      const res = await api.get('/gbp/locations', { params: { workspaceId: activeWorkspaceId || 'main' } });
+      setGbpLocations(res.data?.locations || []);
+      setGbpWarning(null);
+      if ((res.data?.locations || []).length === 0) {
+        toast('Is Google account me koi GBP location nahi mili.', { icon: 'ℹ️' });
+      }
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.needsGbpApproval) {
+        setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
+      }
+      toast.error(data?.message || 'Locations fetch nahi ho paayi.');
+    }
+  };
+
+  const handleSelectLocation = async (loc) => {
+    try {
+      await api.post('/gbp/select-location', {
+        workspaceId: activeWorkspaceId || 'main',
+        accountName: loc.accountName,
+        accountDisplayName: loc.accountDisplayName,
+        locationName: loc.locationName,
+        locationTitle: loc.title
+      });
+      toast.success(`Location "${loc.title}" active ho gayi!`);
+      await loadGbpStatus();
+    } catch (err) {
+      toast.error('Location select karne me error aaya.');
+    }
+  };
+
+  const handleRunAiAudit = async () => {
+    setAuditing(true);
+    try {
+      const res = await api.post('/gbp/audit', { workspaceId: activeWorkspaceId || 'main' });
+      const data = res.data?.data;
+      setAuditData(data);
+      if (data?.liveWarning) setGbpWarning(data.liveWarning);
+      if (data?.aiSuggestions) {
+        setAuditDraft({
+          description: data.aiSuggestions.aiDescription || '',
+          openingHours: data.aiSuggestions.suggestedHours || form.openingHours || '',
+          category: data.aiSuggestions.suggestedCategory || '',
+          websiteUri: digitalCardUrl,
+          primaryPhone: form.activeWhatsappPhone || ''
+        });
+      }
+      toast.success(`AI Audit complete: ${data?.score || 0}% Profile Score!`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI Audit fail hua.');
+    } finally {
+      setAuditing(false);
+    }
+  };
+
+  const handleApplyAuditFixes = async () => {
+    setApplyingAuditFix(true);
+    try {
+      const res = await api.post('/gbp/apply-profile-fix', {
+        workspaceId: activeWorkspaceId || 'main',
+        ...auditDraft,
+        pushToGoogle: true
+      });
+      if (res.data?.googlePushWarning) setGbpWarning(res.data.googlePushWarning);
+      toast.success(res.data?.message || 'Profile updates saved!');
+      await loadUserProfile();
+      await handleRunAiAudit();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Fixes apply karne me error aaya.');
+    } finally {
+      setApplyingAuditFix(false);
+    }
+  };
+
+  const handleLoadReviews = async () => {
+    setLoadingReviews(true);
+    try {
+      const res = await api.get('/gbp/reviews', { params: { workspaceId: activeWorkspaceId || 'main' } });
+      setReviewsList(res.data?.reviews || []);
+      if (res.data?.apiWarning) setGbpWarning(res.data.apiWarning);
+    } catch (err) {
+      toast.error('Reviews load karne me error aaya.');
+    } finally {
+      setLoadingReviews(false);
+    }
+  };
+
+  const handleGenerateAiReply = async (reviewKey, payload) => {
+    setGeneratingReplyId(reviewKey);
+    try {
+      const res = await api.post('/gbp/reviews/ai-reply', {
+        workspaceId: activeWorkspaceId || 'main',
+        language: replyLanguage,
+        ...payload
+      });
+      const text = res.data?.replyText || '';
+      if (reviewKey === 'manual') {
+        setManualReview((prev) => ({ ...prev, aiReply: text }));
+      } else {
+        setReviewDrafts((prev) => ({ ...prev, [reviewKey]: text }));
+      }
+      toast.success('AI Reply draft taiyar hai! ✨');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI reply generate nahi ho paya.');
+    } finally {
+      setGeneratingReplyId('');
+    }
+  };
+
+  const handlePostLiveReviewReply = async (review) => {
+    const rid = review.reviewId || review.name?.split('/').pop();
+    const comment = (reviewDrafts[rid] || '').trim();
+    if (!comment) return toast.error('Reply text likhein ya AI se generate karein.');
+    setPostingReplyId(rid);
+    try {
+      const res = await api.post('/gbp/reviews/reply', {
+        workspaceId: activeWorkspaceId || 'main',
+        reviewId: rid,
+        comment
+      });
+      toast.success(res.data?.message || 'Reply posted to Google!');
+      await handleLoadReviews();
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.needsGbpApproval) {
+        setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
+      }
+      toast.error(data?.message || 'Google par reply post nahi ho paya.');
+    } finally {
+      setPostingReplyId('');
+    }
+  };
+
+  const handleLoadLocalPosts = async () => {
+    setLoadingPosts(true);
+    try {
+      const res = await api.get('/gbp/posts', { params: { workspaceId: activeWorkspaceId || 'main' } });
+      setLiveLocalPosts(res.data?.localPosts || []);
+      if (res.data?.apiWarning) setGbpWarning(res.data.apiWarning);
+    } catch (_) {}
+    finally {
+      setLoadingPosts(false);
+    }
+  };
+
+  const handleDraftGbpPostFromAi = async ({ topic = '', sourceCaption = '', mediaUrl = '' } = {}) => {
+    setGeneratingPostDraft(true);
+    try {
+      const res = await api.post('/gbp/posts/ai-draft', {
+        workspaceId: activeWorkspaceId || 'main',
+        topic: topic || postDraft.topic,
+        sourceCaption,
+        language: replyLanguage
+      });
+      setPostDraft((prev) => ({
+        ...prev,
+        summary: res.data?.summary || prev.summary,
+        mediaUrl: mediaUrl || prev.mediaUrl,
+        ctaUrl: prev.ctaUrl || res.data?.suggestedCtaUrl || digitalCardUrl
+      }));
+      toast.success('Google Post AI draft ready hai! ✨');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI post draft fail hua.');
+    } finally {
+      setGeneratingPostDraft(false);
+    }
+  };
+
+  const handlePublishGbpPost = async (e) => {
+    e.preventDefault();
+    if (!postDraft.summary.trim()) return toast.error('Post caption/summary likhein.');
+    setPublishingPost(true);
+    try {
+      const res = await api.post('/gbp/posts/publish', {
+        workspaceId: activeWorkspaceId || 'main',
+        ...postDraft,
+        ctaUrl: postDraft.ctaUrl || digitalCardUrl
+      });
+      toast.success(res.data?.message || 'Google Business Profile par post live ho gaya! 🎉');
+      setPostDraft((prev) => ({ ...prev, topic: '', summary: '' }));
+      await handleLoadLocalPosts();
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.needsGbpApproval) {
+        setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
+      }
+      toast.error(data?.message || 'Google Post publish fail hua.');
+    } finally {
+      setPublishingPost(false);
+    }
+  };
 
   // Populate form when dbUser or activeWorkspaceId changes
   useEffect(() => {
@@ -394,6 +717,120 @@ export default function GoogleBusinessProfile() {
           </div>
         </div>
 
+        {/* Live Google Business Account OAuth Bar */}
+        <div className="bg-[#101018] border border-blue-500/30 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-black text-white flex items-center gap-1.5">
+                <Link2 size={14} className="text-blue-400" />
+                Live Google Business Account (Posts, Review Replies &amp; AI Auto-Fill)
+              </div>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                {gbpStatus.connected
+                  ? `Connected: ${gbpStatus.connectedEmail || 'Google Account'}${gbpStatus.locationTitle ? ` • Location: ${gbpStatus.locationTitle}` : ' (Select location)'}`
+                  : 'Apna Google account link karein taaki AI seedhe Google Reviews par reply aur GBP Posts publish kar sake.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {gbpStatus.connected ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleFetchLocations}
+                    className="px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <RefreshCw size={12} /> Sync Locations
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDisconnectGbp}
+                    className="px-3 py-2 rounded-xl bg-red-950/60 hover:bg-red-900/60 border border-red-500/40 text-red-300 text-xs font-bold flex items-center gap-1"
+                  >
+                    <Unlink size={12} /> Disconnect
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleConnectGbpOAuth}
+                  disabled={connectingGbp}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                >
+                  <Link2 size={13} />
+                  {connectingGbp ? 'Connecting Google...' : 'Connect Google Business Account'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {gbpLocations.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-800">
+              {gbpLocations.map((loc) => {
+                const isSelected = gbpStatus.locationName === loc.locationName;
+                return (
+                  <button
+                    key={loc.locationName}
+                    type="button"
+                    onClick={() => handleSelectLocation(loc)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                      isSelected
+                        ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
+                        : 'bg-black border-gray-700 text-gray-300 hover:border-blue-500'
+                    }`}
+                  >
+                    {isSelected ? '✓ ' : ''}{loc.title || loc.locationName}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {gbpWarning?.needsGbpApproval && (
+            <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3 text-[11px] text-amber-200 flex items-start gap-2.5">
+              <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-bold text-amber-300">Google Cloud GBP API Quota / Approval Check</div>
+                <p>{gbpWarning.helpText}</p>
+                {gbpWarning.message && <p className="text-[10px] text-amber-300/70 font-mono">API Response: {gbpWarning.message}</p>}
+                <p className="text-[10px] text-gray-300">
+                  Tip: Tab tak neeche <strong>AI Profile Audit</strong>, <strong>AI Review Reply Generator</strong>, aur <strong>AI Google Post Writer</strong> poori tarah kaam karte hain — aur jaise hi Google Cloud par GBP API quota approve hoga, 1-Click live publish &amp; reply bhi turant chal jayega!
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {[
+            { id: 'overview', label: '📍 Setup, Places & QR' },
+            { id: 'audit', label: '🩺 AI Profile Audit & Auto-Fill' },
+            { id: 'reviews', label: '⭐ Reviews & AI Reply' },
+            { id: 'posts', label: '📢 Google Posts & IG Cross-Post' }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                if (tab.id === 'audit' && !auditData) handleRunAiAudit();
+                if (tab.id === 'reviews' && gbpStatus.connected) handleLoadReviews();
+                if (tab.id === 'posts' && gbpStatus.connected) handleLoadLocalPosts();
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition-all ${
+                activeTab === tab.id
+                  ? 'bg-amber-500 text-black border-amber-400 shadow'
+                  : 'bg-[#101018] text-gray-300 border-gray-800 hover:border-gray-700'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'overview' && (
+        <>
+
         {/* Step 1: 1-Tap Google Places Search */}
         <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3">
           <div className="flex items-center justify-between">
@@ -654,6 +1091,427 @@ export default function GoogleBusinessProfile() {
             </button>
           </div>
         </div>
+        </>
+        )}
+
+        {/* TAB 2: AI PROFILE AUDIT & AUTO-FILL */}
+        {activeTab === 'audit' && (
+          <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-800 pb-3">
+              <div>
+                <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                  <Wand2 size={16} className="text-purple-400" />
+                  AI Google Profile Audit &amp; Auto-Fill Missing Info
+                </h2>
+                <p className="text-[11px] text-gray-400">
+                  AI check karta hai ki aapke profile me kya-kya kami hai (Description, Hours, Keywords, Website) aur khud likhkar Google + DealClose dono me bhar deta hai.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRunAiAudit}
+                disabled={auditing}
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              >
+                <Sparkles size={13} />
+                {auditing ? 'Auditing with AI...' : 'Run AI Audit Again'}
+              </button>
+            </div>
+
+            {auditData ? (
+              <div className="space-y-4">
+                <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-gray-300">Profile SEO Completeness Score</span>
+                    <span className={auditData.score >= 80 ? 'text-emerald-400' : 'text-amber-400'}>
+                      {auditData.score}% ({auditData.completed}/{auditData.total} checks passed)
+                    </span>
+                  </div>
+                  <div className="h-2 bg-gray-900 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${auditData.score >= 80 ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                      style={{ width: `${auditData.score}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                    {auditData.checks.map((c) => (
+                      <div key={c.key} className="flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2">
+                        <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white">{c.label}</div>
+                          <div className="text-[10px] text-gray-400 truncate">{c.value}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* AI Generated Fix Form */}
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="text-[11px] font-bold text-purple-300 block mb-1">
+                      AI SEO Business Description (Max 750 chars — Ready for Google Business Profile):
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={auditDraft.description}
+                      onChange={(e) => setAuditDraft({ ...auditDraft, description: e.target.value })}
+                      className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Opening Hours:</label>
+                      <input
+                        type="text"
+                        value={auditDraft.openingHours}
+                        onChange={(e) => setAuditDraft({ ...auditDraft, openingHours: e.target.value })}
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Category / Niche:</label>
+                      <input
+                        type="text"
+                        value={auditDraft.category}
+                        onChange={(e) => setAuditDraft({ ...auditDraft, category: e.target.value })}
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Website / Digital Card Link:</label>
+                      <input
+                        type="text"
+                        value={auditDraft.websiteUri}
+                        onChange={(e) => setAuditDraft({ ...auditDraft, websiteUri: e.target.value })}
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-blue-300 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Primary Phone:</label>
+                      <input
+                        type="text"
+                        value={auditDraft.primaryPhone}
+                        onChange={(e) => setAuditDraft({ ...auditDraft, primaryPhone: e.target.value })}
+                        className="w-full bg-black border border-gray-800 rounded-xl p-2 text-emerald-300 font-mono"
+                      />
+                    </div>
+                  </div>
+                  {auditData.aiSuggestions?.seoKeywords?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-gray-400">SEO Keywords:</span>
+                      {auditData.aiSuggestions.seoKeywords.map((kw, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-200 text-[10px]">
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleApplyAuditFixes}
+                    disabled={applyingAuditFix}
+                    className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black text-xs flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
+                  >
+                    <Save size={14} />
+                    {applyingAuditFix ? 'Saving & Updating Google...' : 'Save & Apply AI Fixes (DealClose + Live Google Business Profile)'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 text-xs text-gray-400">Running AI Profile Checkup...</div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: LIVE REVIEWS & AI AUTO-REPLY */}
+        {activeTab === 'reviews' && (
+          <div className="space-y-4">
+            <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-800 pb-3">
+                <div>
+                  <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                    <MessageSquare size={15} className="text-amber-400" />
+                    Customer Google Reviews &amp; AI Reply
+                  </h2>
+                  <p className="text-[11px] text-gray-400">
+                    Har customer review par AI se polite Hinglish/English reply likhwayein aur 1 click me Google par reply post karein.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={replyLanguage}
+                    onChange={(e) => setReplyLanguage(e.target.value)}
+                    className="bg-black border border-gray-700 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="Hinglish">Hinglish Reply</option>
+                    <option value="English">English Reply</option>
+                    <option value="Hindi">Hindi Reply</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleLoadReviews}
+                    disabled={loadingReviews}
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-black font-black text-xs flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw size={12} className={loadingReviews ? 'animate-spin' : ''} />
+                    {loadingReviews ? 'Loading...' : 'Refresh Reviews'}
+                  </button>
+                </div>
+              </div>
+
+              {reviewsList.length > 0 ? (
+                <div className="space-y-3">
+                  {reviewsList.map((rev) => {
+                    const rid = rev.reviewId || rev.name?.split('/').pop();
+                    const draftText = reviewDrafts[rid] || '';
+                    return (
+                      <div key={rid} className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-bold text-white">{rev.reviewer?.displayName || 'Google Customer'}</div>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-[10px]">
+                            {rev.starRating || '5★'}
+                          </span>
+                        </div>
+                        {rev.comment && <p className="text-gray-300 leading-relaxed">{rev.comment}</p>}
+                        {rev.reviewReply?.comment && (
+                          <div className="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-[11px] text-emerald-200">
+                            <strong>Your Published Reply:</strong> {rev.reviewReply.comment}
+                          </div>
+                        )}
+                        <div className="space-y-2 pt-1">
+                          <textarea
+                            rows={2}
+                            placeholder="AI se reply generate karein ya khud likhein..."
+                            value={draftText}
+                            onChange={(e) => setReviewDrafts({ ...reviewDrafts, [rid]: e.target.value })}
+                            className="w-full bg-[#09090f] border border-gray-800 rounded-xl p-2 text-white text-xs"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={generatingReplyId === rid}
+                              onClick={() => handleGenerateAiReply(rid, {
+                                reviewerName: rev.reviewer?.displayName || 'Customer',
+                                starRating: rev.starRating,
+                                comment: rev.comment || ''
+                              })}
+                              className="px-3 py-1.5 rounded-lg bg-purple-600/25 border border-purple-500/40 text-purple-200 font-bold text-[11px] flex items-center gap-1"
+                            >
+                              <Sparkles size={12} /> {generatingReplyId === rid ? 'Writing...' : '✨ AI Reply Draft'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={postingReplyId === rid || !draftText.trim()}
+                              onClick={() => handlePostLiveReviewReply(rev)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 disabled:opacity-40"
+                            >
+                              <Send size={12} /> {postingReplyId === rid ? 'Posting...' : 'Publish Reply to Google'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="bg-black/50 border border-gray-800 rounded-xl p-4 text-xs text-gray-400">
+                  {gbpStatus.connected
+                    ? 'Abhi koi live review load nahi hua (ya GBP API approval pending hai). Neeche "Paste Any Review" AI Helper se aap abhi bhi kisi bhi Google Review ka instant AI reply bana sakte hain.'
+                    : 'Live reviews dekhne aur direct reply karne ke liye upar "Connect Google Business Account" par click karein.'}
+                </div>
+              )}
+            </div>
+
+            {/* Instant AI Reply Helper for any Pasted Review */}
+            <div className="bg-[#101018] border border-purple-500/30 rounded-2xl p-4 md:p-5 space-y-3 text-xs">
+              <div className="font-black text-white flex items-center gap-1.5">
+                <Sparkles size={14} className="text-purple-400" />
+                Instant AI Review Reply Writer (Kisi Bhi Review ke Liye)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  placeholder="Customer Name (e.g. Rahul)"
+                  value={manualReview.reviewerName}
+                  onChange={(e) => setManualReview({ ...manualReview, reviewerName: e.target.value })}
+                  className="bg-black border border-gray-800 rounded-xl p-2 text-white sm:col-span-2"
+                />
+                <select
+                  value={manualReview.starRating}
+                  onChange={(e) => setManualReview({ ...manualReview, starRating: e.target.value })}
+                  className="bg-black border border-gray-800 rounded-xl p-2 text-amber-300"
+                >
+                  <option value="5">5 Stars ⭐⭐⭐⭐⭐</option>
+                  <option value="4">4 Stars ⭐⭐⭐⭐</option>
+                  <option value="3">3 Stars ⭐⭐⭐</option>
+                  <option value="2">2 Stars ⭐⭐</option>
+                  <option value="1">1 Star ⭐</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Customer ka Google Review yahan paste karein..."
+                value={manualReview.comment}
+                onChange={(e) => setManualReview({ ...manualReview, comment: e.target.value })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white"
+              />
+              <button
+                type="button"
+                disabled={generatingReplyId === 'manual'}
+                onClick={() => handleGenerateAiReply('manual', {
+                  reviewerName: manualReview.reviewerName || 'Customer',
+                  starRating: manualReview.starRating,
+                  comment: manualReview.comment
+                })}
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Sparkles size={13} /> {generatingReplyId === 'manual' ? 'Generating AI Reply...' : 'Generate AI Reply'}
+              </button>
+              {manualReview.aiReply && (
+                <div className="bg-black/70 border border-emerald-500/40 rounded-xl p-3 space-y-2">
+                  <p className="text-emerald-200 whitespace-pre-wrap">{manualReview.aiReply}</p>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('AI Review Reply', manualReview.aiReply)}
+                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] flex items-center gap-1"
+                  >
+                    <Copy size={11} /> Copy Reply
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: GOOGLE BUSINESS POSTS & IG CROSS-POST */}
+        {activeTab === 'posts' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <form onSubmit={handlePublishGbpPost} className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between border-b border-gray-800 pb-2.5">
+                <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                  <Megaphone size={15} className="text-emerald-400" />
+                  Create &amp; Publish Google Business Post
+                </h2>
+                <button
+                  type="button"
+                  disabled={generatingPostDraft}
+                  onClick={() => handleDraftGbpPostFromAi()}
+                  className="px-3 py-1.5 rounded-xl bg-purple-600/30 border border-purple-500/40 text-purple-200 font-bold flex items-center gap-1"
+                >
+                  <Sparkles size={12} /> {generatingPostDraft ? 'Writing...' : 'AI Write Post'}
+                </button>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Topic / Offer (e.g. Asian Paints Monsoon Sale 15% Off)"
+                value={postDraft.topic}
+                onChange={(e) => setPostDraft({ ...postDraft, topic: e.target.value })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white"
+              />
+              <textarea
+                rows={4}
+                placeholder="Google Business Post text (AI Write dabayein ya khud likhein)..."
+                value={postDraft.summary}
+                onChange={(e) => setPostDraft({ ...postDraft, summary: e.target.value })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white"
+              />
+              <input
+                type="text"
+                placeholder="Photo URL (Optional — IG post select karne par auto bhar jayega)"
+                value={postDraft.mediaUrl}
+                onChange={(e) => setPostDraft({ ...postDraft, mediaUrl: e.target.value })}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2 text-blue-300 font-mono"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  value={postDraft.ctaType}
+                  onChange={(e) => setPostDraft({ ...postDraft, ctaType: e.target.value })}
+                  className="bg-black border border-gray-800 rounded-xl p-2 text-white"
+                >
+                  <option value="LEARN_MORE">Learn More</option>
+                  <option value="ORDER">Order Online</option>
+                  <option value="CALL">Call Now</option>
+                  <option value="SHOP">Shop</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="CTA Link (Digital Card URL)"
+                  value={postDraft.ctaUrl || digitalCardUrl}
+                  onChange={(e) => setPostDraft({ ...postDraft, ctaUrl: e.target.value })}
+                  className="col-span-2 bg-black border border-gray-800 rounded-xl p-2 text-emerald-300 font-mono"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={publishingPost}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Send size={13} /> {publishingPost ? 'Publishing...' : 'Publish to Google Business Profile'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('GBP Post Text', postDraft.summary)}
+                  className="px-3 py-2.5 rounded-xl bg-gray-900 border border-gray-700 text-white font-bold"
+                >
+                  <Copy size={13} />
+                </button>
+              </div>
+            </form>
+
+            {/* Cross-post from Instagram / DealClose Posts */}
+            <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3 text-xs">
+              <div className="font-black text-white flex items-center justify-between border-b border-gray-800 pb-2.5">
+                <span>📸 Cross-Post Instagram Posts to Google Business</span>
+                <span className="text-[10px] text-gray-400">{gbpStatus.recentSocialPosts?.length || 0} recent posts</span>
+              </div>
+
+              {gbpStatus.recentSocialPosts?.length > 0 ? (
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                  {gbpStatus.recentSocialPosts.map((p) => (
+                    <div key={p._id} className="bg-black/60 border border-gray-800 rounded-xl p-2.5 flex items-center gap-3">
+                      {p.mediaUrl && (
+                        <img src={p.mediaUrl} alt="Post" className="w-14 h-14 rounded-lg object-cover shrink-0 bg-gray-900" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] text-gray-200 line-clamp-2">{p.caption || 'Social Post'}</p>
+                        <button
+                          type="button"
+                          onClick={() => handleDraftGbpPostFromAi({
+                            topic: 'Convert Instagram post for Google Business Profile',
+                            sourceCaption: p.caption,
+                            mediaUrl: p.mediaUrl
+                          })}
+                          className="mt-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold text-[10px]"
+                        >
+                          ✨ Load &amp; Format for Google Post →
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-gray-400 py-4">Abhi koi Instagram/DealClose post nahi mila. Left side me AI Write se naya Google Post banayein!</div>
+              )}
+
+              {liveLocalPosts.length > 0 && (
+                <div className="pt-2 border-t border-gray-800 space-y-2">
+                  <div className="text-[11px] font-bold text-emerald-300">Live Published Google Posts ({liveLocalPosts.length})</div>
+                  {liveLocalPosts.slice(0, 4).map((lp, idx) => (
+                    <div key={lp.name || idx} className="bg-black/50 border border-gray-800 rounded-xl p-2 text-[11px] text-gray-300">
+                      <p className="line-clamp-2">{lp.summary}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
