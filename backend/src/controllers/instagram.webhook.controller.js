@@ -522,17 +522,61 @@ exports.handleInstagramWebhook = async (req, res) => {
                  continue; 
               }
 
+              const incomingTextLower = incomingText.toLowerCase();
+              let flowReplyHandled = false;
+
+              // 🚀 Load active IG flows first (with workspace aliases & platform 'all' fallback) so trigger keywords can auto-unpause Flows!
+              const igWsAliases = [];
+              if (incomingWorkspaceId && incomingWorkspaceId !== 'main') {
+                igWsAliases.push(incomingWorkspaceId);
+                if (activeWorkspace?.name) igWsAliases.push(activeWorkspace.name);
+              }
+              const uniqueIgAliases = Array.from(new Set(igWsAliases.filter(Boolean)));
+              let flowQuery = { userId: user._id, platform: { $in: ['instagram', 'all', 'both'] }, isActive: { $ne: false } };
+              if (incomingWorkspaceId !== 'main') {
+                flowQuery.workspaceId = uniqueIgAliases.length > 1 ? { $in: uniqueIgAliases } : incomingWorkspaceId;
+              } else {
+                flowQuery.$or = [
+                  { workspaceId: 'main' },
+                  { workspaceId: { $in: [null, ''] } },
+                  { workspaceId: { $exists: false } },
+                  ...(user.businessName ? [{ workspaceId: user.businessName }] : [])
+                ];
+              }
+              const userFlows = await Flow.find(flowQuery).sort({ updatedAt: -1 });
+
+              const cleanedIncomingMsg = incomingTextLower.replace(/[^\w\u0900-\u097F\s]/g, ' ').replace(/\s+/g, ' ').trim();
+              const incomingMsgWords = cleanedIncomingMsg.split(/\s+/).filter(Boolean);
+              const matchesFlowTrigger = userFlows.some((flow) => {
+                const fNodes = flow.flowData?.nodes || flow.nodes || [];
+                const topKws = Array.isArray(flow.triggerKeywords) ? flow.triggerKeywords.join(',') : (flow.triggerKeywords || '');
+                return fNodes.some((n) => {
+                  if (n.type !== 'trigger' && n.type !== 'triggerNode') return false;
+                  const kw = String(n.data?.keyword || n.data?.keywords || n.data?.triggerWord || n.data?.trigger || topKws || flow.flowData?.trigger || '').trim().toLowerCase();
+                  if (!kw) return ['any', 'all', 'any_message', 'instagram_dm', 'dm'].includes(n.data?.triggerType || flow.triggerType);
+                  if (kw.includes('*') || kw === 'any' || kw === 'all') return true;
+                  return kw.split(/[,/|]+/).map(k => k.trim().replace(/[^\w\u0900-\u097F\s]/g, '')).filter(Boolean).some(
+                    k => incomingTextLower === k || cleanedIncomingMsg === k || (k.includes(' ') ? cleanedIncomingMsg.includes(k) : incomingMsgWords.includes(k))
+                  );
+                });
+              });
+
+              const isIgTriggerOrFlowContinue = Boolean(
+                currentLeadCheck?.activeFlowState?.flowId ||
+                matchesFlowTrigger ||
+                ['hi', 'hello', 'hey', 'start', 'menu', 'price', 'offer', 'link', 'info', 'collab'].some(k => incomingMsgWords.includes(k))
+              );
+
               const isCurrentlyPaused = currentLeadCheck && currentLeadCheck.isAiPaused && currentLeadCheck.aiPausedUntil > new Date();
-              
-              if (isCurrentlyPaused) {
+              if (isIgTriggerOrFlowContinue && currentLeadCheck && currentLeadCheck.isAiPaused) {
+                console.log(`▶️ [IG Webhook] Flow trigger/reply received for ${senderId}. Auto-unpausing lead to run Flow Builder.`);
+                await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: false, aiPausedUntil: null } });
+              } else if (isCurrentlyPaused) {
                 console.log(`⏸️ [IG Webhook] Human context taken over chat for ${senderId}. Skipping AI.`);
                 continue; 
               } else if (currentLeadCheck && currentLeadCheck.isAiPaused) {
                 await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: false, aiPausedUntil: null } });
               }
-
-              const incomingTextLower = incomingText.toLowerCase();
-              let flowReplyHandled = false;
 
               // 🚀 TURN-TAKING & DEDUPLICATION GUARDS
               const recordBotReply = async (replyMid = mid) => {
@@ -600,15 +644,7 @@ exports.handleInstagramWebhook = async (req, res) => {
                 }
               };
 
-              // 🚀 FIX: Stricter flow filtering by platform, active flag, and workspace
-              let flowQuery = { userId: user._id, platform: 'instagram', isActive: { $ne: false } };
-              if (incomingWorkspaceId !== 'main') {
-                  flowQuery.workspaceId = incomingWorkspaceId;
-              } else {
-                  flowQuery.$or = [{ workspaceId: 'main' }, { workspaceId: { $in: [null, ''] } }, { workspaceId: { $exists: false } }];
-              }
-              const userFlows = await Flow.find(flowQuery).sort({ updatedAt: -1 });
-
+              // Unified flow runner & graph state already loaded above (userFlows)
               const executeIgFlowSequence = async (flowDoc, startNodeId) => {
                 if (!startNodeId || !flowDoc?.flowData) return false;
                 const fNodes = flowDoc.flowData.nodes || [];
@@ -782,8 +818,8 @@ exports.handleInstagramWebhook = async (req, res) => {
                       }
                       continue;
                     }
-                    const keywords = kwLower.split(',').map(k => k.trim().replace(/[^\w\u0900-\u097F\s]/g, '')).filter(Boolean);
-                    if (keywords.some(k => incomingTextLower === k || (k.includes(' ') ? incomingTextLower.includes(k) : words.includes(k)))) {
+                    const keywords = kwLower.split(/[,/|]+/).map(k => k.trim().replace(/[^\w\u0900-\u097F\s]/g, '')).filter(Boolean);
+                    if (keywords.some(k => incomingTextLower === k || words.includes(k) || (k.includes(' ') && incomingTextLower.includes(k)))) {
                       matchedTrigger = trigger;
                       break;
                     }

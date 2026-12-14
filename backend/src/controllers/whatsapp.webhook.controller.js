@@ -870,11 +870,24 @@ Your Role:
               return false;
             };
 
-            // 🚀 CHECK IF HUMAN HAS TAKEN OVER THIS CHAT (AI PAUSED) WITH AUTO-UNPAUSE ON TRIGGER
-            const isTriggerWord = ['hi', 'hello', 'hey', 'start', 'menu', 'reset', 'restart', '0', '1', '2', 'property', 'collab', 'offer', 'price'].includes(incomingTextLower) || (user.autoReplies && user.autoReplies.some(r => r.triggerWord && incomingTextLower.includes(r.triggerWord.toLowerCase())));
+            // 🚀 CHECK IF HUMAN HAS TAKEN OVER THIS CHAT (AI PAUSED) WITH AUTO-UNPAUSE ON FLOW/TRIGGER
+            const cleanedTriggerMsg = incomingTextLower.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+            const cleanedTriggerWords = cleanedTriggerMsg.split(/\s+/).filter(Boolean);
+            let matchesCustomWaFlow = Boolean(currentLeadCheck?.activeFlowState?.flowId);
+            if (!matchesCustomWaFlow && currentLeadCheck?.isAiPaused) {
+              const activeWaFlows = await Flow.find({ userId: user._id, platform: { $ne: 'instagram' }, isActive: { $ne: false } }).select('flowData').lean();
+              matchesCustomWaFlow = activeWaFlows.some((fl) => (fl.flowData?.nodes || []).some((n) => {
+                if (n.type !== 'trigger' && n.type !== 'triggerNode') return false;
+                const kw = String(n.data?.keyword || n.data?.keywords || n.data?.trigger || fl.flowData?.trigger || '').trim().toLowerCase();
+                if (!kw) return false;
+                if (kw.includes('*') || kw === 'any') return true;
+                return kw.split(/[,/|]+/).map(k => k.trim()).filter(Boolean).some(k => incomingTextLower === k || cleanedTriggerMsg === k || (k.includes(' ') ? cleanedTriggerMsg.includes(k) : cleanedTriggerWords.includes(k)));
+              }));
+            }
+            const isTriggerWord = matchesCustomWaFlow || ['hi', 'hello', 'hey', 'start', 'menu', 'reset', 'restart', '0', '1', '2', 'property', 'collab', 'offer', 'price'].some(k => cleanedTriggerWords.includes(k)) || (user.autoReplies && user.autoReplies.some(r => r.triggerWord && incomingTextLower.includes(r.triggerWord.toLowerCase())));
 
             if (isTriggerWord && currentLeadCheck && currentLeadCheck.isAiPaused) {
-              console.log(`▶️ [Webhook] Keyword trigger received for ${fromNumber}. Auto-unpausing lead and activating automation flow.`);
+              console.log(`▶️ [Webhook] Keyword/Flow trigger received for ${fromNumber}. Auto-unpausing lead and activating automation flow.`);
               await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: false, aiPausedUntil: null } });
             } else if (currentLeadCheck && currentLeadCheck.isAiPaused && currentLeadCheck.aiPausedUntil > new Date()) {
               console.log(`⏸️ [Webhook] Human has taken over the chat for ${fromNumber}. AI is currently paused. Skipping AI reply.`);

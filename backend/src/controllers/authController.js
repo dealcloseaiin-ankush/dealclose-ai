@@ -1078,8 +1078,8 @@ exports.instagramConnectSelected = async (req, res) => {
     try {
       console.log(`[IG DEBUG] 8. Subscribing to webhooks for Page ID: ${selected.pageId}...`);
       await axios.post(`https://graph.facebook.com/v19.0/${selected.pageId}/subscribed_apps`, null, {
-        // ✅ FIX: Removed 'comments' as it's not a valid field for Page subscriptions. 'feed' covers public post interactions.
-        params: { subscribed_fields: 'messages,messaging_postbacks,feed', access_token: selectedPageToken },
+        // Subscribe messages, postbacks, standby (Meta handover threads), and feed
+        params: { subscribed_fields: 'messages,messaging_postbacks,standby,feed', access_token: selectedPageToken },
         timeout: process.env.META_API_TIMEOUT || 10000
       });
       console.log('✅ Webhook subscription successful for page:', selected.pageName);

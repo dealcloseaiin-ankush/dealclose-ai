@@ -207,11 +207,11 @@ exports.syncWorkspaceInstagramDms = async (user, workspaceId = 'main', { force =
     const res = await axios.get(endpoint, {
       params: {
         ...(native ? {} : { platform: 'instagram' }),
-        fields: 'id,participants,updated_time,messages.limit(10){id,message,from,to,created_time,attachments}',
-        limit: 8,
+        fields: 'id,participants,updated_time,messages.limit(6){id,message,from,to,created_time,attachments}',
+        limit: 5,
         access_token: igConfig.accessToken
       },
-      timeout: 6000
+      timeout: 15000
     });
     conversations = res.data?.data || [];
   } catch (err) {

@@ -20,14 +20,46 @@ exports.getChats = async (req, res) => {
     try {
       const userDoc = await User.findById(userId).lean();
       if (userDoc) {
+        const allMissed = [];
         const wsTarget = (!normalizedWorkspaceId || normalizedWorkspaceId === 'all') ? 'main' : normalizedWorkspaceId;
-        await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, wsTarget, { force: syncIg === '1' });
+        const primarySync = await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, wsTarget, { force: syncIg === '1' });
+        if (primarySync?.missedIncomingCandidates?.length) allMissed.push(...primarySync.missedIncomingCandidates);
+
         if (!normalizedWorkspaceId || normalizedWorkspaceId === 'all') {
           for (const ws of (userDoc.workspaces || []).slice(0, 4)) {
             if (ws?._id && (ws.instagramConfig?.accessToken || ws.igConfig?.accessToken)) {
-              await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, String(ws._id), { force: syncIg === '1' });
+              const wsSync = await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, String(ws._id), { force: syncIg === '1' });
+              if (wsSync?.missedIncomingCandidates?.length) allMissed.push(...wsSync.missedIncomingCandidates);
             }
           }
+        }
+
+        if (allMissed.length > 0) {
+          setImmediate(async () => {
+            try {
+              const igWebhookController = require('./instagram.webhook.Controller');
+              for (const cand of allMissed) {
+                await igWebhookController.handleInstagramWebhook(
+                  {
+                    headers: {},
+                    body: {
+                      object: 'instagram',
+                      entry: [{
+                        id: cand.igAccountId,
+                        messaging: [{
+                          sender: { id: cand.senderId },
+                          recipient: { id: cand.igAccountId },
+                          skipIncomingSave: true,
+                          message: { mid: cand.mid, text: cand.text }
+                        }]
+                      }]
+                    }
+                  },
+                  { status: () => ({ send: () => {} }) }
+                ).catch(() => {});
+              }
+            } catch (_) {}
+          });
         }
       }
     } catch (syncErr) {
