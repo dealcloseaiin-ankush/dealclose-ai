@@ -69,6 +69,7 @@ export default function DigitalCard() {
   const [activeYtVideo, setActiveYtVideo] = useState(null);
   const [showQrModal, setShowQrModal] = useState(false);
   const leadFormRef = useRef(null);
+  const reviewShieldRef = useRef(null);
   const isPreviewMode = new URLSearchParams(location.search).get('preview') === '1';
   
   // Smart Review Shield State (1-3 Stars vs 4-5 Stars)
@@ -227,32 +228,28 @@ export default function DigitalCard() {
     getCardProfile();
   }, [location.search, userId]);
 
-  // 🚀 1-Tap Save Contact to Phonebook (.vcf Virtual Contact Card with all Mini Website & Social Links)
+  // 🚀 1-Tap Save Contact to Phonebook (Native Android Intent in APK, Direct iOS Data URI, or .vcf Download on Web)
   const handleSaveContactToPhone = () => {
     try {
-      const targetId = resolvedOwnerId || (userId && userId !== 'me' ? userId : '');
-      if (targetId) {
-        const baseApi = (api.defaults?.baseURL || '/api').replace(/\/$/, '');
-        const params = new URLSearchParams();
-        if (activeWsId) params.set('ws', activeWsId);
-        params.set('cardUrl', window.location.href);
-        const downloadHref = `${baseApi}/users/public-card/${encodeURIComponent(targetId)}/vcard?${params.toString()}`;
-        const a = document.createElement('a');
-        a.href = downloadHref;
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        setVCardSaved(true);
-        setTimeout(() => setVCardSaved(false), 6000);
-        return;
-      }
-
       const formattedName = ownerName ? `${ownerName} (${businessName})` : businessName;
       const cleanPhone = (businessPhone || '').replace(/[^0-9+]/g, '');
       const websiteUrl = cardLinks?.website || '';
       const miniSiteUrl = window.location.href;
+
+      // 1. Inside DealClose Android APK -> directly opens Phone's Native "Save Contact" screen!
+      if (typeof window !== 'undefined' && typeof window.AndroidBridge?.saveContactToPhone === 'function') {
+        window.AndroidBridge.saveContactToPhone(
+          formattedName,
+          cleanPhone,
+          businessEmail || '',
+          businessName || '',
+          businessTagline || '',
+          miniSiteUrl
+        );
+        setVCardSaved(true);
+        setTimeout(() => setVCardSaved(false), 6000);
+        return;
+      }
 
       const vCardLines = [
         'BEGIN:VCARD',
@@ -273,6 +270,34 @@ export default function DigitalCard() {
         `NOTE:Mini Website: ${miniSiteUrl} | ${businessTagline}`,
         'END:VCARD'
       ].filter(Boolean).join('\r\n');
+
+      // 2. iOS Safari opens Contact card directly from data:text/vcard URI
+      const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+      if (isIOS) {
+        window.location.href = `data:text/vcard;charset=utf-8,${encodeURIComponent(vCardLines)}`;
+        setVCardSaved(true);
+        setTimeout(() => setVCardSaved(false), 6000);
+        return;
+      }
+
+      const targetId = resolvedOwnerId || (userId && userId !== 'me' ? userId : '');
+      if (targetId) {
+        const baseApi = (api.defaults?.baseURL || '/api').replace(/\/$/, '');
+        const params = new URLSearchParams();
+        if (activeWsId) params.set('ws', activeWsId);
+        params.set('cardUrl', miniSiteUrl);
+        const downloadHref = `${baseApi}/users/public-card/${encodeURIComponent(targetId)}/vcard?${params.toString()}`;
+        const a = document.createElement('a');
+        a.href = downloadHref;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+
+        setVCardSaved(true);
+        setTimeout(() => setVCardSaved(false), 6000);
+        return;
+      }
 
       const blob = new Blob([vCardLines], { type: 'text/vcard;charset=utf-8;' });
       const downloadUrl = window.URL.createObjectURL(blob);
@@ -963,19 +988,14 @@ export default function DigitalCard() {
               )}
 
               {cardLinks?.googleReview && (
-                <a
-                  href={cardLinks.googleReview}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => {
-                    handleLinkClick({ title: 'Google Business Profile', url: cardLinks.googleReview });
-                    openExternalLink(cardLinks.googleReview, e);
-                  }}
+                <button
+                  type="button"
+                  onClick={() => reviewShieldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
                   className="w-full py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                  <span>View Google Business Profile &amp; Reviews ↗</span>
-                </a>
+                  <span>⭐ Rate Us &amp; Leave Google Review ↓</span>
+                </button>
               )}
 
               {businessAddress && (
@@ -1047,7 +1067,7 @@ export default function DigitalCard() {
         {/* ─────────────────────────────────────────────────────────────
             ⭐ SMART GOOGLE REVIEW SHIELD (1-3 STARS VS 4-5 STARS)
         ───────────────────────────────────────────────────────────── */}
-        <div className="bg-black/60 border border-amber-500/30 rounded-3xl p-4.5 space-y-3 relative shadow-lg">
+        <div ref={reviewShieldRef} className="bg-black/60 border border-amber-500/30 rounded-3xl p-4.5 space-y-3 relative shadow-lg">
           <div className="text-center space-y-1">
             <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 bg-amber-950/60 px-2.5 py-0.5 rounded-full border border-amber-500/30">
               Smart Review Shield 🛡️

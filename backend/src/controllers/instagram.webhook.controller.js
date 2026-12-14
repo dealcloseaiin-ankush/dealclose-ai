@@ -8,6 +8,7 @@ const metaAdsService = require('../services/metaAdsService');
 const axios = require('axios'); 
 const googleSheetsController = require('./googleSheetsController');
 const { getMessageExpiry } = require('../utils/retentionPolicy'); // 🚀 URGENT FIX: Re-added the missing import.
+const instagramDmSyncService = require('../services/instagramDmSyncService');
 const IORedis = require('ioredis');
 
 // Lightweight Redis client for deduplication and rate-limits (falls back to local)
@@ -77,35 +78,21 @@ const saveThreadState = async (threadKey, state) => {
   }
 };
 
-// 🚀 OVERRIDE FOR SAFETY: Bypassing any hidden bugs inside metaAdsService.js
+// 🚀 OVERRIDE FOR SAFETY: Fetch full name, @username, and profile_pic for both Meta Login flows
 metaService.getInstagramProfile = async (token, userId, loginType = 'facebook_business') => {
   if (!token) {
-    // 🐛 FIX: Added a more descriptive error message to pinpoint the exact cause of the failure.
     throw new Error("No Access Token found for profile fetch (Token is NULL)");
   }
-
-  const isBasicDisplay = isInstagramNativeLogin(loginType);
-
-  const url = isBasicDisplay
-    ? `https://graph.instagram.com/v21.0/${userId}`
-    : `https://graph.facebook.com/v19.0/${userId}`;
-
-  // ✅ FIX: Request only 'id' and 'username' for native login, as 'profile_picture_url' is not always available and causes crashes.
-  const params = isBasicDisplay
-    ? { fields: 'id,username', access_token: token }
-    : { fields: 'name,profile_pic', access_token: token };
-
-  try {
-    const response = await axios.get(url, { params });
-    // Normalize the response to match the expected structure
-    // ✅ FIX: Correctly handle the different response structures from the two domains.
-    return isBasicDisplay ? { name: response.data.username, username: response.data.username, profile_pic: null } : { name: response.data.name, username: response.data.name, profile_pic: response.data.profile_pic };
-  } catch (error) {
-    // 🐛 FIX: Added more detailed error logging to include the Meta error message.
-    const metaErr = error.response?.data?.error;
-    console.error(`❌ [META API PROFILE FETCH REJECTED] Failed to fetch profile for ID ${userId} via ${url}. Reason:`, metaErr?.message || error.message);
-    throw error;
+  const profile = await instagramDmSyncService.fetchInstagramSenderProfile(token, userId, loginType);
+  if (!profile) {
+    throw new Error(`Could not fetch IG profile for ID ${userId}`);
   }
+  return {
+    name: profile.name || profile.username,
+    username: profile.username || profile.name,
+    profile_pic: profile.profilePic || null,
+    displayName: profile.displayName
+  };
 };
 
 // 🚀 OVERRIDE FOR SAFETY: Bypassing any hidden bugs inside metaAdsService.js
@@ -216,10 +203,14 @@ exports.handleInstagramWebhook = async (req, res) => {
         const igAccountId = entry.id;
         
         // ==========================================
-        // 1. HANDLE DIRECT MESSAGES (DMs)
+        // 1. HANDLE DIRECT MESSAGES (DMs & Standby)
         // ==========================================
-        if (entry.messaging && entry.messaging.length > 0) {
-          for (let event of entry.messaging) {
+        const dmEvents = [
+          ...(Array.isArray(entry.messaging) ? entry.messaging : []),
+          ...(Array.isArray(entry.standby) ? entry.standby : [])
+        ];
+        if (dmEvents.length > 0) {
+          for (let event of dmEvents) {
             const mid = event.message?.mid;
             
             // 🚀 STEP 1: IMMEDIATE SYNCHRONOUS IN-MEMORY DEDUPLICATION (MID)
@@ -298,10 +289,18 @@ exports.handleInstagramWebhook = async (req, res) => {
               const loginType = (workspace ? wsAttIg?.loginType : mainAttIg?.loginType) || 'facebook_business';
 
               if (igToken) {
+                const senderProf = await instagramDmSyncService.fetchInstagramSenderProfile(igToken, senderId, loginType).catch(() => null);
+                await instagramDmSyncService.upsertInstagramLeadProfile({
+                  userId: user._id,
+                  senderId,
+                  workspaceId: incomingWorkspaceId,
+                  profile: senderProf,
+                  isIncoming: true
+                });
                 const replyText = "Thanks for sharing! Let me know if you have any questions about this.";
                 await metaAdsService.sendInstagramDM(igToken, senderId, replyText, loginType).catch(e => console.error("Failed to send attachment ack:", e.message));
-                await Message.create({ userId: user._id, workspaceId: workspace?._id.toString() || 'main', customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: `[Customer shared a ${attachment.type}]`, direction: 'incoming', status: 'received', sentBy: 'customer', timestamp: new Date() });
-                await Message.create({ userId: user._id, workspaceId: workspace?._id.toString() || 'main', customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: replyText, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', timestamp: new Date() });
+                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: `[Customer shared a ${attachment.type}]`, direction: 'incoming', status: 'received', sentBy: 'customer', ...(mid ? { wamid: mid } : {}), timestamp: new Date() });
+                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: replyText, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', timestamp: new Date() });
               }
               continue;
 
@@ -351,7 +350,7 @@ exports.handleInstagramWebhook = async (req, res) => {
               console.log(`- Matched User Email:`, user?.email);
 
               // 🚀 STEP 3: DATABASE DEDUPLICATION FOR TEXT MESSAGES
-              if (mid) {
+              if (mid && !event.skipIncomingSave) {
                 const isDuplicate = await Message.findOne({ wamid: mid, userId: user._id });
                 if (isDuplicate) {
                   console.log(`⚠️ [IG Webhook DB Deduplication] Message ID ${mid} already saved in DB. Skipping duplicate execution.`);
@@ -397,11 +396,12 @@ exports.handleInstagramWebhook = async (req, res) => {
               const dmCustomerKey = isFacebookMessenger ? `FB_${senderId}` : `IG_${senderId}`;
 
               let realName = `IG User ${senderId.slice(-4)}`;
+              let fetchedSenderProfile = null;
               if (igToken) {
                 try {
-                  const profile = await metaService.getInstagramProfile(igToken, senderId, loginType);
-                  if (profile && (profile.name || profile.username)) {
-                    realName = profile.name || profile.username;
+                  fetchedSenderProfile = await instagramDmSyncService.fetchInstagramSenderProfile(igToken, senderId, loginType);
+                  if (fetchedSenderProfile?.displayName) {
+                    realName = fetchedSenderProfile.displayName;
                   }
                 } catch (e) {
                   console.log("⚠️ Could not fetch IG profile details for", senderId);
@@ -444,24 +444,29 @@ exports.handleInstagramWebhook = async (req, res) => {
               // confusing the AI context on every future message. We now only log it here
               // when it is genuinely an incoming customer message; the echo branch logs its
               // own correct 'outgoing' record below.
-              if (!isEcho) {
+              if (!isEcho && !event.skipIncomingSave) {
                 await Message.create({
                   userId: user._id,
                   workspaceId: incomingWorkspaceId,
-                  customerPhone: `IG_${senderId}`, 
-                  channel: 'instagram_dm',
+                  customerPhone: dmCustomerKey,
+                  channel: dmChannel,
                   messageText: incomingText,
                   direction: 'incoming',
                   status: 'received',
                   sentBy: 'customer',
+                  ...(mid ? { wamid: mid } : {}),
                   timestamp: new Date(),
-                  expiresAt: getMessageExpiry(user, 'instagram_dm', 'incoming')
+                  expiresAt: getMessageExpiry(user, dmChannel, 'incoming')
                 });
               }
-              // Check if lead already exists by IG ID or extracted phone
-              let currentLeadCheck = await Lead.findOne({ 
-                userId: user._id, 
-                $or: [{ phoneNumber: `IG_${senderId}` }, { 'customFields.igSenderId': senderId }] 
+
+              // Always persist/refresh sender @username & full name + reset consecutive bot counter on customer reply
+              let currentLeadCheck = await instagramDmSyncService.upsertInstagramLeadProfile({
+                userId: user._id,
+                senderId,
+                workspaceId: incomingWorkspaceId,
+                profile: fetchedSenderProfile,
+                isIncoming: !isEcho
               });
 
               // 🎯 CLEAN CRM RULE: Only create/promote to CRM Lead if customer shared a valid phone number!
@@ -745,24 +750,39 @@ exports.handleInstagramWebhook = async (req, res) => {
               }
 
               if (!flowReplyHandled) {
-                const words = incomingTextLower.split(/[\s,]+/).filter(Boolean);
+                const words = incomingTextLower
+                  .split(/[\s,]+/)
+                  .map(w => w.replace(/[^\w\u0900-\u097F*]/g, ''))
+                  .filter(Boolean);
+                let catchAllFlowMatch = null;
                 for (const flow of userFlows) {
-                  if (!flow.flowData || flow.isActive === false) continue;
-                  const nodes = flow.flowData.nodes || [];
-                  const edges = flow.flowData.edges || [];
+                  if (flow.isActive === false) continue;
+                  const fData = flow.flowData || (Array.isArray(flow.nodes) ? { nodes: flow.nodes, edges: flow.edges || [] } : null);
+                  if (!fData) continue;
+                  const nodes = fData.nodes || [];
+                  const edges = fData.edges || [];
                   const triggerNodes = nodes.filter(n => n.type === 'trigger' || n.type === 'triggerNode');
 
                   let matchedTrigger = null;
                   for (const trigger of triggerNodes) {
-                    const tType = trigger.data?.triggerType || 'keyword';
-                    if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType) && !trigger.data?.keyword) continue;
-                    const kwStr = trigger.data?.keyword || trigger.data?.keywords || trigger.data?.trigger || flow.flowData?.trigger || '';
-                    if (!kwStr || !kwStr.trim()) continue;
-                    if (kwStr.includes('*') || kwStr.trim().toLowerCase() === 'any') {
-                      matchedTrigger = trigger;
-                      break;
+                    const tType = trigger.data?.triggerType || flow.triggerType || 'keyword';
+                    if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType)) continue;
+                    const topKws = Array.isArray(flow.triggerKeywords) ? flow.triggerKeywords.join(',') : (flow.triggerKeywords || '');
+                    const kwStr = trigger.data?.keyword || trigger.data?.keywords || trigger.data?.triggerWord || trigger.data?.trigger || topKws || fData.trigger || '';
+                    if (!kwStr || !String(kwStr).trim()) {
+                      if (['any', 'all', 'any_message', 'instagram_dm', 'dm'].includes(tType) && !catchAllFlowMatch) {
+                        catchAllFlowMatch = { flow: { ...flow.toObject?.() || flow, flowData: fData }, trigger };
+                      }
+                      continue;
                     }
-                    const keywords = kwStr.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+                    const kwLower = String(kwStr).trim().toLowerCase();
+                    if (kwLower.includes('*') || kwLower === 'any' || kwLower === 'all') {
+                      if (!catchAllFlowMatch) {
+                        catchAllFlowMatch = { flow: { ...flow.toObject?.() || flow, flowData: fData }, trigger };
+                      }
+                      continue;
+                    }
+                    const keywords = kwLower.split(',').map(k => k.trim().replace(/[^\w\u0900-\u097F\s]/g, '')).filter(Boolean);
                     if (keywords.some(k => incomingTextLower === k || (k.includes(' ') ? incomingTextLower.includes(k) : words.includes(k)))) {
                       matchedTrigger = trigger;
                       break;
@@ -772,11 +792,21 @@ exports.handleInstagramWebhook = async (req, res) => {
                   if (matchedTrigger) {
                     const nextEdge = edges.find(e => e.source === matchedTrigger.id);
                     if (!nextEdge?.target) continue;
-                    const executed = await executeIgFlowSequence(flow, nextEdge.target);
+                    const normalizedFlow = { ...flow.toObject?.() || flow, flowData: fData };
+                    const executed = await executeIgFlowSequence(normalizedFlow, nextEdge.target);
                     if (executed) {
                       flowReplyHandled = true;
                       break;
                     }
+                  }
+                }
+
+                if (!flowReplyHandled && catchAllFlowMatch) {
+                  const edges = catchAllFlowMatch.flow.flowData?.edges || [];
+                  const nextEdge = edges.find(e => e.source === catchAllFlowMatch.trigger.id);
+                  if (nextEdge?.target) {
+                    const executed = await executeIgFlowSequence(catchAllFlowMatch.flow, nextEdge.target);
+                    if (executed) flowReplyHandled = true;
                   }
                 }
               }
@@ -862,6 +892,7 @@ exports.handleInstagramWebhook = async (req, res) => {
 
                 await Message.create({ 
                   userId: user._id, 
+                  workspaceId: incomingWorkspaceId,
                   customerPhone: `IG_${senderId}`, 
                   messageText: displayMsg, 
                   direction: 'outgoing', 
@@ -891,6 +922,7 @@ exports.handleInstagramWebhook = async (req, res) => {
 
                 await Message.create({ 
                   userId: user._id, 
+                  workspaceId: incomingWorkspaceId,
                   customerPhone: `IG_${senderId}`, 
                   messageText: displayMsg, 
                   direction: 'outgoing', 
@@ -920,6 +952,7 @@ exports.handleInstagramWebhook = async (req, res) => {
 
                 await Message.create({ 
                   userId: user._id, 
+                  workspaceId: incomingWorkspaceId,
                   customerPhone: `IG_${senderId}`, 
                   messageText: displayMsg, 
                   direction: 'outgoing', 
@@ -949,6 +982,7 @@ exports.handleInstagramWebhook = async (req, res) => {
 
                 await Message.create({ 
                   userId: user._id, 
+                  workspaceId: incomingWorkspaceId,
                   customerPhone: `IG_${senderId}`, 
                   messageText: displayMsg, 
                   direction: 'outgoing', 
@@ -963,7 +997,9 @@ exports.handleInstagramWebhook = async (req, res) => {
 
               if (isAiEnabled) {
                 try {
-                  let businessInfo = activeWorkspace ? activeWorkspace.description : (user.businessDescription || "an Instagram Creator");
+                  let businessInfo = activeWorkspace
+                    ? (activeWorkspace.businessDescription || activeWorkspace.description || user.businessDescription || 'Local Business')
+                    : (user.businessDescription || "an Instagram Creator");
                   let ownerRules = activeWorkspace ? activeWorkspace.aiRules : (user.aiRules || "Be professional and negotiate politely.");
                   const effectiveAiName = (activeWorkspace && activeWorkspace.aiName) || user.aiName || 'DealClose AI';
                   const businessDisplayName = activeWorkspace ? activeWorkspace.name : (user.businessName || 'this business');
@@ -988,7 +1024,14 @@ with whatever information is available (leave budget field empty/null if not pro
                     IMPORTANT RULES: ALWAYS ask for Name, City, and WhatsApp Number before requirements tool execution.`;
                   }
 
-                  const aiMessage = await aiService.generateAIResponseWithTools(incomingText, aiContext);
+                  let aiMessage = null;
+                  try {
+                    aiMessage = await aiService.generateAIResponseWithTools(incomingText, aiContext, 'instagram', [], user._id);
+                  } catch (toolErr) {
+                    console.warn('⚠️ [IG AI Tools Fallback to Gemini]:', toolErr.message);
+                    const fallbackText = await aiService.generateAIResponse(incomingText, aiContext, 'instagram', user._id, 'instagram-dm-reply');
+                    aiMessage = { content: fallbackText, tool_calls: null };
+                  }
                   let responseMessage = null;
 
                   if (aiMessage.tool_calls && aiMessage.tool_calls.length > 0) {

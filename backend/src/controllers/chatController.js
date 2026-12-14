@@ -4,6 +4,7 @@ const Lead = require('../models/leadModel');
 const whatsappService = require('../services/whatsappService');
 const metaTemplateService = require('../services/metaTemplateService');
 const metaAdsService = require('../services/metaAdsService');
+const instagramDmSyncService = require('../services/instagramDmSyncService');
 const axios = require('axios');
 
 // @desc    Get all chat history for a user (Grouped by customer)
@@ -12,8 +13,26 @@ exports.getChats = async (req, res) => {
     const userId = req.user?._id || req.user?.id;
     if (!userId) return res.status(401).json({ message: 'Unauthorized. Please login again.' });
     
-    const { search, platform, workspaceId: requestedWorkspaceId } = req.query;
+    const { search, platform, workspaceId: requestedWorkspaceId, syncIg } = req.query;
     const normalizedWorkspaceId = requestedWorkspaceId === 'main_business' ? 'main' : requestedWorkspaceId;
+
+    // Pull latest Instagram DMs & real @usernames (throttled every 18s unless force sync)
+    try {
+      const userDoc = await User.findById(userId).lean();
+      if (userDoc) {
+        const wsTarget = (!normalizedWorkspaceId || normalizedWorkspaceId === 'all') ? 'main' : normalizedWorkspaceId;
+        await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, wsTarget, { force: syncIg === '1' });
+        if (!normalizedWorkspaceId || normalizedWorkspaceId === 'all') {
+          for (const ws of (userDoc.workspaces || []).slice(0, 4)) {
+            if (ws?._id && (ws.instagramConfig?.accessToken || ws.igConfig?.accessToken)) {
+              await instagramDmSyncService.syncWorkspaceInstagramDms(userDoc, String(ws._id), { force: syncIg === '1' });
+            }
+          }
+        }
+      }
+    } catch (syncErr) {
+      console.warn('[Chats IG AutoSync Warning]:', syncErr.message);
+    }
 
     const leads = await Lead.find({ userId }).lean();
     const leadDataMap = {};
@@ -124,11 +143,20 @@ exports.getChats = async (req, res) => {
 
       const cleanPhone = String(msg.customerPhone || '').replace(/\D/g, '');
       const leadInfo = leadDataMap[msg.customerPhone] || (cleanPhone ? leadDataMap[cleanPhone] : null) || null;
+      const igUsername = leadInfo?.customFields?.igUsername || '';
+      const igProfilePic = leadInfo?.customFields?.igProfilePic || '';
+      const rawLeadName = leadInfo?.name || '';
+      const formattedCustomerName =
+        (rawLeadName && !instagramDmSyncService.isGenericIgName(rawLeadName))
+          ? rawLeadName
+          : (igUsername ? `@${String(igUsername).replace(/^@+/, '')}` : (rawLeadName || (platform !== 'whatsapp' ? String(msg.customerPhone).replace('IG_', '@') : 'Unknown')));
 
       return {
         ...msg,
         platform, // Added Platform Tag for Frontend Filters
-        customerName: leadInfo?.name || (platform !== 'whatsapp' ? String(msg.customerPhone).replace('IG_', '@') : 'Unknown'),
+        customerName: formattedCustomerName,
+        customerUsername: igUsername ? `@${String(igUsername).replace(/^@+/, '')}` : '',
+        customerAvatar: igProfilePic,
         customerCity: leadInfo?.city || '',
         workspaceId: msg.workspaceId || leadInfo?.workspaceId || 'main',
         isAiPaused: leadInfo?.isAiPaused || false,
@@ -207,23 +235,29 @@ exports.sendManualMessage = async (req, res) => {
       // 🛡️ BULLETPROOF TOKEN EXTRACTION (Prevents 'Cannot read properties of undefined' crashes)
       let igToken = null;
       let igPageId = null;
+      let igLoginType = 'facebook_business';
       if (user && wsIdIg !== 'main') {
          const ws = user.workspaces?.find(w => w && w._id && w._id.toString() === wsIdIg);
-         const workspaceInstagram = ws?.instagramConfig || ws?.igConfig;
+         const workspaceInstagram = ws?.instagramConfig?.accessToken ? ws.instagramConfig : ws?.igConfig;
          if (workspaceInstagram?.accessToken) {
            igToken = workspaceInstagram.accessToken;
-           igPageId = workspaceInstagram.facebookPageId || null;
+           igPageId = workspaceInstagram.facebookPageId || workspaceInstagram.pageId || null;
+           igLoginType = workspaceInstagram.loginType || 'facebook_business';
          }
       }
-      if (!igToken && user && (user.instagramConfig || user.igConfig)?.accessToken) {
-         igToken = (user.instagramConfig || user.igConfig).accessToken;
-         igPageId = (user.instagramConfig || user.igConfig).facebookPageId || null;
+      if (!igToken && user && (user.instagramConfig?.accessToken || user.igConfig?.accessToken)) {
+         const mainIg = user.instagramConfig?.accessToken ? user.instagramConfig : user.igConfig;
+         igToken = mainIg.accessToken;
+         igPageId = mainIg.facebookPageId || mainIg.pageId || null;
+         igLoginType = mainIg.loginType || 'facebook_business';
       }
       if (!igToken && user && user.workspaces) {
           const wsWithToken = user.workspaces.find(w => (w?.instagramConfig || w?.igConfig)?.accessToken);
           if (wsWithToken) {
-            igToken = (wsWithToken.instagramConfig || wsWithToken.igConfig).accessToken;
-            igPageId = (wsWithToken.instagramConfig || wsWithToken.igConfig).facebookPageId || null;
+            const wsIg = wsWithToken.instagramConfig?.accessToken ? wsWithToken.instagramConfig : wsWithToken.igConfig;
+            igToken = wsIg.accessToken;
+            igPageId = wsIg.facebookPageId || wsIg.pageId || null;
+            igLoginType = wsIg.loginType || 'facebook_business';
           }
       }
 
@@ -257,7 +291,7 @@ exports.sendManualMessage = async (req, res) => {
       console.log(`⏸️ [DEBUG Chat Flow] AI Paused for IG customer ${customerPhone} for 24 hours.`);
 
       let recipientId = customerPhone.replace('IG_', '');
-      const loginType = (user.instagramConfig || user.igConfig)?.loginType || 'facebook_business';
+      const loginType = igLoginType;
       const isNative = loginType === 'instagram_basic_display' || loginType === 'instagram_business_login';
 
       if (isPublicCommentMode) {
@@ -745,6 +779,74 @@ exports.sendTemplateToChat = async (req, res) => {
   } catch (error) {
     console.error('sendTemplateToChat Error:', error);
     res.status(500).json({ success: false, message: error.message || 'Failed to send template.' });
+  }
+};
+
+// @desc    Force-sync live Instagram DMs, resolve @usernames, and trigger automations for fresh missed DMs
+// @route   POST /api/chats/sync-instagram
+exports.syncInstagramChats = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.body?.workspaceId || req.query?.workspaceId || 'main';
+    const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const targetList = workspaceId === 'all'
+      ? ['main', ...(user.workspaces || []).map(w => String(w._id))]
+      : [workspaceId];
+
+    let totalSynced = 0;
+    const missedCandidates = [];
+    for (const ws of targetList) {
+      const result = await instagramDmSyncService.syncWorkspaceInstagramDms(user, ws, { force: true });
+      totalSynced += result.syncedMessages || 0;
+      if (result.missedIncomingCandidates?.length) {
+        missedCandidates.push(...result.missedIncomingCandidates);
+      }
+    }
+
+    // Fire webhook automation pipeline for fresh (<10 min) missed incoming DMs
+    let triggeredAutomations = 0;
+    if (missedCandidates.length > 0) {
+      const igWebhookController = require('./instagram.webhook.Controller');
+      for (const cand of missedCandidates) {
+        try {
+          await igWebhookController.handleInstagramWebhook(
+            {
+              headers: {},
+              body: {
+                object: 'instagram',
+                entry: [{
+                  id: cand.igAccountId,
+                  messaging: [{
+                    sender: { id: cand.senderId },
+                    recipient: { id: cand.igAccountId },
+                    skipIncomingSave: true,
+                    message: { mid: cand.mid, text: cand.text }
+                  }]
+                }]
+              }
+            },
+            { status: () => ({ send: () => {} }) }
+          );
+          triggeredAutomations++;
+        } catch (trigErr) {
+          console.warn('[Sync IG Missed Automation Err]:', trigErr.message);
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      syncedMessages: totalSynced,
+      triggeredAutomations,
+      message: totalSynced > 0
+        ? `${totalSynced} naye Instagram DMs & @usernames sync ho gaye!`
+        : 'Instagram inbox already up to date (usernames refreshed).'
+    });
+  } catch (error) {
+    console.error('syncInstagramChats Error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Instagram sync failed.' });
   }
 };
 

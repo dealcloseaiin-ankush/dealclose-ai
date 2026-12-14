@@ -9,21 +9,27 @@ const hashData = (str) => {
 };
 
 // 1. Send Instagram Direct Message (DM) via Profile ID
-exports.sendInstagramDM = async (accessToken, recipientId, messageText) => {
+exports.sendInstagramDM = async (accessToken, recipientId, messageText, loginType = 'facebook_business') => {
+  const isNative = loginType === 'instagram_basic_display' || loginType === 'instagram_business_login';
+  const baseUrl = isNative
+    ? 'https://graph.instagram.com/v21.0/me/messages'
+    : 'https://graph.facebook.com/v19.0/me/messages';
   try {
     const response = await axios.post(
-      `https://graph.facebook.com/v19.0/me/messages`,
+      baseUrl,
       {
         recipient: { id: recipientId },
-        message: { text: messageText }
+        message: { text: messageText },
+        messaging_type: 'RESPONSE'
       },
       {
-        headers: { Authorization: `Bearer ${accessToken}` }
+        params: { access_token: accessToken },
+        timeout: 10000
       }
     );
-    return response.data;
+    return response;
   } catch (error) {
-    console.error("❌ Meta Graph API DM Error:", error.response?.data || error.message);
+    console.error('❌ Meta Graph API DM Error:', error.response?.data || error.message);
     throw error;
   }
 };

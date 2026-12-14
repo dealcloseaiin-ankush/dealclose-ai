@@ -982,6 +982,39 @@ class MainActivity : AppCompatActivity() {
                 }.toString()
             }
         }
+
+        @JavascriptInterface
+        fun saveContactToPhone(
+            name: String?,
+            phone: String?,
+            email: String?,
+            org: String?,
+            note: String?,
+            websiteUrl: String?
+        ) {
+            runOnUiThread {
+                try {
+                    val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                        type = ContactsContract.RawContacts.CONTENT_TYPE
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (!name.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.NAME, name.trim())
+                        if (!phone.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.PHONE, phone.trim())
+                        if (!email.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.EMAIL, email.trim())
+                        if (!org.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.COMPANY, org.trim())
+                        val combinedNotes = listOfNotNull(
+                            websiteUrl?.takeIf { it.isNotBlank() }?.let { "Mini Website: $it" },
+                            note?.takeIf { it.isNotBlank() }
+                        ).joinToString("\n")
+                        if (combinedNotes.isNotBlank()) {
+                            putExtra(ContactsContract.Intents.Insert.NOTES, combinedNotes)
+                        }
+                    }
+                    context.startActivity(intent)
+                } catch (e: Throwable) {
+                    Toast.makeText(context, "Contacts app open nahi ho paaya", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     companion object {

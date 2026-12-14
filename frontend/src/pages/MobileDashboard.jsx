@@ -1694,7 +1694,8 @@ export default function MobileDashboard() {
           if (!groupedMap[phone]) {
             groupedMap[phone] = {
               _id: phone,
-              customerName: msg.customerName || (isIg ? String(phone).replace('IG_', '@') : phone),
+              customerName: msg.customerName || msg.customerUsername || (isIg ? String(phone).replace('IG_', '@') : phone),
+              customerUsername: msg.customerUsername || '',
               customerPhone: phone,
               channel: isIg ? 'instagram' : 'whatsapp',
               lastMessage: rawText,
@@ -1704,6 +1705,13 @@ export default function MobileDashboard() {
               stage: msg.stage || 'Interested',
               messages: []
             };
+          } else {
+            if (msg.customerName && (!groupedMap[phone].customerName || /^(@?\d+|User #\d+|IG User)/i.test(groupedMap[phone].customerName))) {
+              groupedMap[phone].customerName = msg.customerName;
+            }
+            if (msg.customerUsername && !groupedMap[phone].customerUsername) {
+              groupedMap[phone].customerUsername = msg.customerUsername;
+            }
           }
           groupedMap[phone].lastMessage = rawText;
           groupedMap[phone].time = relativeTime;
@@ -3342,9 +3350,15 @@ export default function MobileDashboard() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => fetchChatsForWorkspace(activeWorkspaceId)}
+                  onClick={async () => {
+                    if (chatChannel === 'instagram') {
+                      await api.post('/chats/sync-instagram', { workspaceId: activeWorkspaceId }).catch(() => {});
+                    }
+                    await fetchChatsForWorkspace(activeWorkspaceId);
+                    toast.success(chatChannel === 'instagram' ? 'Instagram DMs synced!' : 'Chats refreshed!');
+                  }}
                   className="px-2 py-1 rounded-lg bg-black/50 border border-gray-700 text-gray-200 text-[10px] font-bold hover:text-white"
-                  title="Refresh Messages"
+                  title="Refresh & Sync Messages"
                 >
                   ↻
                 </button>

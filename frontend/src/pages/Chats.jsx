@@ -22,6 +22,27 @@ export default function Chats() {
   const { user } = useAuth() || {};
   const [workspaces, setWorkspaces] = useState([{ _id: 'main', name: user?.businessName || 'Main Business' }, ...(user?.workspaces || [])]);
   const [activeWorkspace, setActiveWorkspace] = useState('main');
+  const [syncingIg, setSyncingIg] = useState(false);
+
+  useEffect(() => {
+    setWorkspaces([{ _id: 'main', name: user?.businessName || 'Main Business' }, ...(user?.workspaces || [])]);
+  }, [user]);
+
+  const handleSyncInstagramDms = async () => {
+    setSyncingIg(true);
+    try {
+      const { data: syncRes } = await api.post('/chats/sync-instagram', { workspaceId: activeWorkspace });
+      const { data } = await api.get('/chats', { params: { workspaceId: activeWorkspace, syncIg: '1' } });
+      const messages = Array.isArray(data) ? data : data.data || [];
+      setAllMessages(messages);
+      allMessagesRef.current = messages;
+      toast.success(syncRes?.message || 'Instagram DMs synced!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Instagram sync failed.');
+    } finally {
+      setSyncingIg(false);
+    }
+  };
   const [platformFilter, setPlatformFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
   
@@ -195,7 +216,9 @@ export default function Chats() {
       if (!map.has(phone)) {
         map.set(phone, { 
           phone, 
-          name: msg.customerName || 'Unknown', 
+          name: msg.customerName || 'Unknown',
+          username: msg.customerUsername || '',
+          avatar: msg.customerAvatar || '',
           city: msg.customerCity || '', 
           lastIncoming: null, 
           lastMessage: msg, 
@@ -206,6 +229,11 @@ export default function Chats() {
       }
 
       const data = map.get(phone);
+      if (msg.customerUsername && !data.username) data.username = msg.customerUsername;
+      if (msg.customerAvatar && !data.avatar) data.avatar = msg.customerAvatar;
+      if (msg.customerName && (!data.name || data.name === 'Unknown' || /^User #\d+/i.test(data.name))) {
+        data.name = msg.customerName;
+      }
       if (msg.leadContext) {
         data.leadContext = msg.leadContext;
         if (msg.leadContext.name && (!data.name || data.name === 'Unknown' || data.name.startsWith('@'))) {
@@ -958,6 +986,14 @@ export default function Chats() {
             💬 Inboxes
           </h2>
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleSyncInstagramDms}
+              disabled={syncingIg}
+              title="Sync live Instagram DMs & usernames"
+              className="bg-purple-950/60 hover:bg-purple-900/70 text-purple-200 text-[11px] px-2 py-1.5 rounded-lg font-bold transition-colors flex items-center gap-1 border border-purple-500/40 disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={syncingIg ? 'animate-spin' : ''} /> IG
+            </button>
             <button 
               onClick={handleMarkAllAsRead} 
               title="Mark all chats in this workspace as read"
@@ -1041,7 +1077,7 @@ export default function Chats() {
                         <span className="truncate">{customer.name}</span>
                       </div>
                       <div className="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5 truncate">
-                        {customer.phone} {customer.city ? `• ${customer.city}` : ''}
+                        {customer.username ? <span className="text-pink-300 font-semibold">{customer.username}</span> : customer.phone} {customer.city ? `• ${customer.city}` : ''}
                       </div>
                     </div>
                     {customer.needsReply && (
@@ -1114,7 +1150,7 @@ export default function Chats() {
                     )}
                   </div>
                   <div className="text-[11px] text-gray-400 font-normal truncate flex items-center gap-1.5">
-                    <span>{activeCustomer}</span>
+                    <span>{activeCustomerData?.username ? `${activeCustomerData.username} (${activeCustomer})` : activeCustomer}</span>
                     {activeCustomerData?.city && <span>• {activeCustomerData.city}</span>}
                   </div>
                 </div>
