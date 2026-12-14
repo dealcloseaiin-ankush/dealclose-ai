@@ -724,6 +724,8 @@ export default function MobileDashboard() {
   const [flowRules, setFlowRules] = useState([]);
   const [flowPlatformFilter, setFlowPlatformFilter] = useState('all'); // 'all' | 'whatsapp' | 'instagram'
   const [showAddFlowModal, setShowAddFlowModal] = useState(false);
+  const [editingFlowId, setEditingFlowId] = useState(null);
+  const [editingFlowData, setEditingFlowData] = useState(null);
   const [newFlow, setNewFlow] = useState({ name: '', trigger: 'Incoming Keyword', description: '', platform: 'whatsapp' });
   const [aiFlowPrompt, setAiFlowPrompt] = useState('');
   const [isGeneratingAiFlow, setIsGeneratingAiFlow] = useState(false);
@@ -1298,47 +1300,7 @@ export default function MobileDashboard() {
           rawFlow: f
         })));
       } else {
-        // Ready-made Starter Flow for the business type
-        const isPropertyWorkspace = /property|estate|hub|flat|plot/i.test((profileData?.businessName || 'DealClose AI') || '') || /property|estate|hub/i.test(currentWsId || '');
-        if (isPropertyWorkspace) {
-          setFlowRules([
-            {
-              id: 'fl_starter_1',
-              name: '🏡 Real Estate Lead Capture & Brochure Flow',
-              description: 'Auto-sends 2/3 BHK floor plans, price sheet PDF and asks for preferred site visit time.',
-              trigger: 'PROPERTY, PRICE, VISIT',
-              active: true,
-              isStarter: true
-            },
-            {
-              id: 'fl_starter_2',
-              name: '📍 Site Visit Confirmation & Location Pin',
-              description: 'Sends Google Map location, project address and confirms visit with sales manager.',
-              trigger: 'LOCATION, SITE VISIT',
-              active: true,
-              isStarter: true
-            }
-          ]);
-        } else {
-          setFlowRules([
-            {
-              id: 'fl_starter_1',
-              name: '🛍️ Store Catalog & 24/7 AI Sales Flow',
-              description: 'Sends digital product catalog link, answers pricing inquiries, and qualifies buyers.',
-              trigger: 'HI, PRICE, CATALOG',
-              active: true,
-              isStarter: true
-            },
-            {
-              id: 'fl_starter_2',
-              name: '📦 Order Status & VIP Support Auto-Pilot',
-              description: 'Tracks order shipments, shares tracking links, and auto-notifies support staff.',
-              trigger: 'STATUS, ORDER, TRACK',
-              active: true,
-              isStarter: true
-            }
-          ]);
-        }
+        setFlowRules([]);
       }
 
       // 8. Fetch Real WhatsApp Auto-Reply Rules for Selected Workspace
@@ -2497,40 +2459,102 @@ export default function MobileDashboard() {
     }
   };
 
+  const handleStartEditFlow = async (fl) => {
+    setEditingFlowId(fl.id);
+    setNewFlow({
+      name: fl.name || '',
+      trigger: fl.trigger || 'hi, hello',
+      description: fl.description || '',
+      platform: fl.platform || 'whatsapp'
+    });
+    setEditingFlowData(null);
+    setShowAddFlowModal(true);
+    try {
+      const res = await api.get(`/whatsapp/flows?flowId=${fl.id}`).catch(() => null);
+      const fullFlow = res?.data?.data?.[0];
+      if (fullFlow?.flowData) {
+        setEditingFlowData(fullFlow.flowData);
+        const nodes = fullFlow.flowData.nodes || [];
+        const trigNode = nodes.find((n) => n.type === 'trigger' || n.type === 'triggerNode');
+        const msgNode = nodes.find((n) => ['message', 'sendMessage', 'messageNode', 'menu', 'askQuestion'].includes(n.type));
+        setNewFlow((prev) => ({
+          ...prev,
+          name: fullFlow.name || prev.name,
+          platform: fullFlow.platform || prev.platform,
+          trigger: trigNode?.data?.keyword || trigNode?.data?.keywords || fullFlow.flowData?.trigger || prev.trigger,
+          description: msgNode?.data?.message || msgNode?.data?.question || fullFlow.flowData?.description || prev.description
+        }));
+      }
+    } catch (_) {}
+  };
+
   const handleAddFlow = async (e) => {
     e.preventDefault();
     if (!newFlow.name) return;
     const flowPlatform = newFlow.platform || 'whatsapp';
     try {
+      let updatedFlowData = {
+        nodes: [
+          { id: '1', type: 'trigger', data: { label: 'Trigger', triggerType: 'keyword', keyword: newFlow.trigger || 'hi, hello' }, position: { x: 100, y: 100 } },
+          { id: '2', type: 'message', data: { message: newFlow.description || `Automated reply for ${newFlow.name}` }, position: { x: 100, y: 260 } }
+        ],
+        edges: [
+          { id: 'e1-2', source: '1', target: '2' }
+        ],
+        trigger: newFlow.trigger,
+        description: newFlow.description
+      };
+
+      if (editingFlowId && editingFlowData && Array.isArray(editingFlowData.nodes) && editingFlowData.nodes.length > 0) {
+        let updatedFirstReply = false;
+        updatedFlowData = {
+          ...editingFlowData,
+          trigger: newFlow.trigger,
+          description: newFlow.description,
+          nodes: editingFlowData.nodes.map((node) => {
+            if (node.type === 'trigger' || node.type === 'triggerNode') {
+              return { ...node, data: { ...(node.data || {}), triggerType: 'keyword', keyword: newFlow.trigger } };
+            }
+            if (!updatedFirstReply && ['message', 'sendMessage', 'messageNode', 'menu', 'askQuestion'].includes(node.type)) {
+              updatedFirstReply = true;
+              if (node.type === 'askQuestion') {
+                return { ...node, data: { ...(node.data || {}), question: newFlow.description } };
+              }
+              return { ...node, data: { ...(node.data || {}), message: newFlow.description } };
+            }
+            return node;
+          })
+        };
+      }
+
       const { data: res } = await api.post('/whatsapp/flows', {
+        ...(editingFlowId ? { flowId: editingFlowId } : {}),
         name: newFlow.name,
         workspaceId: activeWorkspaceId,
         platform: flowPlatform,
-        flowData: {
-          nodes: [
-            { id: '1', type: 'trigger', data: { label: 'Trigger', triggerType: 'keyword', keyword: newFlow.trigger || 'hi, hello' }, position: { x: 100, y: 100 } },
-            { id: '2', type: 'message', data: { message: newFlow.description || `Automated reply for ${newFlow.name}` }, position: { x: 100, y: 260 } }
-          ],
-          edges: [
-            { id: 'e1-2', source: '1', target: '2' }
-          ],
-          trigger: newFlow.trigger,
-          description: newFlow.description
-        }
+        flowData: updatedFlowData
       });
       const saved = res?.flow || res;
-      setFlowRules(prev => [{
-        id: saved?._id || 'fl_' + Date.now(),
+      const mapped = {
+        id: saved?._id || editingFlowId || ('fl_' + Date.now()),
         name: newFlow.name,
         platform: flowPlatform,
         description: newFlow.description || 'Automated flow saved to MongoDB',
         trigger: newFlow.trigger,
-        active: true,
+        active: saved?.isActive !== false,
         rawFlow: saved
-      }, ...prev]);
+      };
+      setFlowRules(prev => editingFlowId
+        ? prev.map(f => f.id === editingFlowId ? mapped : f)
+        : [mapped, ...prev]
+      );
       setShowAddFlowModal(false);
+      setEditingFlowId(null);
+      setEditingFlowData(null);
       setNewFlow({ name: '', trigger: 'Incoming Keyword', description: '', platform: 'whatsapp' });
-      toast.success(`Flow "${newFlow.name}" created & synced with Desktop Flow Builder!`);
+      toast.success(editingFlowId
+        ? `Flow "${mapped.name}" updated & synced!`
+        : `Flow "${mapped.name}" created & synced with Desktop Flow Builder!`);
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Flow save nahi ho paya. Kripya login & connection check karein.');
     }
@@ -2629,20 +2653,26 @@ export default function MobileDashboard() {
 
   const handleToggleFlow = async (id) => {
     const target = flowRules.find(f => f.id === id);
-    const nextActive = !target?.active;
-    setFlowRules(flowRules.map(f => f.id === id ? { ...f, active: nextActive } : f));
+    const prevActive = target?.active;
+    const nextActive = !prevActive;
+    setFlowRules(prev => prev.map(f => f.id === id ? { ...f, active: nextActive } : f));
     try {
-      await api.patch(`/whatsapp/flows/${id}/toggle`).catch(() => {});
-    } catch (e) {}
+      await api.patch(`/whatsapp/flows/${id}/toggle`);
+      toast.success(nextActive ? 'Flow ACTIVE ✅' : 'Flow PAUSED ⏸️');
+    } catch (e) {
+      setFlowRules(prev => prev.map(f => f.id === id ? { ...f, active: prevActive } : f));
+      toast.error('Flow status update nahi ho paya.');
+    }
   };
 
   const handleDeleteFlow = async (flowId, flowName) => {
-    if (!window.confirm(`Delete flow "${flowName}"?`)) return;
+    if (!window.confirm(`Permanently delete flow "${flowName}"?`)) return;
     try {
-      await api.delete(`/whatsapp/flows/${flowId}`).catch(() => {});
+      await api.delete(`/whatsapp/flows/${flowId}`);
       setFlowRules(prev => prev.filter(f => f.id !== flowId));
-    } catch(err) {
-      setFlowRules(prev => prev.filter(f => f.id !== flowId));
+      toast.success(`Flow "${flowName}" deleted.`);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Flow delete nahi ho paya.');
     }
   };
 
@@ -5828,6 +5858,8 @@ export default function MobileDashboard() {
                     </RouterLink>
                     <button 
                       onClick={() => {
+                        setEditingFlowId(null);
+                        setEditingFlowData(null);
                         setNewFlow({
                           name: `WhatsApp Flow #${flowRules.length + 1}`,
                           trigger: 'PRICE, HI',
@@ -5919,6 +5951,13 @@ export default function MobileDashboard() {
                               }`}
                             >
                               {fl.active ? 'ACTIVE ✅' : 'PAUSED ⏸️'}
+                            </button>
+                            <button
+                              onClick={() => handleStartEditFlow(fl)}
+                              className="text-gray-400 hover:text-cyan-300 p-1 text-xs font-bold"
+                              title="Edit Flow"
+                            >
+                              ✏️
                             </button>
                             <button
                               onClick={() => handleDeleteFlow(fl.id, fl.name)}
@@ -9660,16 +9699,16 @@ export default function MobileDashboard() {
         </div>
       )}
 
-      {/* Modal 7: Add Flow Automation (AI + Manual, Live Synced with Desktop Flow Builder & MongoDB) */}
+      {/* Modal 7: Add / Edit Flow Automation (AI + Manual, Live Synced with Desktop Flow Builder & MongoDB) */}
       {showAddFlowModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0e0e14] border border-cyan-500/50 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl max-h-[90vh] overflow-y-auto">
-            <button onClick={() => setShowAddFlowModal(false)} className="absolute top-4 right-4 text-gray-400">
+            <button onClick={() => { setShowAddFlowModal(false); setEditingFlowId(null); setEditingFlowData(null); }} className="absolute top-4 right-4 text-gray-400">
               <X size={16} />
             </button>
             <div className="flex items-center gap-2">
               <Workflow size={18} className="text-cyan-400" />
-              <h3 className="text-sm font-bold text-white">Create Flow Automation</h3>
+              <h3 className="text-sm font-bold text-white">{editingFlowId ? 'Edit Flow Automation' : 'Create Flow Automation'}</h3>
             </div>
 
             {/* Platform Selector (WhatsApp vs Instagram) */}
@@ -9694,28 +9733,32 @@ export default function MobileDashboard() {
             </div>
 
             {/* AI Flow Generator */}
-            <div className="p-3 rounded-2xl bg-gradient-to-br from-purple-950/40 to-cyan-950/30 border border-cyan-500/35 space-y-2">
-              <div className="text-[10px] font-black text-cyan-300 uppercase flex items-center gap-1">
-                <Sparkles size={12} /> ✨ AI Se Complete Flow Banao
-              </div>
-              <textarea
-                rows={2}
-                placeholder="Boliye ya likhiye kya flow banana hai (e.g. Price puchne par catalog aur city poochkar lead save karo)..."
-                value={aiFlowPrompt}
-                onChange={(e) => setAiFlowPrompt(e.target.value)}
-                className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white text-[11px] focus:outline-none focus:border-cyan-500"
-              />
-              <button
-                type="button"
-                disabled={isGeneratingAiFlow}
-                onClick={handleGenerateAiFlowOnMobile}
-                className="w-full py-2 bg-gradient-to-r from-purple-600 to-cyan-600 text-white font-black rounded-xl text-[11px] shadow-md disabled:opacity-50"
-              >
-                {isGeneratingAiFlow ? 'AI Generating Nodes...' : '✨ Generate & Save Multi-Step Flow with AI'}
-              </button>
-            </div>
+            {!editingFlowId && (
+              <>
+                <div className="p-3 rounded-2xl bg-gradient-to-br from-purple-950/40 to-cyan-950/30 border border-cyan-500/35 space-y-2">
+                  <div className="text-[10px] font-black text-cyan-300 uppercase flex items-center gap-1">
+                    <Sparkles size={12} /> ✨ AI Se Complete Flow Banao
+                  </div>
+                  <textarea
+                    rows={2}
+                    placeholder="Boliye ya likhiye kya flow banana hai (e.g. Price puchne par catalog aur city poochkar lead save karo)..."
+                    value={aiFlowPrompt}
+                    onChange={(e) => setAiFlowPrompt(e.target.value)}
+                    className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white text-[11px] focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={isGeneratingAiFlow}
+                    onClick={handleGenerateAiFlowOnMobile}
+                    className="w-full py-2 bg-gradient-to-r from-purple-600 to-cyan-600 text-white font-black rounded-xl text-[11px] shadow-md disabled:opacity-50"
+                  >
+                    {isGeneratingAiFlow ? 'AI Generating Nodes...' : '✨ Generate & Save Multi-Step Flow with AI'}
+                  </button>
+                </div>
 
-            <div className="text-[10px] text-gray-500 text-center font-bold">— YA MANUAL QUICK FLOW BANAYEIN —</div>
+                <div className="text-[10px] text-gray-500 text-center font-bold">— YA MANUAL QUICK FLOW BANAYEIN —</div>
+              </>
+            )}
             <form onSubmit={handleAddFlow} className="space-y-2 text-xs">
               <div>
                 <label className="text-[10px] font-bold text-gray-400">Flow Name:</label>
@@ -9751,7 +9794,7 @@ export default function MobileDashboard() {
                 />
               </div>
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black rounded-xl text-xs mt-2 shadow-lg">
-                Create &amp; Save to MongoDB ⚡
+                {editingFlowId ? 'Save Updated Flow ⚡' : 'Create & Save to MongoDB ⚡'}
               </button>
             </form>
           </div>

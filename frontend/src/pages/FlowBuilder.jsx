@@ -1072,6 +1072,17 @@ Please generate the customized flow for "${biz}" now.`;
     }
   };
 
+  const handleToggleSavedFlow = async (flowId) => {
+    try {
+      const res = await api.patch(`/whatsapp/flows/${flowId}/toggle`);
+      const nextState = res.data?.isActive !== false;
+      setSavedFlows(prev => prev.map(f => f._id === flowId ? { ...f, isActive: nextState } : f));
+      toast.success(nextState ? 'Flow ACTIVE ✅' : 'Flow PAUSED ⏸️');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to toggle flow status.');
+    }
+  };
+
   const handleRenameFlow = async (flowId, currentName) => {
     const newName = prompt("Enter the new name for the flow:", currentName);
     if (!newName || newName.trim() === "" || newName.trim() === currentName) return;
@@ -1172,6 +1183,13 @@ Please generate the customized flow for "${biz}" now.`;
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleToggleSavedFlow(flow._id)}
+                      className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border transition-colors ${flow.isActive !== false ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40' : 'bg-gray-800 text-gray-400 border-gray-700'}`}
+                      title="Toggle Active / Paused"
+                    >
+                      {flow.isActive !== false ? 'ACTIVE ✅' : 'PAUSED ⏸️'}
+                    </button>
                     <button onClick={() => handleRenameFlow(flow._id, flow.name)} className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" title="Rename"><Edit size={15} /></button>
                     <button onClick={() => handleDeleteFlow(flow._id, flow.name)} className="p-2 text-gray-400 hover:text-rose-400 hover:bg-gray-700 rounded-lg transition-colors" title="Delete"><Trash2 size={15} /></button>
                     <button onClick={() => loadFlow(flow)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition-colors">
