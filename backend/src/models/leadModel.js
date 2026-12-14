@@ -72,6 +72,11 @@ const leadSchema = new Schema({
     type: String,
     default: 'main'
   },
+  city: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   // --- Message Turn-Taking and Anti-Loop Deduplication ---
   lastRepliedMsgId: { type: String, default: null },
   consecutiveBotReplies: { type: Number, default: 0 },

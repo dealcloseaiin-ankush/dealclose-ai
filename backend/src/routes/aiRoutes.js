@@ -22,7 +22,10 @@ router.post('/dashboard-assistant', protect, aiController.handleDashboardAssista
 router.post('/generate-content-plan-schedule', protect, aiController.generateContentPlanSchedule);
 
 // Generate ReactFlow logic using AI Assistant
-router.post('/generate-flow', aiController.generateFlow);
+router.post('/generate-flow', protect, aiController.generateFlow);
+
+// Generate Meta WhatsApp Template draft using AI Assistant
+router.post('/generate-template', protect, aiController.generateWhatsappTemplate);
 
 // 1-Click Toggle for AI Channels (Comments, DM, WhatsApp, Master)
 router.post('/toggle-channel', protect, aiController.toggleAiChannel);

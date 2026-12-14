@@ -2423,13 +2423,43 @@ exports.getPublicDigitalCardVCard = async (req, res) => {
   }
 };
 
+// @desc    Public Inquiry Image Upload from NFC Digital Card / Mini Website (No login required)
+// @route   POST /api/users/public-card/:userId/upload
+exports.uploadPublicCardImage = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const workspaceId = req.body?.workspaceId || req.query?.ws;
+    const resolved = await resolveDigitalCardUserAndProfile(userId, workspaceId);
+    if (!resolved.user) {
+      return res.status(404).json({ success: false, message: 'Business profile not found.' });
+    }
+
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ success: false, message: 'Image file is required.' });
+    }
+    if (!String(req.file.mimetype || '').startsWith('image/')) {
+      return res.status(400).json({ success: false, message: 'Only image files (JPG, PNG, WEBP) are allowed.' });
+    }
+
+    const { uploadToCloudinary } = require('../services/cloudinaryService');
+    const result = await uploadToCloudinary(req.file.buffer, 'digital_card_inquiries');
+    return res.status(200).json({
+      success: true,
+      imageUrl: result?.secure_url || result?.url || '',
+    });
+  } catch (error) {
+    console.error('uploadPublicCardImage Error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to upload inquiry image.' });
+  }
+};
+
 // @desc    Public Lead & Review-Shield Complaint submission from NFC Digital Card (No login required)
 // @route   POST /api/users/public-card/:userId/lead
 exports.submitPublicCardLead = async (req, res) => {
   try {
     const Lead = require('../models/leadModel');
     const { userId } = req.params;
-    const { name, phoneNumber, city, notes, source, status, workspaceId, ws } = req.body;
+    const { name, phoneNumber, city, notes, imageUrl, source, status, workspaceId, ws } = req.body;
 
     const resolved = await resolveDigitalCardUserAndProfile(userId, workspaceId || ws);
     if (!resolved.user) {
@@ -2447,6 +2477,15 @@ exports.submitPublicCardLead = async (req, res) => {
     const tail10 = digits.length >= 10 ? digits.slice(-10) : normalizedPhone;
     const targetWorkspaceId = resolved.targetWs?._id ? String(resolved.targetWs._id) : 'main';
     const leadStatus = status === 'complaint_shield' ? 'complaint_shield' : 'new';
+    const rawImage = String(imageUrl || '').trim();
+    const safeImageUrl = /^https?:\/\//i.test(rawImage) ? rawImage : '';
+    const trimmedCity = String(city || '').trim();
+    const trimmedNotes = String(notes || '').trim();
+    const noteLine = [
+      trimmedCity ? `City: ${trimmedCity}` : '',
+      trimmedNotes ? `Inquiry: ${trimmedNotes}` : '',
+      safeImageUrl ? `Photo: ${safeImageUrl}` : ''
+    ].filter(Boolean).join(' | ');
 
     const existingLead = await Lead.findOne({
       userId: ownerId,
@@ -2455,9 +2494,15 @@ exports.submitPublicCardLead = async (req, res) => {
 
     if (existingLead) {
       existingLead.name = name || existingLead.name;
-      if (city) existingLead.city = city;
-      if (notes) {
-        existingLead.notes = existingLead.notes ? `${existingLead.notes}\n${notes}` : notes;
+      if (trimmedCity) existingLead.city = trimmedCity;
+      if (noteLine) {
+        existingLead.notes = existingLead.notes ? `${existingLead.notes}\n${noteLine}` : noteLine;
+      }
+      if (safeImageUrl || trimmedNotes) {
+        if (!existingLead.customFields) existingLead.customFields = new Map();
+        if (safeImageUrl) existingLead.customFields.set('inquiryImageUrl', safeImageUrl);
+        if (trimmedNotes) existingLead.customFields.set('lastInquiry', trimmedNotes.slice(0, 500));
+        if (trimmedCity) existingLead.customFields.set('city', trimmedCity);
       }
       if (leadStatus === 'complaint_shield') {
         existingLead.status = 'new';
@@ -2468,25 +2513,32 @@ exports.submitPublicCardLead = async (req, res) => {
       existingLead.timeline = existingLead.timeline || [];
       existingLead.timeline.push({
         eventType: source || 'NFC Card Connect',
-        description: notes || `Connected from ${resolved.publicProfile.businessName} Mini Website`,
+        description: noteLine || `Connected from ${resolved.publicProfile.businessName} Mini Website`,
         timestamp: new Date()
       });
       await existingLead.save();
       return res.status(200).json({ success: true, lead: existingLead, message: 'Details updated successfully!' });
     }
 
+    const customFieldsPayload = {};
+    if (safeImageUrl) customFieldsPayload.inquiryImageUrl = safeImageUrl;
+    if (trimmedNotes) customFieldsPayload.lastInquiry = trimmedNotes.slice(0, 500);
+    if (trimmedCity) customFieldsPayload.city = trimmedCity;
+
     const newLead = await Lead.create({
       userId: ownerId,
       name: (name || 'NFC Visitor').trim(),
       phoneNumber: normalizedPhone,
-      notes: [city ? `City: ${city}` : '', notes || ''].filter(Boolean).join(' | '),
+      city: trimmedCity,
+      notes: noteLine,
       source: source || 'NFC Tap / Smart Visiting Card',
       status: 'new',
       lastSelectedWorkspaceId: targetWorkspaceId,
       createdBy: ownerId,
+      ...(Object.keys(customFieldsPayload).length > 0 ? { customFields: customFieldsPayload } : {}),
       timeline: [{
         eventType: source || 'NFC Card Inquiry',
-        description: `Lead captured from ${resolved.publicProfile.businessName} Mini Website`,
+        description: noteLine || `Lead captured from ${resolved.publicProfile.businessName} Mini Website`,
         timestamp: new Date()
       }]
     });

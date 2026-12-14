@@ -722,8 +722,11 @@ export default function MobileDashboard() {
 
   // 3. Flow Automations State (Synced with MongoDB)
   const [flowRules, setFlowRules] = useState([]);
+  const [flowPlatformFilter, setFlowPlatformFilter] = useState('all'); // 'all' | 'whatsapp' | 'instagram'
   const [showAddFlowModal, setShowAddFlowModal] = useState(false);
-  const [newFlow, setNewFlow] = useState({ name: '', trigger: 'Incoming Keyword', description: '' });
+  const [newFlow, setNewFlow] = useState({ name: '', trigger: 'Incoming Keyword', description: '', platform: 'whatsapp' });
+  const [aiFlowPrompt, setAiFlowPrompt] = useState('');
+  const [isGeneratingAiFlow, setIsGeneratingAiFlow] = useState(false);
   const [selectedFlowForInspect, setSelectedFlowForInspect] = useState(null);
 
   // 3.2 Catalog Image & Bulk Upload State
@@ -845,9 +848,12 @@ export default function MobileDashboard() {
 
   // 4. Meta Template Approvals & Real Live WhatsApp Preview (Clean Real Sync)
   const [metaTemplates, setMetaTemplates] = useState([]);
+  const [templateStatusFilter, setTemplateStatusFilter] = useState('ALL');
   const [selectedTemplateForPreview, setSelectedTemplateForPreview] = useState(null);
   const [showNewMetaTemplateModal, setShowNewMetaTemplateModal] = useState(false);
   const [newTemplateForm, setNewTemplateForm] = useState({ name: '', category: 'MARKETING', header: '', text: '' });
+  const [aiTemplatePrompt, setAiTemplatePrompt] = useState('');
+  const [isGeneratingAiTemplate, setIsGeneratingAiTemplate] = useState(false);
   const [isBroadcastingTemplate, setIsBroadcastingTemplate] = useState('');
   const [isSubmittingTemplate, setIsSubmittingTemplate] = useState(false);
 
@@ -1151,6 +1157,7 @@ export default function MobileDashboard() {
         
         const matchedWs = wsList.find(w => String(w.id) === String(currentWsId) || String(w.name).toLowerCase() === String(currentWsId).toLowerCase()) || wsList[0];
         setActiveWorkspaceId(matchedWs.id);
+        useWorkspaceStore.getState().setActiveWorkspaceId(matchedWs.id);
         applyWorkspaceConfig(matchedWs.id, wsList, liveUser);
       }
 
@@ -2493,11 +2500,12 @@ export default function MobileDashboard() {
   const handleAddFlow = async (e) => {
     e.preventDefault();
     if (!newFlow.name) return;
+    const flowPlatform = newFlow.platform || 'whatsapp';
     try {
       const { data: res } = await api.post('/whatsapp/flows', {
         name: newFlow.name,
         workspaceId: activeWorkspaceId,
-        platform: 'whatsapp',
+        platform: flowPlatform,
         flowData: {
           nodes: [
             { id: '1', type: 'trigger', data: { label: 'Trigger', triggerType: 'keyword', keyword: newFlow.trigger || 'hi, hello' }, position: { x: 100, y: 100 } },
@@ -2514,25 +2522,108 @@ export default function MobileDashboard() {
       setFlowRules(prev => [{
         id: saved?._id || 'fl_' + Date.now(),
         name: newFlow.name,
+        platform: flowPlatform,
         description: newFlow.description || 'Automated flow saved to MongoDB',
         trigger: newFlow.trigger,
         active: true,
         rawFlow: saved
       }, ...prev]);
       setShowAddFlowModal(false);
-      setNewFlow({ name: '', trigger: 'Incoming Keyword', description: '' });
-      alert(`Flow "${newFlow.name}" created & live synced with Desktop Flow Builder! ⚡✅`);
+      setNewFlow({ name: '', trigger: 'Incoming Keyword', description: '', platform: 'whatsapp' });
+      toast.success(`Flow "${newFlow.name}" created & synced with Desktop Flow Builder!`);
     } catch (err) {
+      toast.error(err?.response?.data?.message || 'Flow save nahi ho paya. Kripya login & connection check karein.');
+    }
+  };
+
+  const handleGenerateAiFlowOnMobile = async () => {
+    const promptText = String(aiFlowPrompt || '').trim();
+    if (!promptText) {
+      toast.error('Kripya likhein ki flow kya kaam karega (e.g. Price & Catalog reply)');
+      return;
+    }
+    const flowPlatform = newFlow.platform || 'whatsapp';
+    setIsGeneratingAiFlow(true);
+    try {
+      const { data } = await api.post('/ai/generate-flow', {
+        prompt: `[Target Platform: ${flowPlatform}] ${promptText}. Generate complete nodes and edges right away.`,
+        businessName: profileData?.businessName || 'DealClose AI',
+        workspaceId: activeWorkspaceId || 'main'
+      });
+
+      const genNodes = Array.isArray(data?.nodes) ? data.nodes : [];
+      const genEdges = Array.isArray(data?.edges) ? data.edges : [];
+      if (genNodes.length === 0) {
+        toast(data?.reply || 'AI ko thoda aur clear prompt dein taaki nodes ban sakein.');
+        return;
+      }
+
+      const trigNode = genNodes.find((n) => n.type === 'trigger' || n.type === 'triggerNode');
+      const trigKw = trigNode?.data?.keyword || trigNode?.data?.keywords || newFlow.trigger || 'hi, hello, price';
+      const generatedName = (newFlow.name && !newFlow.name.startsWith('WhatsApp Flow #') && !newFlow.name.startsWith('Instagram Flow #'))
+        ? newFlow.name
+        : `AI ${flowPlatform === 'instagram' ? 'Instagram' : 'WhatsApp'}: ${promptText.slice(0, 32)}`;
+
+      const { data: saveRes } = await api.post('/whatsapp/flows', {
+        name: generatedName,
+        workspaceId: activeWorkspaceId || 'main',
+        platform: flowPlatform,
+        flowData: {
+          nodes: genNodes,
+          edges: genEdges,
+          trigger: trigKw,
+          description: `${genNodes.length} AI Steps • ${data?.reply ? String(data.reply).slice(0, 120) : promptText}`
+        }
+      });
+
+      const saved = saveRes?.flow || saveRes;
       setFlowRules(prev => [{
-        id: 'fl_' + Date.now(),
-        name: newFlow.name,
-        description: newFlow.description,
-        trigger: newFlow.trigger,
-        active: true
-      }, ...prev]);
+        id: saved?._id || 'fl_' + Date.now(),
+        name: generatedName,
+        platform: flowPlatform,
+        description: `${genNodes.length} AI Steps • ${promptText}`,
+        trigger: trigKw,
+        active: true,
+        rawFlow: saved
+      }, ...prev.filter(f => !f.isStarter)]);
+
+      setAiFlowPrompt('');
       setShowAddFlowModal(false);
-      setNewFlow({ name: '', trigger: 'Incoming Keyword', description: '' });
-      alert('Flow saved successfully! ⚡');
+      setNewFlow({ name: '', trigger: 'Incoming Keyword', description: '', platform: 'whatsapp' });
+      toast.success(`✨ AI ${genNodes.length}-step Flow created & synced with Desktop!`);
+    } catch (err) {
+      toast.error(err?.response?.data?.reply || err?.response?.data?.message || 'AI Flow generate nahi ho paya.');
+    } finally {
+      setIsGeneratingAiFlow(false);
+    }
+  };
+
+  const handleGenerateAiTemplateOnMobile = async () => {
+    const promptText = String(aiTemplatePrompt || '').trim();
+    if (!promptText) {
+      toast.error('Template kis offer ya message ke liye banana hai woh likhein.');
+      return;
+    }
+    setIsGeneratingAiTemplate(true);
+    try {
+      const { data } = await api.post('/ai/generate-template', {
+        prompt: promptText,
+        category: newTemplateForm.category || 'MARKETING',
+        workspaceId: activeWorkspaceId || 'main'
+      });
+      if (data?.template) {
+        setNewTemplateForm({
+          name: data.template.name || 'ai_custom_template',
+          category: data.template.category || newTemplateForm.category || 'MARKETING',
+          header: data.template.header || '',
+          text: data.template.text || ''
+        });
+        toast.success('✨ AI Template drafted! Review karke Submit to Meta dabayein.');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'AI Template draft nahi ho paya.');
+    } finally {
+      setIsGeneratingAiTemplate(false);
     }
   };
 
@@ -5708,75 +5799,119 @@ export default function MobileDashboard() {
             )}
 
             {/* SUB-SCREEN 5: FLOW AUTOMATION & PROPERTY SYNC */}
-            {menuSubScreen === 'flow_automation' && (
+            {menuSubScreen === 'flow_automation' && (() => {
+              const filteredFlows = flowRules.filter((fl) => {
+                if (flowPlatformFilter === 'all') return true;
+                return (fl.platform || 'whatsapp').toLowerCase() === flowPlatformFilter;
+              });
+              return (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-bold text-white">Flow &amp; Visual Auto-Pilot</span>
                     <p className="text-[10px] text-gray-400">Synced with MongoDB &amp; Desktop Builder ({flowRules.length} Flows)</p>
                   </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
                     <button
                       type="button"
-                      onClick={() => setMenuSubScreen('auto_reply')}
-                      className="px-2.5 py-1.5 bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
+                      onClick={() => { fetchLiveBackendData(activeWorkspaceId); toast.success('Flows synced with server!'); }}
+                      className="px-2 py-1.5 bg-gray-900 border border-gray-700 text-gray-300 hover:text-white font-bold text-[10px] rounded-xl"
+                      title="Sync Desktop & Mobile Flows"
                     >
-                      <Zap size={11} /> Auto-Replies
+                      ↻ Sync
                     </button>
                     <RouterLink
                       to={`/flow-builder?workspaceId=${encodeURIComponent(activeWorkspaceId || 'main')}`}
                       className="px-2.5 py-1.5 bg-purple-950/70 border border-purple-500/40 text-purple-200 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
                     >
-                      <ExternalLink size={11} /> Visual Builder
+                      <ExternalLink size={11} /> Visual Canvas
                     </RouterLink>
                     <button 
                       onClick={() => {
                         setNewFlow({
                           name: `WhatsApp Flow #${flowRules.length + 1}`,
-                          trigger: 'PRICE',
-                          description: 'Automated response with brochure, pricing and instant lead routing.'
+                          trigger: 'PRICE, HI',
+                          description: 'Automated response with brochure, pricing and instant lead routing.',
+                          platform: 'whatsapp'
                         });
                         setShowAddFlowModal(true);
                       }}
                       className="px-3 py-1.5 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black text-xs rounded-xl flex items-center gap-1 shadow-md"
                     >
-                      <Plus size={14} /> New Flow ⚡
+                      <Sparkles size={13} /> AI / New Flow
                     </button>
                   </div>
                 </div>
 
+                {/* Platform Filter Tabs */}
+                <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                  {[
+                    { id: 'all', label: `All (${flowRules.length})` },
+                    { id: 'whatsapp', label: '💬 WhatsApp' },
+                    { id: 'instagram', label: '📸 Instagram' }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFlowPlatformFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-full border transition-all ${
+                        flowPlatformFilter === tab.id
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : 'bg-[#0e0e14] border-gray-800 text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setMenuSubScreen('auto_reply')}
+                    className="ml-auto px-2.5 py-1 bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 hover:text-white rounded-full flex items-center gap-1"
+                  >
+                    <Zap size={10} /> Keyword Replies
+                  </button>
+                </div>
+
                 <div className="space-y-2.5">
-                  {flowRules.length === 0 ? (
-                    <div className="p-8 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2">
+                  {filteredFlows.length === 0 ? (
+                    <div className="p-8 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2.5">
                       <Workflow size={24} className="text-cyan-400 mx-auto" />
                       <div className="text-xs font-bold text-white">No Custom Flows Found</div>
-                      <p className="text-[10px] text-gray-400">Create your first automated flow below or on Desktop Flow Builder!</p>
+                      <p className="text-[10px] text-gray-400">AI se 1 click me WhatsApp ya Instagram flow banayein ya Desktop Canvas use karein.</p>
                       <button 
                         onClick={() => {
                           setNewFlow({
-                            name: `WhatsApp Flow #${flowRules.length + 1}`,
-                            trigger: 'PRICE',
-                            description: 'Automated response with brochure, pricing and instant lead routing.'
+                            name: `${flowPlatformFilter === 'instagram' ? 'Instagram' : 'WhatsApp'} Flow #${flowRules.length + 1}`,
+                            trigger: 'PRICE, HI',
+                            description: 'Automated response with brochure, pricing and instant lead routing.',
+                            platform: flowPlatformFilter === 'instagram' ? 'instagram' : 'whatsapp'
                           });
                           setShowAddFlowModal(true);
                         }} 
-                        className="px-3 py-1.5 bg-cyan-500 text-black font-black text-xs rounded-xl"
+                        className="px-3.5 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black text-xs rounded-xl"
                       >
-                        + Create Flow ⚡
+                        ✨ AI Se Flow Banao ⚡
                       </button>
                     </div>
                   ) : (
-                    flowRules.map(fl => (
+                    filteredFlows.map(fl => (
                       <div key={fl.id} className="bg-[#0e0e14] border border-gray-800 p-3.5 rounded-2xl space-y-2.5 shadow-sm">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div 
                             onClick={() => handleInspectFlow(fl)}
-                            className="font-bold text-xs text-white flex items-center gap-1.5 cursor-pointer hover:text-cyan-300"
+                            className="font-bold text-xs text-white flex items-center gap-1.5 cursor-pointer hover:text-cyan-300 min-w-0"
                           >
-                            <Workflow size={14} className="text-cyan-400" />
-                            <span>{fl.name}</span>
+                            <Workflow size={14} className="text-cyan-400 shrink-0" />
+                            <span className="truncate">{fl.name}</span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black border ${
+                              (fl.platform || 'whatsapp').toLowerCase() === 'instagram'
+                                ? 'bg-pink-950/70 text-pink-300 border-pink-500/40'
+                                : 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40'
+                            }`}>
+                              {(fl.platform || 'whatsapp').toLowerCase() === 'instagram' ? '📸 IG' : '💬 WA'}
+                            </span>
                             <button
                               onClick={() => handleToggleFlow(fl.id)}
                               className={`px-2 py-0.5 rounded-full text-[10px] font-black border transition-all ${
@@ -5796,7 +5931,7 @@ export default function MobileDashboard() {
                         </div>
                         <p className="text-xs text-gray-400 leading-relaxed">{fl.description}</p>
                         <div className="flex items-center justify-between pt-1 border-t border-gray-800/60">
-                          <div className="text-[9px] text-cyan-400 font-mono bg-cyan-950/40 px-2 py-0.5 rounded w-fit">
+                          <div className="text-[9px] text-cyan-400 font-mono bg-cyan-950/40 px-2 py-0.5 rounded w-fit max-w-[55%] truncate">
                             ⚡ Trigger: {fl.trigger}
                           </div>
                           <div className="flex items-center gap-2">
@@ -5821,7 +5956,8 @@ export default function MobileDashboard() {
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* SUB-SCREEN 5.5: ⚡ STAGE-WISE FUNNEL PIPELINE & AUTOMATION */}
             {menuSubScreen === 'stage_funnel' && (
@@ -7345,14 +7481,27 @@ export default function MobileDashboard() {
             )}
 
             {/* SUB-SCREEN 9: META WHATSAPP TEMPLATES & INTERACTIVE WHATSAPP PREVIEW */}
-            {menuSubScreen === 'meta_templates' && (
+            {menuSubScreen === 'meta_templates' && (() => {
+              const filteredTemplates = metaTemplates.filter((tpl) => {
+                if (templateStatusFilter === 'ALL') return true;
+                return String(tpl.status || '').toUpperCase() === templateStatusFilter;
+              });
+              return (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-bold text-white">Meta WhatsApp Templates</span>
                     <p className="text-[10px] text-gray-400">Cloud API templates for <strong>{(profileData?.businessName || 'DealClose AI')}</strong> ({metaTemplates.length})</p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    <button
+                      type="button"
+                      onClick={() => { fetchLiveBackendData(activeWorkspaceId); toast.success('Templates synced with Meta!'); }}
+                      className="px-2 py-1.5 bg-gray-900 border border-gray-700 text-gray-300 hover:text-white font-bold text-[10px] rounded-xl"
+                      title="Sync Templates from Meta"
+                    >
+                      ↻ Sync
+                    </button>
                     <RouterLink
                       to="/templates"
                       className="px-2.5 py-1.5 bg-gray-900 border border-blue-500/40 text-blue-300 hover:text-white font-bold text-[10px] rounded-xl flex items-center gap-1"
@@ -7363,23 +7512,45 @@ export default function MobileDashboard() {
                       onClick={() => setShowNewMetaTemplateModal(true)}
                       className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-md"
                     >
-                      <Plus size={14} /> Submit New
+                      <Sparkles size={13} /> AI / New
                     </button>
                   </div>
                 </div>
 
+                {/* Status Filter Pills */}
+                <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                  {[
+                    { id: 'ALL', label: `All (${metaTemplates.length})` },
+                    { id: 'APPROVED', label: '✅ Approved' },
+                    { id: 'PENDING', label: '⏳ Pending' }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setTemplateStatusFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-full border transition-all ${
+                        templateStatusFilter === tab.id
+                          ? 'bg-blue-500/20 border-blue-400 text-blue-200'
+                          : 'bg-[#0e0e14] border-gray-800 text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="space-y-3">
-                  {metaTemplates.length === 0 ? (
+                  {filteredTemplates.length === 0 ? (
                     <div className="p-8 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl space-y-2">
                       <CheckCircle2 size={24} className="text-blue-400 mx-auto" />
                       <div className="text-xs font-bold text-white">No Meta Templates Found</div>
-                      <p className="text-[10px] text-gray-400">No approved WhatsApp Cloud API templates registered yet for {(profileData?.businessName || 'DealClose AI')}. Submit one below to get Meta verification.</p>
+                      <p className="text-[10px] text-gray-400">No WhatsApp Cloud API templates match this filter for {(profileData?.businessName || 'DealClose AI')}. Generate with AI &amp; submit below.</p>
                       <button onClick={() => setShowNewMetaTemplateModal(true)} className="px-3 py-1.5 bg-blue-600 text-white font-bold text-xs rounded-xl shadow-md">
-                        + Submit New Template 💬
+                        ✨ AI Se Template Banao 💬
                       </button>
                     </div>
                   ) : (
-                    metaTemplates.map(tpl => (
+                    filteredTemplates.map(tpl => (
                       <div key={tpl.id} className="bg-[#0e0e14] border border-gray-800 hover:border-blue-500/40 p-3.5 rounded-2xl space-y-3 shadow-md">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-xs text-white font-mono">{tpl.name}</span>
@@ -7449,7 +7620,8 @@ export default function MobileDashboard() {
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* SUB-SCREEN 10: 📱 SIM GATEWAY & ROLE BRAIN (MOBILE & NATIVE BRIDGE) */}
             {menuSubScreen === 'sim_gateway' && (
@@ -8964,14 +9136,39 @@ export default function MobileDashboard() {
         onUpdated={() => fetchLiveBackendData()}
       />
 
-      {/* Modal 3.55: Submit New Meta WhatsApp Template */}
+      {/* Modal 3.55: Submit New Meta WhatsApp Template (with AI Draft Generator) */}
       {showNewMetaTemplateModal && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0e0e14] border border-blue-500/40 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl">
+          <div className="bg-[#0e0e14] border border-blue-500/40 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl max-h-[90vh] overflow-y-auto">
             <button onClick={() => setShowNewMetaTemplateModal(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white">
               <X size={16} />
             </button>
             <h3 className="text-sm font-black text-white">Submit New Meta Template</h3>
+
+            {/* AI Template Writer Box */}
+            <div className="p-3 rounded-2xl bg-purple-950/35 border border-purple-500/35 space-y-2">
+              <div className="text-[10px] font-black text-purple-300 uppercase flex items-center gap-1">
+                <Sparkles size={12} /> ✨ AI Se Template Likho (1-Click Draft)
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  placeholder="e.g. Festive Asian Paints offer ya site visit..."
+                  value={aiTemplatePrompt}
+                  onChange={(e) => setAiTemplatePrompt(e.target.value)}
+                  className="flex-1 bg-black border border-gray-800 rounded-xl px-2.5 py-2 text-white text-[11px] outline-none focus:border-purple-400"
+                />
+                <button
+                  type="button"
+                  disabled={isGeneratingAiTemplate}
+                  onClick={handleGenerateAiTemplateOnMobile}
+                  className="px-3 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-[11px] rounded-xl disabled:opacity-50 shrink-0"
+                >
+                  {isGeneratingAiTemplate ? '...' : 'Draft ✨'}
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-2.5 text-xs">
               <input
                 type="text"
@@ -9463,10 +9660,10 @@ export default function MobileDashboard() {
         </div>
       )}
 
-      {/* Modal 7: Add Flow Automation (Live Synced with Desktop Flow Builder & MongoDB) */}
+      {/* Modal 7: Add Flow Automation (AI + Manual, Live Synced with Desktop Flow Builder & MongoDB) */}
       {showAddFlowModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0e0e14] border border-cyan-500/50 rounded-3xl p-5 max-w-xs w-full space-y-3 relative shadow-2xl">
+          <div className="bg-[#0e0e14] border border-cyan-500/50 rounded-3xl p-5 max-w-sm w-full space-y-3 relative shadow-2xl max-h-[90vh] overflow-y-auto">
             <button onClick={() => setShowAddFlowModal(false)} className="absolute top-4 right-4 text-gray-400">
               <X size={16} />
             </button>
@@ -9474,7 +9671,51 @@ export default function MobileDashboard() {
               <Workflow size={18} className="text-cyan-400" />
               <h3 className="text-sm font-bold text-white">Create Flow Automation</h3>
             </div>
-            <p className="text-[10px] text-gray-400">Creates visual flow block saved directly to MongoDB:</p>
+
+            {/* Platform Selector (WhatsApp vs Instagram) */}
+            <div className="grid grid-cols-2 gap-1.5 bg-black p-1 rounded-xl border border-gray-800 text-[11px] font-bold">
+              {[
+                { id: 'whatsapp', label: '💬 WhatsApp' },
+                { id: 'instagram', label: '📸 Instagram DM' }
+              ].map((pOpt) => (
+                <button
+                  key={pOpt.id}
+                  type="button"
+                  onClick={() => setNewFlow({ ...newFlow, platform: pOpt.id })}
+                  className={`py-1.5 rounded-lg transition-all ${
+                    (newFlow.platform || 'whatsapp') === pOpt.id
+                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {pOpt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* AI Flow Generator */}
+            <div className="p-3 rounded-2xl bg-gradient-to-br from-purple-950/40 to-cyan-950/30 border border-cyan-500/35 space-y-2">
+              <div className="text-[10px] font-black text-cyan-300 uppercase flex items-center gap-1">
+                <Sparkles size={12} /> ✨ AI Se Complete Flow Banao
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Boliye ya likhiye kya flow banana hai (e.g. Price puchne par catalog aur city poochkar lead save karo)..."
+                value={aiFlowPrompt}
+                onChange={(e) => setAiFlowPrompt(e.target.value)}
+                className="w-full bg-black border border-gray-800 rounded-xl p-2 text-white text-[11px] focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="button"
+                disabled={isGeneratingAiFlow}
+                onClick={handleGenerateAiFlowOnMobile}
+                className="w-full py-2 bg-gradient-to-r from-purple-600 to-cyan-600 text-white font-black rounded-xl text-[11px] shadow-md disabled:opacity-50"
+              >
+                {isGeneratingAiFlow ? 'AI Generating Nodes...' : '✨ Generate & Save Multi-Step Flow with AI'}
+              </button>
+            </div>
+
+            <div className="text-[10px] text-gray-500 text-center font-bold">— YA MANUAL QUICK FLOW BANAYEIN —</div>
             <form onSubmit={handleAddFlow} className="space-y-2 text-xs">
               <div>
                 <label className="text-[10px] font-bold text-gray-400">Flow Name:</label>
@@ -9491,7 +9732,7 @@ export default function MobileDashboard() {
                 <label className="text-[10px] font-bold text-gray-400">Trigger Keyword / Event:</label>
                 <input
                   type="text"
-                  placeholder="e.g. Keyword 'STATUS' or 'PRICE'"
+                  placeholder="e.g. PRICE, STATUS, HI"
                   value={newFlow.trigger}
                   onChange={(e) => setNewFlow({ ...newFlow, trigger: e.target.value })}
                   className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-cyan-300 focus:outline-none focus:border-cyan-500 font-mono"
@@ -9510,7 +9751,7 @@ export default function MobileDashboard() {
                 />
               </div>
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black rounded-xl text-xs mt-2 shadow-lg">
-                Create & Save to MongoDB ⚡
+                Create &amp; Save to MongoDB ⚡
               </button>
             </form>
           </div>

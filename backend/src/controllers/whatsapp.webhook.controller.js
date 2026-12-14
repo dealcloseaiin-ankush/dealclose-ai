@@ -984,11 +984,29 @@ Your Role:
               return text.replace(/\{\{name\}\}/gi, cName ? cName : 'there');
             };
             
-            // Workspace routing for Flows (STRICT WHATSAPP CHANNEL & WORKSPACE ISOLATION)
+            // Workspace routing for Flows (STRICT WHATSAPP CHANNEL & WORKSPACE ISOLATION with alias resolution)
             const workspaceIdToUse = (currentLeadCheck && currentLeadCheck.lastSelectedWorkspaceId) ? currentLeadCheck.lastSelectedWorkspaceId : workspaceId || 'main';
+            const wsAliases = [];
+            if (workspaceIdToUse && workspaceIdToUse !== 'main') {
+              wsAliases.push(workspaceIdToUse);
+              const matchedWs = (user.workspaces || []).find(
+                (w) => String(w._id) === String(workspaceIdToUse) || (w.name && w.name.toLowerCase() === String(workspaceIdToUse).toLowerCase())
+              );
+              if (matchedWs) {
+                wsAliases.push(String(matchedWs._id));
+                if (matchedWs.name) wsAliases.push(matchedWs.name);
+              }
+            }
+            const uniqueWsAliases = Array.from(new Set(wsAliases.filter(Boolean)));
+            const mainWsOr = [
+              { workspaceId: 'main' },
+              { workspaceId: { $in: [null, ''] } },
+              { workspaceId: { $exists: false } },
+              ...(user.businessName ? [{ workspaceId: user.businessName }] : [])
+            ];
             const wsScopeFilter = (workspaceIdToUse && workspaceIdToUse !== 'main')
-              ? { workspaceId: workspaceIdToUse }
-              : { $or: [{ workspaceId: 'main' }, { workspaceId: { $in: [null, ''] } }, { workspaceId: { $exists: false } }] };
+              ? (uniqueWsAliases.length > 1 ? { workspaceId: { $in: uniqueWsAliases } } : { workspaceId: workspaceIdToUse })
+              : { $or: mainWsOr };
 
             const baseFlowFilter = {
               userId: user._id,
@@ -1002,7 +1020,7 @@ Your Role:
               // Fallback to main WhatsApp flows only if branch has zero WhatsApp flows configured
               userFlows = await Flow.find({
                 ...baseFlowFilter,
-                $or: [{ workspaceId: 'main' }, { workspaceId: { $in: [null, ''] } }, { workspaceId: { $exists: false } }]
+                $or: mainWsOr
               }).sort({ updatedAt: -1 });
             }
 
@@ -1314,7 +1332,8 @@ Your Role:
 
             // STEP 2: Check for Keyword Triggers (If not already inside an active flow)
             if (!flowReplyHandled) {
-              const incomingWords = incomingTextLower.split(/[\s,]+/).filter(Boolean);
+              const cleanedIncoming = incomingTextLower.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+              const incomingWords = cleanedIncoming.split(/\s+/).filter(Boolean);
 
               for (const flow of userFlows) {
                 if (!flow.flowData || flow.isActive === false) continue;
@@ -1337,10 +1356,10 @@ Your Role:
                     matchedTrigger = trigger;
                     break;
                   }
-                  const keywords = kwStr.split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+                  const keywords = kwStr.split(/[,/|]+/).map(k => k.trim().toLowerCase()).filter(Boolean);
                   const isMatch = keywords.some(k => {
-                    if (incomingTextLower === k) return true;
-                    if (k.includes(' ')) return incomingTextLower.includes(k);
+                    if (incomingTextLower === k || cleanedIncoming === k) return true;
+                    if (k.includes(' ')) return incomingTextLower.includes(k) || cleanedIncoming.includes(k);
                     return incomingWords.includes(k);
                   });
                   if (isMatch) {

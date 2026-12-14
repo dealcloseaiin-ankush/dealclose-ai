@@ -927,6 +927,122 @@ exports.generateFlow = async (req, res) => {
   }
 };
 
+// @desc    Generate Meta-compliant WhatsApp Template draft using user's live business context
+// @route   POST /api/ai/generate-template
+exports.generateWhatsappTemplate = async (req, res) => {
+  try {
+    const { prompt, category = 'MARKETING', workspaceId } = req.body;
+    const userId = req.user?._id || req.user?.id;
+    if (!prompt || !String(prompt).trim()) {
+      return res.status(400).json({ success: false, message: 'Prompt is required' });
+    }
+
+    let businessContext = 'General Business';
+    if (userId) {
+      const user = await User.findById(userId).lean();
+      if (user) {
+        let activeWs = null;
+        if (workspaceId && workspaceId !== 'main' && workspaceId !== 'all') {
+          activeWs = (user.workspaces || []).find(
+            (w) => String(w._id) === String(workspaceId) || String(w.name).toLowerCase() === String(workspaceId).toLowerCase()
+          );
+        }
+        const bName = activeWs?.name || user.businessName || 'DealClose Business';
+        const bDesc = activeWs?.businessDescription || activeWs?.description || user.businessDescription || '';
+        const bCity = activeWs?.city || user.brandKit?.city || '';
+        businessContext = `Business: ${bName}${bCity ? ` (${bCity})` : ''}\nDescription: ${bDesc || 'Products & Services'}`;
+      }
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    const hasOpenAI = !!process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('dummy');
+    if (!apiKey && !hasOpenAI) {
+      return res.status(500).json({ success: false, message: 'AI engine API key is missing.' });
+    }
+
+    const systemPrompt = `You are a Meta WhatsApp Cloud API Template expert.
+Draft ONE concise, high-converting Meta WhatsApp template based on the business below and the owner's prompt.
+BUSINESS CONTEXT:
+${businessContext}
+
+TARGET CATEGORY: ${category}
+
+RULES:
+1. "name" must be lowercase snake_case with only a-z, 0-9, underscore (e.g. "festive_paint_offer").
+2. "category" must be one of MARKETING, UTILITY, AUTHENTICATION.
+3. "header" is optional short headline (<= 60 chars, plain text, no variables unless needed).
+4. "text" is the BODY text: polite, clear, natural Hindi/Hinglish or English matching the prompt. Use {{1}} for customer name if appropriate. Never start or end body text with a variable like {{1}}, and never use fake unrequested discounts unless the user asked for them. Keep under 600 chars.
+5. Output ONLY valid JSON: {"name":"...","category":"...","header":"...","text":"..."}`;
+
+    let rawResponse = '';
+    let genSuccess = false;
+
+    if (apiKey) {
+      const genAI = new GoogleGenerativeAI(apiKey);
+      const geminiOrder = [MODELS.GEMINI_2_FLASH_LITE, MODELS.GEMINI_2_FLASH, MODELS.GEMINI_1_5_FLASH];
+      for (const modelName of geminiOrder) {
+        if (genSuccess) break;
+        try {
+          const model = genAI.getGenerativeModel({ model: modelName, generationConfig: { temperature: 0.35 } });
+          const result = await model.generateContent([systemPrompt, String(prompt)]);
+          rawResponse = result.response.text();
+          genSuccess = true;
+          if (userId) {
+            const aiUsageTracker = require('../services/aiUsageTracker');
+            aiUsageTracker.trackUsage({ userId, feature: 'whatsapp-template-generator', provider: 'gemini', model: modelName, usage: result.response.usageMetadata });
+          }
+        } catch (err) {
+          console.warn(`[Template Gen] ${modelName} failed:`, err.message);
+        }
+      }
+    }
+
+    if (!genSuccess && hasOpenAI) {
+      const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      const completion = await openaiClient.chat.completions.create({
+        model: MODELS.OPENAI_MINI,
+        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: String(prompt) }],
+        temperature: 0.35,
+      });
+      rawResponse = completion.choices?.[0]?.message?.content || '';
+      genSuccess = true;
+      if (userId) {
+        const aiUsageTracker = require('../services/aiUsageTracker');
+        aiUsageTracker.trackUsage({ userId, feature: 'whatsapp-template-generator', provider: 'openai', model: MODELS.OPENAI_MINI, usage: completion.usage });
+      }
+    }
+
+    if (!genSuccess) throw new Error('All template generation models failed.');
+
+    let cleaned = rawResponse.replace(/```json\n?/gi, '').replace(/```\n?/gi, '').trim();
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace !== -1) cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+    const parsed = JSON.parse(cleaned);
+
+    const safeName = String(parsed.name || 'custom_offer_template')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '') || 'custom_template';
+
+    return res.status(200).json({
+      success: true,
+      template: {
+        name: safeName,
+        category: ['MARKETING', 'UTILITY', 'AUTHENTICATION'].includes(String(parsed.category || '').toUpperCase())
+          ? String(parsed.category).toUpperCase()
+          : category,
+        header: String(parsed.header || '').slice(0, 60),
+        text: String(parsed.text || '').trim()
+      }
+    });
+  } catch (error) {
+    console.error('Template Gen Error:', error.message);
+    return res.status(500).json({ success: false, message: 'AI template generate nahi ho paaya. Kripya dobara try karein.' });
+  }
+};
+
 // @desc    1-Click Toggle for individual AI Channels (Comments, DM, WhatsApp, Master)
 // @route   POST /api/ai/toggle-channel
 exports.toggleAiChannel = async (req, res) => {

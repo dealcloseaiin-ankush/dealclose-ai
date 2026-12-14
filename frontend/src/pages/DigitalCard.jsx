@@ -4,7 +4,7 @@ import api from '../services/api';
 import { 
   Globe, MessageSquare, Clock,
   MapPin, Phone, CreditCard, ShoppingBag, ExternalLink, 
-  ShieldAlert, Star, Share2, Copy,
+  ShieldAlert, Star, Share2, Copy, Camera, Sun, Moon, Image as ImageIcon,
   Download, Mail, Navigation, Play, Tag, Zap, QrCode, X, UserPlus, CheckCircle2
 } from 'lucide-react';
 import { normalizeSocialUrl, resolveMapsDirectionsUrl, openExternalLink } from '../utils/socialLinks';
@@ -34,12 +34,35 @@ export default function DigitalCard() {
   const { userId } = useParams();
   const location = useLocation();
 
-  // Form State for Customer Details (Name, Phone, City)
+  // Form State for Customer Details & Inquiry (Name, Phone, City, Notes, Optional Photo)
   const [formData, setFormData] = useState({ name: '', phoneNumber: '', city: '', notes: '' });
+  const [inquiryImageUrl, setInquiryImageUrl] = useState('');
+  const [inquiryImagePreview, setInquiryImagePreview] = useState('');
+  const [inquiryUploading, setInquiryUploading] = useState(false);
+  const [inquiryUploadError, setInquiryUploadError] = useState('');
+  const [inquiryWaUrl, setInquiryWaUrl] = useState('');
+  const [sendToWhatsappAfterSave, setSendToWhatsappAfterSave] = useState(true);
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [cardLoading, setCardLoading] = useState(true);
   const [resolvedOwnerId, setResolvedOwnerId] = useState(userId || '');
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const qTheme = new URLSearchParams(window.location.search).get('theme');
+      if (qTheme === 'dark' || qTheme === 'light') return qTheme;
+      const saved = localStorage.getItem('dc_card_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (_) {}
+    return 'light';
+  });
+  const isDark = themeMode === 'dark';
+  const toggleThemeMode = () => {
+    setThemeMode((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('dc_card_theme', next); } catch (_) {}
+      return next;
+    });
+  };
 
   // Business Profile & Workspace Config
   const [cardLinks, setCardLinks] = useState(null);
@@ -423,7 +446,37 @@ export default function DigitalCard() {
     }
   };
 
-  // Submit Customer Details (Public Lead Capture — No Login Required)
+  // Upload Optional Customer Inquiry Photo (Cloudinary public card endpoint)
+  const handleInquiryImageChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setInquiryUploadError('');
+    try {
+      setInquiryImagePreview(URL.createObjectURL(file));
+    } catch (_) {}
+    setInquiryUploading(true);
+    try {
+      const targetId = resolvedOwnerId || userId || 'me';
+      const fd = new FormData();
+      fd.append('image', file);
+      if (activeWsId) fd.append('workspaceId', activeWsId);
+      const res = await api.post(`/users/public-card/${encodeURIComponent(targetId)}/upload`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      if (res.data?.imageUrl) {
+        setInquiryImageUrl(res.data.imageUrl);
+      } else {
+        setInquiryUploadError('Photo upload failed — text details will still be sent.');
+      }
+    } catch (err) {
+      console.error('Inquiry photo upload error:', err);
+      setInquiryUploadError(err?.response?.data?.message || 'Photo upload failed — you can still send inquiry text.');
+    } finally {
+      setInquiryUploading(false);
+    }
+  };
+
+  // Submit Customer Details & Inquiry (Save in CRM + Optional Photo + WhatsApp Launch)
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -434,11 +487,36 @@ export default function DigitalCard() {
         phoneNumber: formData.phoneNumber,
         city: formData.city,
         notes: formData.notes,
-        source: 'NFC Tap / Smart Visiting Card',
+        imageUrl: inquiryImageUrl,
+        source: formData.notes ? 'NFC Inquiry Form' : 'NFC Tap / Smart Visiting Card',
         status: 'new',
         workspaceId: activeWsId || 'main'
       });
+
+      const waDigits = formatWaDigits(businessPhone);
+      let builtWaUrl = '';
+      if (waDigits) {
+        const waLines = [
+          `Hello *${businessName}*! 👋`,
+          `New Inquiry from Digital Visiting Card:`,
+          `• *Name:* ${formData.name}`,
+          `• *WhatsApp:* ${formData.phoneNumber}`,
+          formData.city ? `• *City:* ${formData.city}` : '',
+          formData.notes ? `• *Inquiry Details:* ${formData.notes}` : '',
+          inquiryImageUrl ? `• *Attached Photo:* ${inquiryImageUrl}` : ''
+        ].filter(Boolean).join('\n');
+        builtWaUrl = `https://wa.me/${waDigits}?text=${encodeURIComponent(waLines)}`;
+      }
+      setInquiryWaUrl(builtWaUrl);
       setSubmitted(true);
+
+      if (sendToWhatsappAfterSave && builtWaUrl) {
+        if (typeof window !== 'undefined' && window.AndroidBridge?.openInExternalBrowser) {
+          window.AndroidBridge.openInExternalBrowser(builtWaUrl);
+        } else {
+          window.open(builtWaUrl, '_blank', 'noopener,noreferrer');
+        }
+      }
     } catch (error) {
       console.error("Form Submit Error:", error);
       alert(error?.response?.data?.message || 'Something went wrong. Please valid Name aur Phone Number check karein.');
@@ -474,7 +552,9 @@ export default function DigitalCard() {
       label: 'Call',
       href: `tel:${businessPhone.replace(/[^0-9+]/g, '')}`,
       icon: <Phone className="w-4 h-4" />,
-      tone: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25 hover:border-emerald-400/60',
+      tone: isDark
+        ? 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25 hover:border-emerald-400/60'
+        : 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:border-emerald-400',
     },
     businessPhone && {
       key: 'whatsapp',
@@ -482,7 +562,9 @@ export default function DigitalCard() {
       href: `https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hello ${businessName}! I visited your smart digital card and would like to connect.`)}`,
       external: true,
       icon: <MessageSquare className="w-4 h-4" />,
-      tone: 'text-green-400 bg-green-500/15 border-green-500/25 hover:border-green-400/60',
+      tone: isDark
+        ? 'text-green-400 bg-green-500/15 border-green-500/25 hover:border-green-400/60'
+        : 'text-green-700 bg-green-50 border-green-200 hover:border-green-400',
     },
     businessMapsUrl && {
       key: 'map',
@@ -490,34 +572,38 @@ export default function DigitalCard() {
       href: businessMapsUrl,
       external: true,
       icon: <Navigation className="w-4 h-4" />,
-      tone: 'text-sky-400 bg-sky-500/15 border-sky-500/25 hover:border-sky-400/60',
+      tone: isDark
+        ? 'text-sky-400 bg-sky-500/15 border-sky-500/25 hover:border-sky-400/60'
+        : 'text-sky-700 bg-sky-50 border-sky-200 hover:border-sky-400',
     },
     businessEmail && {
       key: 'email',
       label: 'Email',
       href: `mailto:${businessEmail}`,
       icon: <Mail className="w-4 h-4" />,
-      tone: 'text-purple-400 bg-purple-500/15 border-purple-500/25 hover:border-purple-400/60',
+      tone: isDark
+        ? 'text-purple-400 bg-purple-500/15 border-purple-500/25 hover:border-purple-400/60'
+        : 'text-purple-700 bg-purple-50 border-purple-200 hover:border-purple-400',
     },
   ].filter(Boolean);
 
   if (cardLoading) {
     return (
-      <div className="min-h-screen bg-[#05060a] text-white flex flex-col items-center py-4 sm:py-8 px-3 sm:px-4 font-sans">
-        <div className="w-full max-w-md bg-[#0c0d13] border border-white/10 rounded-[32px] overflow-hidden shadow-2xl animate-pulse">
-          <div className="h-32 bg-gradient-to-br from-emerald-900/40 via-[#101827] to-amber-900/30 border-b border-white/10" />
+      <div className={`min-h-screen flex flex-col items-center py-5 sm:py-9 px-3 sm:px-4 font-sans ${isDark ? 'bg-[#05060a] text-white' : 'bg-[#f4f7fb] text-slate-900'}`}>
+        <div className={`w-full max-w-md rounded-[32px] overflow-hidden shadow-2xl animate-pulse border ${isDark ? 'bg-[#0c0d13] border-white/10' : 'bg-white border-slate-200'}`}>
+          <div className={`h-36 border-b ${isDark ? 'bg-gradient-to-br from-emerald-900/40 via-[#101827] to-amber-900/30 border-white/10' : 'bg-gradient-to-br from-emerald-100 via-teal-50 to-amber-50 border-slate-200'}`} />
           <div className="px-6 pb-8 flex flex-col items-center">
-            <div className="-mt-12 w-24 h-24 rounded-3xl bg-[#181b26] border-2 border-white/15" />
-            <div className="h-6 w-44 bg-white/10 rounded-lg mt-4" />
-            <div className="h-3 w-56 bg-white/5 rounded mt-2" />
-            <div className="grid grid-cols-5 gap-2 w-full mt-6">
-              <div className="col-span-3 h-11 bg-white/15 rounded-2xl" />
-              <div className="col-span-2 h-11 bg-white/10 rounded-2xl" />
+            <div className={`-mt-12 w-24 h-24 rounded-3xl border-2 ${isDark ? 'bg-[#181b26] border-white/15' : 'bg-slate-100 border-white shadow-md'}`} />
+            <div className={`h-6 w-44 rounded-lg mt-4 ${isDark ? 'bg-white/10' : 'bg-slate-200'}`} />
+            <div className={`h-3 w-56 rounded mt-2 ${isDark ? 'bg-white/5' : 'bg-slate-100'}`} />
+            <div className="grid grid-cols-5 gap-3 w-full mt-6">
+              <div className={`col-span-3 h-12 rounded-2xl ${isDark ? 'bg-white/15' : 'bg-slate-200'}`} />
+              <div className={`col-span-2 h-12 rounded-2xl ${isDark ? 'bg-white/10' : 'bg-slate-100'}`} />
             </div>
-            <div className="grid grid-cols-4 gap-2 w-full mt-3">
-              {[1, 2, 3, 4].map((i) => <div key={i} className="h-14 bg-white/5 rounded-2xl" />)}
+            <div className="grid grid-cols-4 gap-3 w-full mt-4">
+              {[1, 2, 3, 4].map((i) => <div key={i} className={`h-16 rounded-2xl ${isDark ? 'bg-white/5' : 'bg-slate-100'}`} />)}
             </div>
-            <div className="h-28 w-full bg-white/5 rounded-2xl mt-5" />
+            <div className={`h-32 w-full rounded-2xl mt-6 ${isDark ? 'bg-white/5' : 'bg-slate-100'}`} />
           </div>
         </div>
       </div>
@@ -525,30 +611,39 @@ export default function DigitalCard() {
   }
 
   return (
-    <div className="min-h-screen bg-[#05060a] text-white flex flex-col items-center py-4 sm:py-8 px-3 sm:px-4 font-sans selection:bg-emerald-500/30">
+    <div className={`min-h-screen flex flex-col items-center py-5 sm:py-9 px-3 sm:px-4 font-sans transition-colors duration-200 ${isDark ? 'bg-[#05060a] text-white selection:bg-emerald-500/30' : 'bg-[#f4f7fb] text-slate-900 selection:bg-emerald-200'}`}>
       {isPreviewMode && (
-        <div className="w-full max-w-md mb-3 px-4 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold text-center">
+        <div className={`w-full max-w-md mb-4 px-4 py-2.5 rounded-2xl text-[11px] font-bold text-center border ${isDark ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
           👁️ Customer Live Preview — Aapka Digital Visiting Card / Mini Website customer ko aisa dikhega
         </div>
       )}
-      <div className="w-full max-w-md bg-[#0c0d13] border border-white/10 rounded-[32px] shadow-[0_25px_70px_rgba(0,0,0,0.85)] relative overflow-hidden">
+      <div className={`w-full max-w-md rounded-[32px] relative overflow-hidden border transition-colors duration-200 ${isDark ? 'bg-[#0c0d13] border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.85)]' : 'bg-white border-slate-200/90 shadow-[0_20px_60px_rgba(15,23,42,0.10)]'}`}>
 
         {/* ─────────────────────────────────────────────────────────────
-            MODERN NFC COVER BANNER + FLOATING LOGO HERO (Popl / Blinq Style)
+            MODERN NFC COVER BANNER + LIGHT/DARK THEME TOGGLE
         ───────────────────────────────────────────────────────────── */}
-        <div className="relative h-32 bg-gradient-to-br from-emerald-900/70 via-[#101827] to-amber-900/50 border-b border-white/10 overflow-hidden">
-          <div className="absolute -top-12 -right-10 w-44 h-44 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none" />
+        <div className={`relative h-36 border-b overflow-hidden ${isDark ? 'bg-gradient-to-br from-emerald-900/70 via-[#101827] to-amber-900/50 border-white/10' : 'bg-gradient-to-br from-emerald-600 via-teal-600 to-slate-900 border-slate-200'}`}>
+          <div className="absolute -top-12 -right-10 w-44 h-44 bg-emerald-400/25 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -bottom-10 -left-8 w-40 h-40 bg-amber-400/20 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-emerald-300 text-[10px] font-bold tracking-wide">
-              <Zap className="w-3 h-3 text-amber-400" />
+          <div className="relative z-10 flex items-center justify-between px-4 pt-4">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-emerald-200 text-[10px] font-bold tracking-wide">
+              <Zap className="w-3 h-3 text-amber-300" />
               <span>NFC Mini Website</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleThemeMode}
+                className="h-8 px-2.5 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white text-[10px] font-bold flex items-center gap-1.5 hover:bg-black/65 transition-colors cursor-pointer"
+                title={isDark ? 'Switch to Light White Theme' : 'Switch to Dark Theme'}
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-sky-200" />}
+                <span>{isDark ? 'Light' : 'Dark'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowQrModal(true)}
-                className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white flex items-center justify-center hover:bg-black/65 transition-colors cursor-pointer"
                 title="Show QR Code"
               >
                 <QrCode className="w-4 h-4" />
@@ -556,26 +651,26 @@ export default function DigitalCard() {
               <button
                 type="button"
                 onClick={handleCopyCardLink}
-                className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white flex items-center justify-center hover:bg-black/65 transition-colors cursor-pointer"
                 title="Copy Mini Website Link"
               >
-                {shareCopied ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Share2 className="w-4 h-4" />}
+                {shareCopied ? <CheckCircle2 className="w-4 h-4 text-emerald-300" /> : <Share2 className="w-4 h-4" />}
               </button>
             </div>
           </div>
         </div>
 
-        <div className="px-5 sm:px-6 pb-7 space-y-5">
+        <div className="px-5 sm:px-7 pb-9 space-y-7">
           {/* Overlapping Crisp Logo Avatar */}
           <div className="relative -mt-12 flex flex-col items-center text-center">
-            <div className="relative w-24 h-24 rounded-3xl bg-gradient-to-tr from-emerald-400 via-teal-400 to-amber-400 p-[2.5px] shadow-2xl">
-              <div className="w-full h-full rounded-[22px] bg-white flex items-center justify-center overflow-hidden">
+            <div className="relative w-24 h-24 rounded-3xl bg-gradient-to-tr from-emerald-400 via-teal-400 to-amber-400 p-[3px] shadow-2xl">
+              <div className="w-full h-full rounded-[21px] bg-white flex items-center justify-center overflow-hidden">
                 {logoUrl && !logoError ? (
                   <img
                     src={logoUrl}
                     alt={businessName}
                     onError={() => setLogoError(true)}
-                    className="w-full h-full object-contain p-1"
+                    className="w-full h-full object-contain p-1.5"
                   />
                 ) : (
                   <div className="w-full h-full bg-gradient-to-br from-[#131722] to-[#1e2638] flex items-center justify-center text-2xl font-black text-emerald-400 tracking-wider">
@@ -583,28 +678,28 @@ export default function DigitalCard() {
                   </div>
                 )}
               </div>
-              <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 text-black rounded-full border-2 border-[#0c0d13] flex items-center justify-center text-[11px] font-black shadow" title="Verified Business">
+              <div className={`absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 text-white rounded-full border-2 flex items-center justify-center text-[11px] font-black shadow ${isDark ? 'border-[#0c0d13]' : 'border-white'}`} title="Verified Business">
                 ✓
               </div>
             </div>
 
-            <h1 className="text-2xl font-black tracking-tight text-white mt-3">{businessName}</h1>
+            <h1 className={`text-2xl font-black tracking-tight mt-4 ${isDark ? 'text-white' : 'text-slate-900'}`}>{businessName}</h1>
             {ownerName && (
-              <p className="text-xs font-semibold text-gray-300 mt-0.5">
-                {ownerName} {designation && <span className="text-emerald-400">• {designation}</span>}
+              <p className={`text-xs font-semibold mt-1 ${isDark ? 'text-gray-300' : 'text-slate-600'}`}>
+                {ownerName} {designation && <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>• {designation}</span>}
               </p>
             )}
-            <p className="text-xs text-gray-400 mt-1.5 max-w-xs leading-relaxed">
+            <p className={`text-xs mt-2 max-w-xs leading-relaxed ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
               {businessTagline}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2.5">
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
               {businessTypeBadge && (
-                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-gray-300">
+                <span className={`text-[10px] font-bold px-3 py-1 rounded-full border ${isDark ? 'bg-white/5 border-white/10 text-gray-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
                   {businessTypeBadge}
                 </span>
               )}
               {businessOpeningHours && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-3 py-1 rounded-full border ${isDark ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>
                   <Clock className="w-3 h-3" /> {businessOpeningHours}
                 </span>
               )}
@@ -614,12 +709,12 @@ export default function DigitalCard() {
           {/* ─────────────────────────────────────────────────────────────
               PRIMARY CONVERSION ZONE: SAVE CONTACT + EXCHANGE INFO + QUICK ACTIONS
           ───────────────────────────────────────────────────────────── */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-5 gap-2">
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-5 gap-3">
               <button
                 type="button"
                 onClick={handleSaveContactToPhone}
-                className="col-span-3 py-3.5 px-3 bg-white hover:bg-gray-100 text-black font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-xl transition-all active:scale-98 cursor-pointer"
+                className={`col-span-3 py-3.5 px-3 font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg transition-all active:scale-98 cursor-pointer ${isDark ? 'bg-white hover:bg-gray-100 text-black' : 'bg-slate-900 hover:bg-slate-800 text-white'}`}
               >
                 <Download className="w-4 h-4 stroke-[2.5]" />
                 <span>Save Contact</span>
@@ -627,20 +722,20 @@ export default function DigitalCard() {
               <button
                 type="button"
                 onClick={() => leadFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                className="col-span-2 py-3.5 px-3 bg-[#171923] hover:bg-[#1f2230] border border-white/15 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 transition-all active:scale-98 cursor-pointer"
+                className={`col-span-2 py-3.5 px-3 border font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 transition-all active:scale-98 cursor-pointer ${isDark ? 'bg-[#171923] hover:bg-[#1f2230] border-white/15 text-white' : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'}`}
               >
-                <UserPlus className="w-4 h-4 text-emerald-400" />
-                <span>Connect</span>
+                <UserPlus className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                <span>Inquiry</span>
               </button>
             </div>
             {vCardSaved && (
-              <div className="p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-[11px] text-center text-emerald-300 font-bold leading-relaxed">
+              <div className={`p-3 rounded-2xl border text-[11px] text-center font-bold leading-relaxed ${isDark ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
                 ✓ Contact file (.vcf) downloaded — Phone, Mini Website, Instagram, YouTube &amp; Maps links include ho gaye hain! Notification / Downloads se tap karke Contacts me Save karein.
               </div>
             )}
 
             {quickActions.length > 0 && (
-              <div className={`grid gap-2 pt-1 ${quickActions.length === 4 ? 'grid-cols-4' : quickActions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+              <div className={`grid gap-2.5 pt-1 ${quickActions.length === 4 ? 'grid-cols-4' : quickActions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 {quickActions.map((act) => (
                   <a
                     key={act.key}
@@ -653,10 +748,10 @@ export default function DigitalCard() {
                         window.AndroidBridge.openInExternalBrowser(act.href);
                       }
                     }}
-                    className={`flex flex-col items-center justify-center py-2.5 px-2 bg-[#14161f] border rounded-2xl transition-all active:scale-95 ${act.tone}`}
+                    className={`flex flex-col items-center justify-center py-3 px-2 border rounded-2xl transition-all active:scale-95 ${act.tone}`}
                   >
-                    <div className="mb-1">{act.icon}</div>
-                    <span className="text-[10px] font-bold text-gray-200 text-center leading-tight">{act.label}</span>
+                    <div className="mb-1.5">{act.icon}</div>
+                    <span className="text-[10px] font-bold text-center leading-tight">{act.label}</span>
                   </a>
                 ))}
               </div>
@@ -664,7 +759,7 @@ export default function DigitalCard() {
           </div>
 
           {/* Mini Website Section Navigation Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-[11px] font-bold">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-[11px] font-bold">
             {[
               { id: 'all', label: '✨ Full Mini Site' },
               { id: 'media', label: '📸 IG & YouTube' },
@@ -675,10 +770,12 @@ export default function DigitalCard() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveMiniSection(tab.id)}
-                className={`px-3 py-1.5 rounded-full whitespace-nowrap transition-all border cursor-pointer ${
+                className={`px-3.5 py-2 rounded-full whitespace-nowrap transition-all border cursor-pointer ${
                   activeMiniSection === tab.id
-                    ? 'bg-emerald-500 text-black border-emerald-400 shadow'
-                    : 'bg-[#14161f] text-gray-300 border-white/10 hover:border-white/25'
+                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                    : isDark
+                      ? 'bg-[#14161f] text-gray-300 border-white/10 hover:border-white/25'
+                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70'
                 }`}
               >
                 {tab.label}
@@ -690,39 +787,39 @@ export default function DigitalCard() {
             🛍️ WHAT WE SELL / FEATURED PRODUCTS & WHATSAPP CATALOG
         ───────────────────────────────────────────────────────────── */}
         {(activeMiniSection === 'all' || activeMiniSection === 'catalog') && (products && products.length > 0 ? (
-          <div className="space-y-3 pt-1">
+          <div className="space-y-3.5 pt-1">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+              <span className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`}>
                 <ShoppingBag className="w-3.5 h-3.5" /> What We Sell / Services
               </span>
-              <span className="text-[10px] text-gray-400">{products.length} Products</span>
+              <span className={`text-[10px] font-semibold ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>{products.length} Products</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5">
+            <div className="grid grid-cols-1 gap-3.5">
               {products.map((item, idx) => (
                 <div 
                   key={idx}
-                  className="p-3 bg-gradient-to-r from-[#12121a] to-[#171722] border border-gray-800/80 hover:border-amber-500/40 rounded-2xl flex items-center justify-between gap-3 shadow-md group transition-all"
+                  className={`p-4 border rounded-2xl flex items-center justify-between gap-3.5 group transition-all ${isDark ? 'bg-gradient-to-r from-[#12121a] to-[#171722] border-gray-800/80 hover:border-amber-500/40 shadow-md' : 'bg-slate-50/90 border-slate-200 hover:border-emerald-300 shadow-sm'}`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-black/60 border border-gray-800 overflow-hidden flex items-center justify-center shrink-0">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className={`w-13 h-13 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${isDark ? 'bg-black/60 border-gray-800' : 'bg-white border-slate-200'}`}>
                       {item.image ? (
                         <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
                       ) : (
-                        <Tag className="w-5 h-5 text-amber-400" />
+                        <Tag className={`w-5 h-5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white group-hover:text-amber-300 transition-colors truncate">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className={`text-xs font-bold transition-colors truncate ${isDark ? 'text-white group-hover:text-amber-300' : 'text-slate-900 group-hover:text-emerald-700'}`}>
                         {item.name || item.title}
                       </div>
                       {item.description && (
-                        <p className="text-[10px] text-gray-400 line-clamp-1 mt-0.5">
+                        <p className={`text-[11px] line-clamp-1 ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
                           {item.description}
                         </p>
                       )}
                       {item.price && (
-                        <span className="inline-block text-[11px] font-black text-emerald-400 mt-0.5">
+                        <span className={`inline-block text-xs font-black ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
                           {item.price}
                         </span>
                       )}
@@ -735,7 +832,7 @@ export default function DigitalCard() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={(e) => openExternalLink(`https://wa.me/${formatWaDigits(businessPhone)}?text=${encodeURIComponent(`Hi ${businessName}! I am interested in "${item.name || item.title}" (${item.price || ''}) from your digital card.`)}`, e)}
-                      className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-500/30 rounded-xl text-[10px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95"
+                      className={`px-3.5 py-2 border rounded-xl text-[10px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95 ${isDark ? 'bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border-emerald-500/30' : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-sm'}`}
                     >
                       <span>Inquire 💬</span>
                     </a>
@@ -754,9 +851,9 @@ export default function DigitalCard() {
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => openExternalLink(catalogUrl, e)}
-                  className="w-full py-2.5 px-3 bg-[#122e1b]/80 hover:bg-[#163821] border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
+                  className={`w-full py-3 px-4 border rounded-2xl text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all ${isDark ? 'bg-[#122e1b]/80 hover:bg-[#163821] border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'}`}
                 >
-                  <ShoppingBag className="w-4 h-4 text-emerald-400" />
+                  <ShoppingBag className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
                   <span>{cardLinks?.hasWaCatalog ? 'Open Full Catalog on WhatsApp ↗' : 'Ask Full Price List on WhatsApp ↗'}</span>
                 </a>
               );
@@ -773,22 +870,22 @@ export default function DigitalCard() {
                 target="_blank"
                 rel="noreferrer"
                 onClick={(e) => openExternalLink(waCatalogFallbackUrl, e)}
-                className="w-full p-3.5 bg-gradient-to-r from-emerald-950/40 to-[#122e1b] hover:from-emerald-950/70 hover:to-[#163821] border border-emerald-500/40 rounded-2xl flex items-center justify-between group transition-all shadow-md"
+                className={`w-full p-4 border rounded-2xl flex items-center justify-between group transition-all ${isDark ? 'bg-gradient-to-r from-emerald-950/40 to-[#122e1b] hover:from-emerald-950/70 hover:to-[#163821] border-emerald-500/40 shadow-md' : 'bg-emerald-50 hover:bg-emerald-100/80 border-emerald-200 shadow-sm'}`}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                <div className="flex items-center gap-3.5">
+                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${isDark ? 'bg-emerald-500/20 text-emerald-400' : 'bg-emerald-600 text-white'}`}>
                     <ShoppingBag className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="text-xs font-bold text-white group-hover:text-emerald-300">
+                    <div className={`text-xs font-bold ${isDark ? 'text-white group-hover:text-emerald-300' : 'text-slate-900'}`}>
                       {cardLinks?.hasWaCatalog ? 'Browse WhatsApp Business Catalog' : 'Get Catalog & Price List on WhatsApp'}
                     </div>
-                    <span className="text-[10px] text-gray-400">
+                    <span className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>
                       {cardLinks?.hasWaCatalog ? 'View all items & pricing directly on WhatsApp' : 'Chat directly on WhatsApp for products & pricing'}
                     </span>
                   </div>
                 </div>
-                <ExternalLink className="w-4 h-4 text-emerald-400" />
+                <ExternalLink className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               </a>
             </div>
           );
@@ -798,11 +895,11 @@ export default function DigitalCard() {
             🎥 SCROLLABLE INSTAGRAM REELS & YOUTUBE VIDEOS SHOWCASE
         ───────────────────────────────────────────────────────────── */}
         {(activeMiniSection === 'all' || activeMiniSection === 'media') && (
-          <div className="space-y-4 pt-1">
+          <div className="space-y-6 pt-1">
             {(recentMedia && recentMedia.length > 0) || cardLinks?.instagram ? (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold text-pink-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${isDark ? 'text-pink-400' : 'text-pink-600'}`}>
                     <InstagramIcon className="w-3.5 h-3.5" /> Latest Instagram Posts &amp; Reels
                   </span>
                   {cardLinks?.instagram && (
@@ -811,7 +908,7 @@ export default function DigitalCard() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={(e) => openExternalLink(cardLinks.instagram, e)}
-                      className="text-[10px] text-pink-400 hover:underline font-bold"
+                      className={`text-[10px] hover:underline font-bold ${isDark ? 'text-pink-400' : 'text-pink-600'}`}
                     >
                       Open IG ↗
                     </a>
@@ -819,7 +916,7 @@ export default function DigitalCard() {
                 </div>
 
                 {recentMedia && recentMedia.length > 0 ? (
-                  <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-2">
+                  <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 px-0.5">
                     {recentMedia.slice(0, 8).map((post, idx) => (
                       <a
                         key={post.id || idx}
@@ -827,9 +924,9 @@ export default function DigitalCard() {
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => openExternalLink(post.permalink || cardLinks?.instagram, e)}
-                        className="w-36 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-pink-500/60 group shadow-md flex flex-col"
+                        className={`w-44 shrink-0 snap-start rounded-2xl overflow-hidden border group flex flex-col transition-all ${isDark ? 'bg-[#12121a] border-gray-800 hover:border-pink-500/60 shadow-md' : 'bg-white border-slate-200 hover:border-pink-300 shadow-sm'}`}
                       >
-                        <div className="relative h-40 w-full bg-gray-900 overflow-hidden">
+                        <div className={`relative h-44 w-full overflow-hidden ${isDark ? 'bg-gray-900' : 'bg-slate-100'}`}>
                           {post.mediaUrl && !failedMediaIds[post.id || idx] ? (
                             <img
                               src={post.mediaUrl}
@@ -838,18 +935,18 @@ export default function DigitalCard() {
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
                           ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-pink-950/60 to-purple-950/60 text-pink-300 text-xs font-bold gap-1 p-2 text-center">
+                            <div className={`w-full h-full flex flex-col items-center justify-center text-xs font-bold gap-1.5 p-3 text-center ${isDark ? 'bg-gradient-to-br from-pink-950/60 to-purple-950/60 text-pink-300' : 'bg-gradient-to-br from-pink-50 to-purple-50 text-pink-600'}`}>
                               <InstagramIcon className="w-6 h-6" />
                               <span>View on IG</span>
                             </div>
                           )}
                           {post.mediaType === 'video' && (
-                            <div className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/75 flex items-center justify-center text-white">
-                              <Play className="w-3 h-3 fill-white text-white ml-0.5" />
+                            <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/75 flex items-center justify-center text-white shadow">
+                              <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
                             </div>
                           )}
                         </div>
-                        <div className="p-2 text-[10px] text-gray-300 line-clamp-2 leading-snug">
+                        <div className={`p-3 text-[11px] line-clamp-2 leading-snug ${isDark ? 'text-gray-300' : 'text-slate-700'}`}>
                           {post.caption || 'View post on Instagram ↗'}
                         </div>
                       </a>
@@ -861,19 +958,19 @@ export default function DigitalCard() {
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => openExternalLink(cardLinks?.instagram, e)}
-                    className="p-3 bg-gradient-to-r from-pink-950/30 to-purple-950/30 border border-pink-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-pink-400"
+                    className={`p-4 border rounded-2xl flex items-center justify-between text-xs ${isDark ? 'bg-gradient-to-r from-pink-950/30 to-purple-950/30 border-pink-500/30 hover:border-pink-400 text-pink-200' : 'bg-pink-50 border-pink-200 hover:border-pink-300 text-pink-800'}`}
                   >
-                    <span className="text-pink-200 font-bold">📸 View Latest Reels &amp; Updates on Instagram</span>
-                    <ExternalLink className="w-4 h-4 text-pink-400" />
+                    <span className="font-bold">📸 View Latest Reels &amp; Updates on Instagram</span>
+                    <ExternalLink className={`w-4 h-4 ${isDark ? 'text-pink-400' : 'text-pink-600'}`} />
                   </a>
                 )}
               </div>
             ) : null}
 
             {(recentYoutubeVideos && recentYoutubeVideos.length > 0) || cardLinks?.youtube ? (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${isDark ? 'text-red-400' : 'text-red-600'}`}>
                     <YoutubeIcon className="w-3.5 h-3.5" /> Latest YouTube Videos
                   </span>
                   {cardLinks?.youtube && (
@@ -882,7 +979,7 @@ export default function DigitalCard() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={(e) => openExternalLink(cardLinks.youtube, e)}
-                      className="text-[10px] text-red-400 hover:underline font-bold"
+                      className={`text-[10px] hover:underline font-bold ${isDark ? 'text-red-400' : 'text-red-600'}`}
                     >
                       Channel ↗
                     </a>
@@ -890,27 +987,27 @@ export default function DigitalCard() {
                 </div>
 
                 {recentYoutubeVideos && recentYoutubeVideos.length > 0 ? (
-                  <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory pb-2">
+                  <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 px-0.5">
                     {recentYoutubeVideos.slice(0, 8).map((vid, idx) => (
                       <button
                         key={vid.id || idx}
                         type="button"
                         onClick={() => setActiveYtVideo(vid)}
-                        className="w-52 shrink-0 snap-start rounded-2xl overflow-hidden bg-[#12121a] border border-gray-800 hover:border-red-500/60 group shadow-md flex flex-col text-left cursor-pointer"
+                        className={`w-56 shrink-0 snap-start rounded-2xl overflow-hidden border group flex flex-col text-left cursor-pointer transition-all ${isDark ? 'bg-[#12121a] border-gray-800 hover:border-red-500/60 shadow-md' : 'bg-white border-slate-200 hover:border-red-300 shadow-sm'}`}
                       >
-                        <div className="relative h-28 w-full bg-gray-900 overflow-hidden">
+                        <div className={`relative h-32 w-full overflow-hidden ${isDark ? 'bg-gray-900' : 'bg-slate-100'}`}>
                           <img
                             src={vid.thumbnailUrl}
                             alt={vid.title || 'YouTube Video'}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                            <div className="w-9 h-9 rounded-full bg-red-600/95 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
+                            <div className="w-10 h-10 rounded-full bg-red-600/95 flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform">
                               <Play className="w-4 h-4 fill-white text-white ml-0.5" />
                             </div>
                           </div>
                         </div>
-                        <div className="p-2 text-[10px] font-bold text-gray-200 line-clamp-2 leading-snug">
+                        <div className={`p-3 text-[11px] font-bold line-clamp-2 leading-snug ${isDark ? 'text-gray-200' : 'text-slate-800'}`}>
                           {vid.title || 'Watch Video'}
                         </div>
                       </button>
@@ -922,10 +1019,10 @@ export default function DigitalCard() {
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => openExternalLink(cardLinks?.youtube, e)}
-                    className="p-3 bg-gradient-to-r from-red-950/30 to-gray-900 border border-red-500/30 rounded-2xl flex items-center justify-between text-xs hover:border-red-400"
+                    className={`p-4 border rounded-2xl flex items-center justify-between text-xs ${isDark ? 'bg-gradient-to-r from-red-950/30 to-gray-900 border-red-500/30 hover:border-red-400 text-red-200' : 'bg-red-50 border-red-200 hover:border-red-300 text-red-800'}`}
                   >
-                    <span className="text-red-200 font-bold">▶️ Watch Our Latest Videos on YouTube</span>
-                    <ExternalLink className="w-4 h-4 text-red-400" />
+                    <span className="font-bold">▶️ Watch Our Latest Videos on YouTube</span>
+                    <ExternalLink className={`w-4 h-4 ${isDark ? 'text-red-400' : 'text-red-600'}`} />
                   </a>
                 )}
               </div>
@@ -937,17 +1034,17 @@ export default function DigitalCard() {
             📍 SHOP LOCATION, MAP & GOOGLE BUSINESS PROFILE
         ───────────────────────────────────────────────────────────── */}
         {(activeMiniSection === 'all' || activeMiniSection === 'location') && (businessAddress || businessOpeningHours || businessMapsUrl || cardLinks?.googleReview) && (
-          <div className="p-4 bg-gradient-to-r from-blue-950/30 to-purple-950/20 border border-blue-500/30 rounded-2xl space-y-2.5 shadow-md">
+          <div className={`p-5 border rounded-3xl space-y-3.5 ${isDark ? 'bg-gradient-to-r from-blue-950/30 to-purple-950/20 border-blue-500/30 shadow-md' : 'bg-blue-50/70 border-blue-200 shadow-sm'}`}>
             {businessAddress && (
-              <div className="flex items-start gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
+              <div className="flex items-start gap-3">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${isDark ? 'bg-blue-500/20 text-blue-400' : 'bg-blue-600 text-white'}`}>
                   <MapPin className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 block">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider block ${isDark ? 'text-blue-400' : 'text-blue-700'}`}>
                     Shop / Office Location
                   </span>
-                  <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
+                  <p className={`text-xs font-medium leading-relaxed mt-1 ${isDark ? 'text-gray-200' : 'text-slate-700'}`}>
                     {businessAddress}
                   </p>
                 </div>
@@ -955,22 +1052,22 @@ export default function DigitalCard() {
             )}
 
             {businessOpeningHours && (
-              <div className="flex items-start gap-2.5 pt-1 border-t border-blue-500/15">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+              <div className={`flex items-start gap-3 pt-2 border-t ${isDark ? 'border-blue-500/15' : 'border-blue-200/80'}`}>
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${isDark ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-600 text-white'}`}>
                   <Clock className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider block ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                     Opening Hours / Timings
                   </span>
-                  <p className="text-xs text-gray-200 font-medium leading-relaxed mt-0.5">
+                  <p className={`text-xs font-medium leading-relaxed mt-1 ${isDark ? 'text-gray-200' : 'text-slate-700'}`}>
                     {businessOpeningHours}
                   </p>
                 </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2 pt-1">
+            <div className="grid grid-cols-1 gap-2.5 pt-1">
               {businessMapsUrl && (
                 <a
                   href={businessMapsUrl}
@@ -980,7 +1077,7 @@ export default function DigitalCard() {
                     handleLinkClick({ title: 'Google Maps Directions', url: businessMapsUrl });
                     openExternalLink(businessMapsUrl, e);
                   }}
-                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
                 >
                   <Navigation className="w-3.5 h-3.5" />
                   <span>📍 Reach Shop (Google Maps Directions) ↗</span>
@@ -991,7 +1088,7 @@ export default function DigitalCard() {
                 <button
                   type="button"
                   onClick={() => reviewShieldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                  className="w-full py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all"
+                  className={`w-full py-2.5 border font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${isDark ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300' : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800'}`}
                 >
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                   <span>⭐ Rate Us &amp; Leave Google Review ↓</span>
@@ -1002,14 +1099,14 @@ export default function DigitalCard() {
                 <button
                   type="button"
                   onClick={() => setShowEmbeddedMap((prev) => !prev)}
-                  className="w-full py-1.5 bg-black/50 border border-gray-800 text-gray-300 hover:text-white text-[11px] font-bold rounded-xl"
+                  className={`w-full py-2 border text-[11px] font-bold rounded-2xl cursor-pointer ${isDark ? 'bg-black/50 border-gray-800 text-gray-300 hover:text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
                 >
                   {showEmbeddedMap ? '▲ Hide Shop Map' : '🗺️ Show Interactive Shop Map Here'}
                 </button>
               )}
 
               {showEmbeddedMap && businessAddress && (
-                <div className="rounded-xl overflow-hidden border border-blue-500/30 h-44 bg-black">
+                <div className="rounded-2xl overflow-hidden border border-blue-500/30 h-44 bg-black">
                   <iframe
                     title="Shop Location Map"
                     src={`https://maps.google.com/maps?q=${encodeURIComponent(businessAddress)}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
@@ -1026,11 +1123,11 @@ export default function DigitalCard() {
             CUSTOM LINKS (WEBSITE, CATALOG, MENUS)
         ───────────────────────────────────────────────────────────── */}
         {visibleCustomLinks && visibleCustomLinks.length > 0 && (
-          <div className="space-y-2.5">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block text-center">
+          <div className="space-y-3">
+            <span className={`text-[10px] font-bold uppercase tracking-wider block text-center ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
               Important Links
             </span>
-            <div className="space-y-2">
+            <div className="space-y-3">
               {visibleCustomLinks.map((link, idx) => (
                 <a
                   key={link.id || idx}
@@ -1038,24 +1135,24 @@ export default function DigitalCard() {
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => handleLinkClick(link, e)}
-                  className="w-full p-3.5 bg-gradient-to-r from-gray-900/90 to-[#15151c] hover:from-purple-950/40 hover:to-blue-950/40 border border-gray-800 hover:border-purple-500/50 rounded-2xl flex items-center justify-between group transition-all duration-200 active:scale-98 shadow-md"
+                  className={`w-full p-4 border rounded-2xl flex items-center justify-between group transition-all duration-200 active:scale-98 ${isDark ? 'bg-gradient-to-r from-gray-900/90 to-[#15151c] hover:from-purple-950/40 hover:to-blue-950/40 border-gray-800 hover:border-purple-500/50 shadow-md' : 'bg-slate-50 hover:bg-white border-slate-200 hover:border-emerald-300 shadow-sm'}`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-black/60 border border-gray-800 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                    <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform ${isDark ? 'bg-black/60 border-gray-800' : 'bg-white border-slate-200'}`}>
                       {renderLinkIcon(link.icon)}
                     </div>
                     <div className="text-left min-w-0">
-                      <div className="text-xs font-bold text-white group-hover:text-purple-300 transition-colors truncate">
+                      <div className={`text-xs font-bold transition-colors truncate ${isDark ? 'text-white group-hover:text-purple-300' : 'text-slate-900 group-hover:text-emerald-700'}`}>
                         {link.title}
                       </div>
                       {link.category && (
-                        <span className="text-[10px] text-gray-400 block truncate">
+                        <span className={`text-[10px] block truncate ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
                           {link.category}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="w-7 h-7 rounded-lg bg-gray-800/80 group-hover:bg-purple-600 group-hover:text-white flex items-center justify-center text-gray-400 transition-all shrink-0">
+                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all shrink-0 ${isDark ? 'bg-gray-800/80 group-hover:bg-purple-600 group-hover:text-white text-gray-400' : 'bg-white border border-slate-200 group-hover:bg-emerald-600 group-hover:text-white text-slate-500'}`}>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </div>
                 </a>
@@ -1067,17 +1164,17 @@ export default function DigitalCard() {
         {/* ─────────────────────────────────────────────────────────────
             ⭐ SMART GOOGLE REVIEW SHIELD (1-3 STARS VS 4-5 STARS)
         ───────────────────────────────────────────────────────────── */}
-        <div ref={reviewShieldRef} className="bg-black/60 border border-amber-500/30 rounded-3xl p-4.5 space-y-3 relative shadow-lg">
-          <div className="text-center space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 bg-amber-950/60 px-2.5 py-0.5 rounded-full border border-amber-500/30">
+        <div ref={reviewShieldRef} className={`border rounded-3xl p-5 space-y-3.5 relative ${isDark ? 'bg-black/60 border-amber-500/30 shadow-lg' : 'bg-amber-50/60 border-amber-200 shadow-sm'}`}>
+          <div className="text-center space-y-1.5">
+            <span className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full border inline-block ${isDark ? 'text-amber-400 bg-amber-950/60 border-amber-500/30' : 'text-amber-800 bg-amber-100 border-amber-300'}`}>
               Smart Review Shield 🛡️
             </span>
-            <h2 className="text-sm font-extrabold text-white">How was your experience today?</h2>
-            <p className="text-[11px] text-gray-400">Tap stars below to rate our service:</p>
+            <h2 className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>How was your experience today?</h2>
+            <p className={`text-[11px] ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>Tap stars below to rate our service:</p>
           </div>
 
           {/* Interactive Glowing Star Buttons */}
-          <div className="flex justify-center items-center gap-2 pt-1 pb-1">
+          <div className="flex justify-center items-center gap-2.5 pt-1 pb-1">
             {[1, 2, 3, 4, 5].map((star) => {
               const isFilled = (hoverRating || selectedRating) >= star;
               return (
@@ -1088,7 +1185,7 @@ export default function DigitalCard() {
                   onMouseLeave={() => setHoverRating(0)}
                   onClick={() => handleSelectRating(star)}
                   className={`text-3xl transition-transform active:scale-90 hover:scale-110 cursor-pointer ${
-                    isFilled ? 'text-amber-400 drop-shadow-[0_0_10px_rgba(245,158,11,0.6)]' : 'text-gray-700 hover:text-gray-500'
+                    isFilled ? 'text-amber-400 drop-shadow-[0_0_10px_rgba(245,158,11,0.5)]' : isDark ? 'text-gray-700 hover:text-gray-500' : 'text-slate-300 hover:text-amber-300'
                   }`}
                   aria-label={`Rate ${star} Stars`}
                 >
@@ -1100,15 +1197,15 @@ export default function DigitalCard() {
 
           {/* COMPLETED / COLLAPSED REVIEW STATE */}
           {reviewCompleted && (
-            <div className="space-y-2.5 pt-2 border-t border-gray-800 animate-fade-in">
-              <div className="p-3.5 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-emerald-300 text-center text-xs font-bold space-y-1.5">
+            <div className={`space-y-2.5 pt-3 border-t animate-fade-in ${isDark ? 'border-gray-800' : 'border-amber-200'}`}>
+              <div className={`p-4 border rounded-2xl text-center text-xs font-bold space-y-1.5 ${isDark ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
                 <div>{copiedMsg || '✓ Thank you for your valuable feedback!'}</div>
                 {cardLinks?.googleReview && feedbackMode === 'positive' && !cardLinks.googleReview.endsWith('-review') && (
                   <a
                     href={cardLinks.googleReview}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-block text-[11px] text-amber-400 hover:underline font-bold"
+                    className={`inline-block text-[11px] hover:underline font-bold ${isDark ? 'text-amber-400' : 'text-amber-700'}`}
                   >
                     Google Review Page dubara kholein (Paste here) ↗
                   </a>
@@ -1122,7 +1219,7 @@ export default function DigitalCard() {
                   setFeedbackMode(null);
                   setCopiedMsg('');
                 }}
-                className="w-full text-[11px] text-gray-400 hover:text-white underline cursor-pointer"
+                className={`w-full text-[11px] underline cursor-pointer ${isDark ? 'text-gray-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'}`}
               >
                 Rating change karein / dubara review dekhein
               </button>
@@ -1131,27 +1228,27 @@ export default function DigitalCard() {
 
           {/* NEGATIVE FEEDBACK GATING (1-3 STARS) -> PRIVATE COMPLAINT */}
           {feedbackMode === 'negative' && !reviewCompleted && (
-            <div className="space-y-3 pt-2 border-t border-gray-800 animate-fade-in">
-              <div className="flex items-center gap-2 p-2.5 bg-rose-950/40 border border-rose-500/30 rounded-2xl text-rose-300 text-xs">
-                <ShieldAlert className="w-5 h-5 shrink-0 text-rose-400" />
+            <div className={`space-y-3 pt-3 border-t animate-fade-in ${isDark ? 'border-gray-800' : 'border-amber-200'}`}>
+              <div className={`flex items-center gap-2 p-3 border rounded-2xl text-xs ${isDark ? 'bg-rose-950/40 border-rose-500/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>
+                <ShieldAlert className={`w-5 h-5 shrink-0 ${isDark ? 'text-rose-400' : 'text-rose-600'}`} />
                 <p className="leading-tight">
                   We are deeply sorry for your experience. Please share your complaint privately with the management:
                 </p>
               </div>
 
               {complaintSubmitted ? (
-                <div className="p-4 bg-emerald-950/60 border border-emerald-500/40 rounded-2xl text-emerald-300 text-center text-xs font-bold space-y-1">
+                <div className={`p-4 border rounded-2xl text-center text-xs font-bold space-y-1 ${isDark ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
                   <div>✓ Complaint Received Privately!</div>
-                  <p className="text-[10px] text-gray-400 font-normal">Our manager will personally contact you to resolve this.</p>
+                  <p className={`text-[10px] font-normal ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>Our manager will personally contact you to resolve this.</p>
                 </div>
               ) : (
-                <form onSubmit={handleComplaintSubmit} className="space-y-2 text-xs">
+                <form onSubmit={handleComplaintSubmit} className="space-y-2.5 text-xs">
                   <input
                     type="text"
                     placeholder="Your Name (Optional)"
                     value={complaintData.name}
                     onChange={(e) => setComplaintData({ ...complaintData, name: e.target.value })}
-                    className="w-full bg-black/80 border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-500 focus:outline-none focus:border-rose-500"
+                    className={`w-full border rounded-xl p-3 focus:outline-none focus:border-rose-500 ${isDark ? 'bg-black/80 border-gray-800 text-white placeholder-gray-500' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                   />
                   <input
                     type="tel"
@@ -1159,7 +1256,7 @@ export default function DigitalCard() {
                     placeholder="WhatsApp Number *"
                     value={complaintData.phoneNumber}
                     onChange={(e) => setComplaintData({ ...complaintData, phoneNumber: e.target.value })}
-                    className="w-full bg-black/80 border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-500 focus:outline-none focus:border-rose-500"
+                    className={`w-full border rounded-xl p-3 focus:outline-none focus:border-rose-500 ${isDark ? 'bg-black/80 border-gray-800 text-white placeholder-gray-500' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                   />
                   <textarea
                     required
@@ -1167,12 +1264,12 @@ export default function DigitalCard() {
                     placeholder="What went wrong? Tell us what happened..."
                     value={complaintData.complaint}
                     onChange={(e) => setComplaintData({ ...complaintData, complaint: e.target.value })}
-                    className="w-full bg-black/80 border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-500 focus:outline-none focus:border-rose-500"
+                    className={`w-full border rounded-xl p-3 focus:outline-none focus:border-rose-500 ${isDark ? 'bg-black/80 border-gray-800 text-white placeholder-gray-500' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                   />
                   <button
                     type="submit"
                     disabled={complaintLoading}
-                    className="w-full py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-lg transition-all active:scale-98 disabled:opacity-50"
+                    className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-lg transition-all active:scale-98 disabled:opacity-50"
                   >
                     {complaintLoading ? 'Sending Complaint...' : 'Send Direct to Management 🛡️'}
                   </button>
@@ -1183,30 +1280,30 @@ export default function DigitalCard() {
 
           {/* POSITIVE FEEDBACK (4-5 STARS) -> 1-TAP AI REVIEW BOOSTER */}
           {feedbackMode === 'positive' && !reviewCompleted && (
-            <div className="space-y-3 pt-2 border-t border-gray-800 animate-fade-in">
+            <div className={`space-y-3 pt-3 border-t animate-fade-in ${isDark ? 'border-gray-800' : 'border-amber-200'}`}>
               <div className="text-center">
-                <span className="text-xs font-bold text-emerald-400">
+                <span className={`text-xs font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                   🎉 Thank you! Choose a 1-tap review to post on Google:
                 </span>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {aiReviewTemplates.map((template, idx) => {
                   const formattedText = template.text.replace(/\[Business\]/g, businessName);
                   return (
                     <div
                       key={idx}
-                      className="p-3 bg-[#13131c] border border-gray-800 hover:border-amber-500/50 rounded-2xl space-y-2 text-xs transition-all shadow-sm"
+                      className={`p-3.5 border rounded-2xl space-y-2.5 text-xs transition-all ${isDark ? 'bg-[#13131c] border-gray-800 hover:border-amber-500/50 shadow-sm' : 'bg-white border-amber-200 hover:border-amber-400 shadow-sm'}`}
                     >
-                      <p className="text-gray-300 italic text-[11px] leading-relaxed">
+                      <p className={`italic text-[11px] leading-relaxed ${isDark ? 'text-gray-300' : 'text-slate-700'}`}>
                         "{formattedText}"
                       </p>
                       <button
                         type="button"
                         onClick={() => handleCopyAndRedirect(formattedText)}
-                        className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs rounded-lg flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98 cursor-pointer"
+                        className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-98 cursor-pointer"
                       >
-                        <span>📋 1-Tap Copy & Post on Google 🚀</span>
+                        <span>📋 1-Tap Copy &amp; Post on Google 🚀</span>
                       </button>
                     </div>
                   );
@@ -1218,14 +1315,14 @@ export default function DigitalCard() {
                   href={cardLinks.googleReview}
                   target="_blank"
                   rel="noreferrer"
-                  className="block text-center text-[11px] text-amber-400 hover:underline font-bold pt-1"
+                  className={`block text-center text-[11px] hover:underline font-bold pt-1 ${isDark ? 'text-amber-400' : 'text-amber-700'}`}
                 >
                   Or write your own custom review on Google Maps ↗
                 </a>
               )}
 
               {copiedMsg && (
-                <div className="p-2 bg-emerald-950/90 border border-emerald-500 text-emerald-300 rounded-xl text-center text-xs font-bold animate-bounce">
+                <div className="p-2.5 bg-emerald-950/90 border border-emerald-500 text-emerald-300 rounded-xl text-center text-xs font-bold">
                   {copiedMsg}
                 </div>
               )}
@@ -1236,17 +1333,17 @@ export default function DigitalCard() {
         {/* ─────────────────────────────────────────────────────────────
             SOCIAL CONNECT & INSTANT PAYMENT ACTIONS
         ───────────────────────────────────────────────────────────── */}
-        <div className="space-y-2.5">
-          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block text-center">
-            Quick Connect & Payments
+        <div className="space-y-3">
+          <span className={`text-[10px] font-bold uppercase tracking-wider block text-center ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>
+            Quick Connect &amp; Payments
           </span>
           
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-bold">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-bold">
             {cardLinks?.upiId && (
               <a
                 href={`upi://pay?pa=${cardLinks.upiId}&pn=${encodeURIComponent(businessName)}&cu=INR`}
                 onClick={() => handleLinkClick({ title: 'UPI Payment', url: cardLinks.upiId })}
-                className="col-span-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 hover:opacity-95 transition-all active:scale-98"
+                className="col-span-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-2xl flex items-center justify-center gap-2 shadow-lg hover:opacity-95 transition-all active:scale-98"
               >
                 <span>💸 Pay Directly via UPI ({cardLinks.upiId})</span>
               </a>
@@ -1261,7 +1358,7 @@ export default function DigitalCard() {
                   handleLinkClick({ title: 'Instagram Profile', url: cardLinks.instagram });
                   openExternalLink(cardLinks.instagram, e);
                 }}
-                className="py-2.5 px-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:opacity-90 transition-all active:scale-98"
+                className="py-3 px-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white rounded-2xl flex items-center justify-center gap-1.5 shadow-md hover:opacity-90 transition-all active:scale-98"
               >
                 <InstagramIcon className="w-4 h-4" />
                 <span>Follow on Instagram</span>
@@ -1277,7 +1374,7 @@ export default function DigitalCard() {
                   handleLinkClick({ title: 'YouTube Channel', url: cardLinks.youtube });
                   openExternalLink(cardLinks.youtube, e);
                 }}
-                className="py-2.5 px-3 bg-red-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:bg-red-500 transition-all active:scale-98"
+                className="py-3 px-3 bg-red-600 text-white rounded-2xl flex items-center justify-center gap-1.5 shadow-md hover:bg-red-500 transition-all active:scale-98"
               >
                 <YoutubeIcon className="w-4 h-4" />
                 <span>Watch on YouTube</span>
@@ -1293,7 +1390,7 @@ export default function DigitalCard() {
                   handleLinkClick({ title: 'Facebook Page', url: cardLinks.facebook });
                   openExternalLink(cardLinks.facebook, e);
                 }}
-                className="py-2.5 px-3 bg-blue-600 text-white rounded-xl flex items-center justify-center gap-1.5 shadow-md hover:bg-blue-500 transition-all active:scale-98"
+                className="py-3 px-3 bg-blue-600 text-white rounded-2xl flex items-center justify-center gap-1.5 shadow-md hover:bg-blue-500 transition-all active:scale-98"
               >
                 <FacebookIcon className="w-4 h-4" />
                 <span>Connect on Facebook</span>
@@ -1309,7 +1406,7 @@ export default function DigitalCard() {
                   handleLinkClick({ title: 'Official Website', url: cardLinks.website });
                   openExternalLink(cardLinks.website, e);
                 }}
-                className="py-2.5 px-3 bg-gray-900 border border-gray-700 text-gray-200 rounded-xl flex items-center justify-center gap-1.5 hover:text-white transition-all active:scale-98"
+                className={`py-3 px-3 border rounded-2xl flex items-center justify-center gap-1.5 transition-all active:scale-98 ${isDark ? 'bg-gray-900 border-gray-700 text-gray-200 hover:text-white' : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'}`}
               >
                 <Globe className="w-4 h-4" />
                 <span>Visit Website</span>
@@ -1319,63 +1416,150 @@ export default function DigitalCard() {
         </div>
 
         {/* ─────────────────────────────────────────────────────────────
-            CUSTOMER LEAD CAPTURE FORM (NAME, WHATSAPP NO, CITY)
+            CUSTOMER INQUIRY FORM (NAME, WHATSAPP, CITY, INQUIRY, PHOTO -> CRM + WHATSAPP)
         ───────────────────────────────────────────────────────────── */}
-        <div ref={leadFormRef} className="border-t border-gray-800/80 pt-5 space-y-3">
-          <div className="text-center">
-            <h3 className="text-sm font-bold text-white">Save My Contact & Get Special Offers</h3>
-            <p className="text-[10px] text-gray-400">Enter your details to receive discount coupons & updates</p>
+        <div ref={leadFormRef} className={`border-t pt-6 space-y-3.5 ${isDark ? 'border-gray-800/80' : 'border-slate-200'}`}>
+          <div className="text-center space-y-1">
+            <h3 className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>Send Inquiry &amp; Save Contact</h3>
+            <p className={`text-[11px] ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>Apna naam, number, requirement aur photo (optional) bhejein — CRM me save hoke WhatsApp par send hoga</p>
           </div>
 
           {submitted ? (
-            <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 p-4 rounded-2xl text-center font-bold text-xs space-y-1">
-              <div>🎉 Details Shared Successfully!</div>
-              <p className="text-[10px] text-gray-400">Thank you for connecting with {businessName}.</p>
+            <div className={`border p-5 rounded-3xl text-center font-bold text-xs space-y-3 ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+              <div className="text-sm font-black">🎉 Inquiry Saved in CRM!</div>
+              <p className={`text-[11px] font-medium ${isDark ? 'text-gray-300' : 'text-slate-600'}`}>
+                Aapki inquiry {businessName} ko bhej di gayi hai aur record save ho gaya hai.
+              </p>
+              {inquiryWaUrl && (
+                <a
+                  href={inquiryWaUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => openExternalLink(inquiryWaUrl, e)}
+                  className="w-full py-3 px-4 bg-[#25D366] hover:bg-[#1ebe5d] text-white font-black text-xs rounded-2xl flex items-center justify-center gap-2 shadow-lg transition-all"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Send Inquiry on WhatsApp 💬</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmitted(false);
+                  setFormData({ name: '', phoneNumber: '', city: '', notes: '' });
+                  setInquiryImageUrl('');
+                  setInquiryImagePreview('');
+                  setInquiryUploadError('');
+                }}
+                className={`text-[11px] underline font-semibold cursor-pointer ${isDark ? 'text-gray-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Submit Another Inquiry
+              </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
+            <form onSubmit={handleSubmit} className={`space-y-3 text-xs p-4 rounded-3xl border ${isDark ? 'bg-[#12141d] border-white/10' : 'bg-slate-50/90 border-slate-200'}`}>
               <div>
-                <label className="block text-[10px] font-bold text-gray-400 mb-1">Your Full Name *</label>
+                <label className={`block text-[10px] font-bold mb-1 ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>Your Full Name *</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Rahul Sharma"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-600 focus:outline-none focus:border-amber-500"
+                  className={`w-full border rounded-xl p-3 focus:outline-none focus:border-emerald-500 ${isDark ? 'bg-black border-gray-800 text-white placeholder-gray-600' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 mb-1">WhatsApp Number *</label>
+                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>WhatsApp Number *</label>
                   <input
                     type="tel"
                     required
                     placeholder="+91 98765 43210"
                     value={formData.phoneNumber}
                     onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
-                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-600 focus:outline-none focus:border-amber-500"
+                    className={`w-full border rounded-xl p-3 focus:outline-none focus:border-emerald-500 ${isDark ? 'bg-black border-gray-800 text-white placeholder-gray-600' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-400 mb-1">City / Location</label>
+                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>City / Location</label>
                   <input
                     type="text"
-                    placeholder="e.g. Mumbai, Surat"
+                    placeholder="e.g. Raipur, Sarangarh"
                     value={formData.city}
                     onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white placeholder-gray-600 focus:outline-none focus:border-amber-500"
+                    className={`w-full border rounded-xl p-3 focus:outline-none focus:border-emerald-500 ${isDark ? 'bg-black border-gray-800 text-white placeholder-gray-600' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
                   />
                 </div>
               </div>
 
+              <div>
+                <label className={`block text-[10px] font-bold mb-1 ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>Inquiry / Product Details</label>
+                <textarea
+                  rows={3}
+                  placeholder="Kis product, quantity, rate ya service ki jankari chahiye?"
+                  value={formData.notes}
+                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                  className={`w-full border rounded-xl p-3 focus:outline-none focus:border-emerald-500 ${isDark ? 'bg-black border-gray-800 text-white placeholder-gray-600' : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'}`}
+                />
+              </div>
+
+              <div>
+                <label className={`block text-[10px] font-bold mb-1.5 ${isDark ? 'text-gray-400' : 'text-slate-600'}`}>Attach Photo / Sample Image (Optional)</label>
+                <div className="flex items-center gap-2.5">
+                  <label className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-dashed cursor-pointer font-bold transition-colors ${isDark ? 'bg-black/60 border-gray-700 text-gray-300 hover:border-emerald-500/60' : 'bg-white border-slate-300 text-slate-700 hover:border-emerald-500'}`}>
+                    <Camera className="w-4 h-4 text-emerald-500" />
+                    <span>{inquiryUploading ? 'Uploading Photo...' : inquiryImageUrl ? 'Change Photo ✓' : 'Upload Photo / Screenshot'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleInquiryImageChange}
+                      disabled={inquiryUploading}
+                    />
+                  </label>
+                  {(inquiryImagePreview || inquiryImageUrl) && (
+                    <div className="relative w-11 h-11 rounded-xl overflow-hidden border border-emerald-500/40 shrink-0">
+                      <img src={inquiryImagePreview || inquiryImageUrl} alt="Inquiry preview" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInquiryImageUrl('');
+                          setInquiryImagePreview('');
+                          setInquiryUploadError('');
+                        }}
+                        className="absolute top-0 right-0 bg-black/75 text-white p-0.5 rounded-bl-lg"
+                        title="Remove photo"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {inquiryUploadError && (
+                  <p className="text-[10px] text-amber-500 mt-1 font-medium">{inquiryUploadError}</p>
+                )}
+              </div>
+
+              {businessPhone && (
+                <label className={`flex items-center gap-2 text-[11px] font-medium cursor-pointer select-none ${isDark ? 'text-gray-300' : 'text-slate-600'}`}>
+                  <input
+                    type="checkbox"
+                    checked={sendToWhatsappAfterSave}
+                    onChange={(e) => setSendToWhatsappAfterSave(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>Save hote hi seedhe WhatsApp par bhi bhejein 💬</span>
+                </label>
+              )}
+
               <button
                 type="submit"
-                disabled={loading}
-                className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-500 text-black font-black text-xs rounded-xl shadow-lg hover:opacity-95 transition-all active:scale-98 disabled:opacity-50"
+                disabled={loading || inquiryUploading}
+                className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs rounded-2xl shadow-lg transition-all active:scale-98 disabled:opacity-50 cursor-pointer"
               >
-                {loading ? 'Submitting Details...' : 'Save My Details & Connect 🚀'}
+                {inquiryUploading ? 'Uploading Photo...' : loading ? 'Saving & Opening WhatsApp...' : 'Send Inquiry & Save to CRM 🚀'}
               </button>
             </form>
           )}
@@ -1384,11 +1568,11 @@ export default function DigitalCard() {
         {/* ─────────────────────────────────────────────────────────────
             SHARE DIGITAL CARD HUB (WHATSAPP SHARE & COPY LINK)
         ───────────────────────────────────────────────────────────── */}
-        <div className="border-t border-gray-800/80 pt-4 flex items-center justify-between gap-2">
+        <div className={`border-t pt-5 flex items-center justify-between gap-3 ${isDark ? 'border-gray-800/80' : 'border-slate-200'}`}>
           <button
             type="button"
             onClick={handleShareOnWhatsApp}
-            className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98"
+            className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 shadow-md transition-all active:scale-98 cursor-pointer"
           >
             <Share2 className="w-4 h-4" />
             <span>Share on WhatsApp</span>
@@ -1396,7 +1580,7 @@ export default function DigitalCard() {
           <button
             type="button"
             onClick={handleCopyCardLink}
-            className="py-2.5 px-3 bg-gray-900 border border-gray-700 text-gray-300 hover:text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1 transition-all active:scale-98"
+            className={`py-3 px-4 border font-bold text-xs rounded-2xl flex items-center justify-center gap-1.5 transition-all active:scale-98 cursor-pointer ${isDark ? 'bg-gray-900 border-gray-700 text-gray-300 hover:text-white' : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'}`}
           >
             <Copy className="w-3.5 h-3.5" />
             <span>{shareCopied ? '✓ Copied!' : 'Copy Link'}</span>
@@ -1409,10 +1593,10 @@ export default function DigitalCard() {
       {/* Inline YouTube Player Modal (Linq Style) */}
       {activeYtVideo && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setActiveYtVideo(null)}>
-          <div className="w-full max-w-md bg-[#11131b] border border-white/15 rounded-3xl overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-              <span className="text-xs font-bold text-white truncate pr-3">{activeYtVideo.title || 'YouTube Video'}</span>
-              <button type="button" onClick={() => setActiveYtVideo(null)} className="text-gray-400 hover:text-white p-1">
+          <div className={`w-full max-w-md border rounded-3xl overflow-hidden shadow-2xl ${isDark ? 'bg-[#11131b] border-white/15' : 'bg-white border-slate-200'}`} onClick={(e) => e.stopPropagation()}>
+            <div className={`flex items-center justify-between px-4 py-3 border-b ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+              <span className={`text-xs font-bold truncate pr-3 ${isDark ? 'text-white' : 'text-slate-900'}`}>{activeYtVideo.title || 'YouTube Video'}</span>
+              <button type="button" onClick={() => setActiveYtVideo(null)} className={`p-1 ${isDark ? 'text-gray-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'}`}>
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1431,7 +1615,7 @@ export default function DigitalCard() {
                 target="_blank"
                 rel="noreferrer"
                 onClick={(e) => openExternalLink(activeYtVideo.url, e)}
-                className="text-xs font-bold text-red-400 hover:underline flex items-center gap-1"
+                className="text-xs font-bold text-red-500 hover:underline flex items-center gap-1"
               >
                 Open in YouTube App <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -1443,22 +1627,22 @@ export default function DigitalCard() {
       {/* Scannable QR Code Modal (Popl / Blinq Style) */}
       {showQrModal && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowQrModal(false)}>
-          <div className="w-full max-w-xs bg-[#11131b] border border-emerald-500/40 rounded-3xl p-5 text-center space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className={`w-full max-w-xs border rounded-3xl p-5 text-center space-y-3 shadow-2xl ${isDark ? 'bg-[#11131b] border-emerald-500/40' : 'bg-white border-slate-200'}`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-300">Scan NFC / Mini Website QR</span>
-              <button type="button" onClick={() => setShowQrModal(false)} className="text-gray-400 hover:text-white p-1">
+              <span className={`text-xs font-bold ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>Scan NFC / Mini Website QR</span>
+              <button type="button" onClick={() => setShowQrModal(false)} className={`p-1 ${isDark ? 'text-gray-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'}`}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="bg-white p-3 rounded-2xl inline-block">
+            <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl inline-block">
               <img
                 src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(window.location.href)}`}
                 alt="Digital Card QR"
                 className="w-44 h-44"
               />
             </div>
-            <p className="text-xs font-bold text-white">{businessName}</p>
-            <p className="text-[10px] text-gray-400">Any smartphone camera can scan this to open &amp; save your contact.</p>
+            <p className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{businessName}</p>
+            <p className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>Any smartphone camera can scan this to open &amp; save your contact.</p>
           </div>
         </div>
       )}
