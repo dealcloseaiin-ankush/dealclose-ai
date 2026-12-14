@@ -30,6 +30,11 @@ export default function AppUpdatePopup() {
     const status = await fetchAppUpdateStatus();
     if (status.swRegistration) swRegRef.current = status.swRegistration;
 
+    // App Store / Indus compliance: Never prompt or force external updates immediately on Native Android launch.
+    if (status.current?.isNativeApk) {
+      return;
+    }
+
     if (status.webUpdateAvailable) {
       const targetBuild = String(status.serverBuildId || 'latest');
       let alreadyAutoApplied = false;
@@ -41,15 +46,6 @@ export default function AppUpdatePopup() {
       if (!alreadyAutoApplied) {
         setWebUpdate({ serverBuildId: targetBuild });
       }
-    }
-
-    if (status.apkUpdateAvailable) {
-      setApkUpdate({
-        installedVersion: status.current.installedApkVersion,
-        latestVersion: status.latestApkVersion,
-        apkUrl: status.apkUrl,
-        releaseNotes: status.releaseNotes
-      });
     }
   }, []);
 
@@ -152,25 +148,11 @@ export default function AppUpdatePopup() {
     return () => clearInterval(interval);
   }, [isVisible, apkUpdate, webUpdate, isUpdating, handleApplyWebUpdate]);
 
-  // Auto-trigger silent APK download once per new version inside Native Android APK (ONLY when in-app self-updater is supported)
+  // Store compliance: never auto-trigger external APK sideload downloads on app startup
   useEffect(() => {
-    if (!isVisible || !apkUpdate || autoTriggeredApkRef.current) return;
-    const { canInAppSelfUpdate } = getInstalledAppInfo();
-    if (!canInAppSelfUpdate) return;
-    let lastAttempted = '';
-    try {
-      lastAttempted = localStorage.getItem('dealclose_apk_auto_prompted_ver') || '';
-    } catch {
-      lastAttempted = '';
-    }
-    if (lastAttempted === String(apkUpdate.latestVersion)) return;
-
+    if (autoTriggeredApkRef.current) return;
     autoTriggeredApkRef.current = true;
-    const t = setTimeout(() => {
-      handleApplyApkUpdate();
-    }, 2000);
-    return () => clearTimeout(t);
-  }, [isVisible, apkUpdate, handleApplyApkUpdate]);
+  }, []);
 
   if (!isVisible) return null;
 

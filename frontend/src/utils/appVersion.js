@@ -23,8 +23,19 @@ export function getInstalledAppInfo() {
   const hasBridge = typeof window !== 'undefined' && Boolean(window.AndroidBridge?.isNativeApp?.());
   const hasNativeUa = typeof navigator !== 'undefined' && /DealCloseApp\//i.test(navigator.userAgent || '');
   const isNativeApk = hasBridge || hasNativeUa;
+  const isStoreInstall = Boolean(
+    hasBridge &&
+      typeof window.AndroidBridge?.isStoreInstall === 'function' &&
+      window.AndroidBridge.isStoreInstall()
+  );
+  const installerPackage =
+    hasBridge && typeof window.AndroidBridge?.getInstallerPackage === 'function'
+      ? String(window.AndroidBridge.getInstallerPackage() || '').trim()
+      : '';
   const canInAppSelfUpdate = Boolean(
-    hasBridge && typeof window.AndroidBridge?.downloadAndInstallUpdate === 'function'
+    !isStoreInstall &&
+      hasBridge &&
+      typeof window.AndroidBridge?.downloadAndInstallUpdate === 'function'
   );
   const isPwaStandalone =
     !isNativeApk &&
@@ -51,6 +62,8 @@ export function getInstalledAppInfo() {
 
   return {
     isNativeApk,
+    isStoreInstall,
+    installerPackage,
     canInAppSelfUpdate,
     isPwaStandalone,
     installedApkVersion,
@@ -140,6 +153,7 @@ export async function fetchAppUpdateStatus() {
 
   const apkUpdateAvailable = Boolean(
     current.isNativeApk &&
+      !current.isStoreInstall &&
       current.installedApkVersion &&
       latestApkVersion &&
       compareSemver(latestApkVersion, current.installedApkVersion) > 0

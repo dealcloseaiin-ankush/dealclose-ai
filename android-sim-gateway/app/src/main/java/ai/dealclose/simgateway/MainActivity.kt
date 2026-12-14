@@ -145,8 +145,11 @@ class MainActivity : AppCompatActivity() {
             cookieManager.setAcceptThirdPartyCookies(webViewApp, true)
         } catch (ignored: Throwable) {}
 
-        // User Agent Identifier
-        settings.userAgentString = "${settings.userAgentString} DealCloseApp/1.7.12 (Android Native Luxury)"
+        // Dynamic User Agent Identifier matching installed versionName
+        val uaVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.8.1"
+        } catch (_: Throwable) { "1.8.1" }
+        settings.userAgentString = "${settings.userAgentString} DealCloseApp/$uaVer (Android Native Luxury)"
 
         // Add Native JavaScript Bridge for Haptics & System Control
         nativeBridge = AndroidNativeBridge(this, webViewApp)
@@ -555,6 +558,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getInstallerPackage(): String {
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName ?: ""
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getInstallerPackageName(context.packageName) ?: ""
+                }
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun isStoreInstall(): Boolean {
+            val pkg = getInstallerPackage().lowercase()
+            if (pkg.isBlank()) return false
+            return pkg.contains("phonepe") ||
+                pkg.contains("indus") ||
+                pkg.contains("vending") ||
+                pkg.contains("amazon") ||
+                pkg.contains("galaxy") ||
+                pkg.contains("market") ||
+                pkg.contains("appstore")
+        }
+
+        @JavascriptInterface
         fun openInExternalBrowser(url: String) {
             if (url.isBlank()) return
             runOnUiThread {
@@ -599,6 +629,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun downloadAndInstallUpdate(apkUrl: String, versionName: String) {
             if (apkUrl.isBlank()) return
+            if (isStoreInstall()) {
+                runOnUiThread {
+                    Toast.makeText(context, "Store app updates App Store se automatic aayenge ✅", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
             if (isDownloadingUpdate) {
                 runOnUiThread {
                     Toast.makeText(context, "Download pehle se chal raha hai... thoda wait karein", Toast.LENGTH_SHORT).show()

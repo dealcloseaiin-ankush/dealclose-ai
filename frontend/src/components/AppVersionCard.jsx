@@ -146,8 +146,13 @@ export default function AppVersionCard({ compact = false }) {
         </div>
       </div>
 
-      {/* Action Buttons when an update is available (or quick APK download on Desktop) */}
-      {(hasApkUpdate || hasWebUpdate) && (
+      {/* Action Buttons when an update is available (disabled for App Store builds per store guidelines) */}
+      {info.isStoreInstall ? (
+        <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-xl p-2.5 text-[11px] text-emerald-300 font-semibold flex items-center gap-2">
+          <CheckCircle2 size={14} className="shrink-0" />
+          <span>Updates are managed automatically through your App Store.</span>
+        </div>
+      ) : (hasApkUpdate || hasWebUpdate) && (
         <div className="space-y-2 pt-1">
           <div className="flex flex-wrap gap-2">
             {hasApkUpdate && (
