@@ -298,9 +298,10 @@ exports.handleInstagramWebhook = async (req, res) => {
                   isIncoming: true
                 });
                 const replyText = "Thanks for sharing! Let me know if you have any questions about this.";
-                await metaAdsService.sendInstagramDM(igToken, senderId, replyText, loginType).catch(e => console.error("Failed to send attachment ack:", e.message));
+                const ackRes = await metaAdsService.sendInstagramDM(igToken, senderId, replyText, loginType).catch(e => console.error("Failed to send attachment ack:", e.message));
+                const ackWamid = ackRes?.data?.message_id || undefined;
                 await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: `[Customer shared a ${attachment.type}]`, direction: 'incoming', status: 'received', sentBy: 'customer', ...(mid ? { wamid: mid } : {}), timestamp: new Date() });
-                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: replyText, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', timestamp: new Date() });
+                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: replyText, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', ...(ackWamid ? { wamid: ackWamid } : {}), timestamp: new Date() });
               }
               continue;
 
@@ -308,9 +309,9 @@ exports.handleInstagramWebhook = async (req, res) => {
               
               const isEcho = event.message.is_echo;
               const appId = event.message.app_id;
-              const myAppId = process.env.META_APP_ID;
+              const myAppIds = [process.env.META_APP_ID, process.env.INSTAGRAM_META_APP_ID].filter(Boolean).map(String);
 
-              if (isEcho && appId && myAppId && appId.toString() === myAppId.toString()) {
+              if (isEcho && appId && myAppIds.includes(appId.toString())) {
                  console.log(`🔇 [IG Webhook] Ignoring API echo message (Bot's own API reply).`);
                  continue;
               }
@@ -417,7 +418,8 @@ exports.handleInstagramWebhook = async (req, res) => {
                 
                 if (matchedRule && matchedRule.fileUrl) {
                    const linkMsg = `Here is your requested link/file: ${matchedRule.fileUrl}\n\nLet me know if you need anything else!`;
-                   if (igToken) await metaAdsService.sendInstagramDM(igToken, senderId, linkMsg, loginType).catch(e => console.error(e));
+                   const qrSendRes = igToken ? await metaAdsService.sendInstagramDM(igToken, senderId, linkMsg, loginType).catch(e => { console.error(e); return null; }) : null;
+                   const qrWamid = qrSendRes?.data?.message_id || undefined;
                    
                    if (incomingWorkspaceId !== 'main') {
                      await User.updateOne(
@@ -432,7 +434,7 @@ exports.handleInstagramWebhook = async (req, res) => {
                      ).catch(e => console.log('Main click count increment error:', e.message));
                    }
                    
-                   await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: linkMsg, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', timestamp: new Date(), expiresAt: getMessageExpiry(user, 'instagram_dm', 'auto-reply') });
+                   await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: linkMsg, direction: 'outgoing', status: 'sent', sentBy: 'auto-reply', ...(qrWamid ? { wamid: qrWamid } : {}), timestamp: new Date(), expiresAt: getMessageExpiry(user, 'instagram_dm', 'auto-reply') });
                    continue; 
                 }
               }
@@ -614,16 +616,18 @@ exports.handleInstagramWebhook = async (req, res) => {
               const sendIGFlowMessage = async (text, nodeToPauseAt = null, flowIdToPauseAt = null, loginTypeParam) => {
                 let deliveryStatus = 'sent';
                 let displayMsg = text;
+                let sentWamid;
                 try {
                     if (!igToken) throw new Error("IG Token is missing or invalid");
-                    await metaAdsService.sendInstagramDM(igToken, senderId, text, loginTypeParam || loginType);
+                    const dmRes = await metaAdsService.sendInstagramDM(igToken, senderId, text, loginTypeParam || loginType);
+                    sentWamid = dmRes?.data?.message_id || undefined;
                     await recordBotReply();
                 } catch (e) {
                     console.error("❌ [IG Flow DM Error]:", e.message);
                     deliveryStatus = 'failed';
                     displayMsg += `\n\n[⚠️ Failed to Send IG DM: ${e.message}]`;
                 }
-                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: displayMsg, direction: 'outgoing', status: deliveryStatus, sentBy: 'auto-reply', timestamp: new Date(), expiresAt: getMessageExpiry(user, 'instagram_dm', 'auto-reply') });
+                await Message.create({ userId: user._id, workspaceId: incomingWorkspaceId, customerPhone: `IG_${senderId}`, channel: 'instagram_dm', messageText: displayMsg, direction: 'outgoing', status: deliveryStatus, sentBy: 'auto-reply', ...(sentWamid ? { wamid: sentWamid } : {}), timestamp: new Date(), expiresAt: getMessageExpiry(user, 'instagram_dm', 'auto-reply') });
                 if (nodeToPauseAt && flowIdToPauseAt) {
                     if (!currentLeadCheck) {
                         currentLeadCheck = await Lead.findOneAndUpdate(
@@ -786,6 +790,7 @@ exports.handleInstagramWebhook = async (req, res) => {
               }
 
               if (!flowReplyHandled) {
+                console.log(`[IG Flow Engine] Checking ${userFlows.length} active IG flows for workspace '${incomingWorkspaceId}':`, userFlows.map(f => f.name));
                 const words = incomingTextLower
                   .split(/[\s,]+/)
                   .map(w => w.replace(/[^\w\u0900-\u097F*]/g, ''))
@@ -802,12 +807,15 @@ exports.handleInstagramWebhook = async (req, res) => {
                   let matchedTrigger = null;
                   for (const trigger of triggerNodes) {
                     const tType = trigger.data?.triggerType || flow.triggerType || 'keyword';
-                    if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType)) continue;
+                    if (tType === 'abandoned_cart' || (tType === 'new_lead' && !trigger.data?.keyword)) continue;
                     const topKws = Array.isArray(flow.triggerKeywords) ? flow.triggerKeywords.join(',') : (flow.triggerKeywords || '');
                     const kwStr = trigger.data?.keyword || trigger.data?.keywords || trigger.data?.triggerWord || trigger.data?.trigger || topKws || fData.trigger || '';
                     if (!kwStr || !String(kwStr).trim()) {
-                      if (['any', 'all', 'any_message', 'instagram_dm', 'dm'].includes(tType) && !catchAllFlowMatch) {
-                        catchAllFlowMatch = { flow: { ...flow.toObject?.() || flow, flowData: fData }, trigger };
+                      // On Instagram, a flow whose trigger is 'business_selected' (FlowBuilder default) or generic with an outgoing edge acts as Catch-All
+                      if (['any', 'all', 'any_message', 'instagram_dm', 'dm', 'business_selected'].includes(tType) || edges.some(e => e.source === trigger.id)) {
+                        if (!catchAllFlowMatch) {
+                          catchAllFlowMatch = { flow: { ...flow.toObject?.() || flow, flowData: fData }, trigger };
+                        }
                       }
                       continue;
                     }
@@ -831,6 +839,7 @@ exports.handleInstagramWebhook = async (req, res) => {
                     const normalizedFlow = { ...flow.toObject?.() || flow, flowData: fData };
                     const executed = await executeIgFlowSequence(normalizedFlow, nextEdge.target);
                     if (executed) {
+                      console.log(`✅ [IG Flow Engine] Matched & executed Flow: "${flow.name}"`);
                       flowReplyHandled = true;
                       break;
                     }
@@ -842,7 +851,10 @@ exports.handleInstagramWebhook = async (req, res) => {
                   const nextEdge = edges.find(e => e.source === catchAllFlowMatch.trigger.id);
                   if (nextEdge?.target) {
                     const executed = await executeIgFlowSequence(catchAllFlowMatch.flow, nextEdge.target);
-                    if (executed) flowReplyHandled = true;
+                    if (executed) {
+                      console.log(`✅ [IG Flow Engine] Executed Catch-All Flow: "${catchAllFlowMatch.flow.name}"`);
+                      flowReplyHandled = true;
+                    }
                   }
                 }
               }
@@ -916,11 +928,13 @@ exports.handleInstagramWebhook = async (req, res) => {
                   
                 let deliveryStatus = 'sent';
                 let displayMsg = menuMessage;
+                let menuWamid;
                 try {
                   if (igToken) {
-                  await metaAdsService.sendInstagramDM(igToken, senderId, menuMessage, loginType);
-                  await recordBotReply();
-                }
+                    const menuRes = await metaAdsService.sendInstagramDM(igToken, senderId, menuMessage, loginType);
+                    menuWamid = menuRes?.data?.message_id || undefined;
+                    await recordBotReply();
+                  }
                 } catch (apiErr) {
                   deliveryStatus = 'failed';
                   displayMsg += `\n\n[⚠️ Failed to Send IG DM: ${apiErr.message}]`;
@@ -934,6 +948,7 @@ exports.handleInstagramWebhook = async (req, res) => {
                   direction: 'outgoing', 
                   status: deliveryStatus, 
                   sentBy: 'auto-reply',
+                  ...(menuWamid ? { wamid: menuWamid } : {}),
                   timestamp: new Date(),
                   channel: 'instagram_dm',
                   expiresAt: getMessageExpiry(user, 'instagram_dm', 'auto-reply')
@@ -1108,11 +1123,14 @@ with whatever information is available (leave budget field empty/null if not pro
                   if (responseMessage) {
                     let deliveryStatus = 'sent';
                     let displayMsg = responseMessage;
+                    let aiWamid;
                     try {
                       if (isFacebookMessenger && igToken && igPageId) {
-                        await metaAdsService.sendFacebookMessengerReply(igToken, igPageId, senderId, responseMessage);
+                        const fbRes = await metaAdsService.sendFacebookMessengerReply(igToken, igPageId, senderId, responseMessage);
+                        aiWamid = fbRes?.data?.message_id || undefined;
                       } else if (igToken) {
-                        await metaAdsService.sendInstagramDM(igToken, senderId, responseMessage, loginType);
+                        const igRes = await metaAdsService.sendInstagramDM(igToken, senderId, responseMessage, loginType);
+                        aiWamid = igRes?.data?.message_id || undefined;
                       }
                     } catch (sendErr) {
                       deliveryStatus = 'failed';
@@ -1127,6 +1145,7 @@ with whatever information is available (leave budget field empty/null if not pro
                       direction: 'outgoing',
                       status: deliveryStatus,
                       sentBy: 'ai',
+                      ...(aiWamid ? { wamid: aiWamid } : {}),
                       timestamp: new Date(),
                       channel: dmChannel,
                       expiresAt: getMessageExpiry(user, dmChannel, 'ai')

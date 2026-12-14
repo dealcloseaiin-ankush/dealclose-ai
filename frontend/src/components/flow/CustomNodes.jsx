@@ -6,7 +6,7 @@ import { MessageSquare, Zap, Clock, GitBranch, ListPlus, Camera, X, GripHorizont
 
 export const TriggerNode = ({ id, data }) => {
   const { setNodes, setEdges } = useReactFlow();
-  const [triggerType, setTriggerType] = useState(data?.triggerType || 'business_selected');
+  const [triggerType, setTriggerType] = useState(data?.triggerType || 'keyword');
 
   const handleTriggerTypeChange = (e) => {
     const val = e.target.value;

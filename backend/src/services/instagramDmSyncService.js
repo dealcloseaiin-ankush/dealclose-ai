@@ -289,6 +289,14 @@ exports.syncWorkspaceInstagramDms = async (user, workspaceId = 'main', { force =
     let newestSyncedIncoming = null;
     let hadOutgoingAfterNewest = false;
 
+    const minTime = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentDbMsgs = await Message.find({
+      userId: user._id,
+      customerPhone,
+      channel: 'instagram_dm',
+      timestamp: { $gte: minTime }
+    }).select('_id direction messageText wamid timestamp').lean();
+
     for (const m of rawMsgs) {
       if (!m?.id) continue;
       const fromId = String(m.from?.id || '');
@@ -303,21 +311,43 @@ exports.syncWorkspaceInstagramDms = async (user, workspaceId = 'main', { force =
       if (!textBody) continue;
 
       const msgTime = m.created_time ? new Date(m.created_time) : new Date();
+      const msgDir = isFromUs ? 'outgoing' : 'incoming';
 
       if (!existingMsgIds.has(m.id)) {
+        // Prevent duplicate bubbles (e.g. "You (IG App)" + "Bot / Flow") when an existing message was saved without wamid
+        const normalizedSyncText = textBody.replace(/\s+/g, ' ').trim();
+        const matchingRecent = recentDbMsgs.find((dbm) => {
+          if (dbm.direction !== msgDir) return false;
+          const dbText = String(dbm.messageText || '').replace(/\s+/g, ' ').trim();
+          if (dbText !== normalizedSyncText) return false;
+          const timeDiff = Math.abs(new Date(dbm.timestamp || 0).getTime() - msgTime.getTime());
+          return timeDiff <= 5 * 60 * 1000;
+        });
+
+        if (matchingRecent) {
+          if (!matchingRecent.wamid) {
+            await Message.updateOne({ _id: matchingRecent._id }, { $set: { wamid: m.id } }).catch(() => {});
+            matchingRecent.wamid = m.id;
+          }
+          existingMsgIds.add(m.id);
+          if (isFromUs && newestSyncedIncoming) hadOutgoingAfterNewest = true;
+          continue;
+        }
+
         await Message.create({
           userId: user._id,
           workspaceId: resolvedWsId,
           customerPhone,
           channel: 'instagram_dm',
           messageText: textBody,
-          direction: isFromUs ? 'outgoing' : 'incoming',
+          direction: msgDir,
           status: isFromUs ? 'sent' : 'received',
           sentBy: isFromUs ? 'owner_app' : 'customer',
           wamid: m.id,
           timestamp: msgTime,
-          expiresAt: getMessageExpiry(user, 'instagram_dm', isFromUs ? 'outgoing' : 'incoming')
+          expiresAt: getMessageExpiry(user, 'instagram_dm', msgDir)
         });
+        existingMsgIds.add(m.id);
         syncedMessages++;
 
         if (!isFromUs && m.message && msgTime.getTime() >= tenMinutesAgo) {
