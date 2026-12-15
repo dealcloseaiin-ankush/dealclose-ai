@@ -119,3 +119,73 @@ describe('googleBusinessService Anti-Ban Post Guard', () => {
     expect(risky.reasons.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('googleBusinessService Phase 1 Rank Command HUD', () => {
+  it('computes photo/post recency, unreplied reviews, rank signals, and AI vs Owner smart tasks', () => {
+    const oldPhotoDate = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
+    const oldPostDate = new Date(Date.now() - 12 * 24 * 60 * 60 * 1000).toISOString();
+
+    const hud = googleBusinessService.buildRankCommandSummary({
+      ctx: {
+        businessName: 'Ganesh Traders',
+        category: 'Paint & Hardware Store',
+        address: 'Main Road, Sarangarh',
+        phone: '9425574230',
+        website: 'https://dealcloseai.in/card/1',
+        googlePlaceId: 'ChIJ_ganesh',
+        googleRating: 4.4,
+        googleReviewCount: 7
+      },
+      mediaSummary: {
+        totalPhotos: 3,
+        lastPhotoUploadedAt: oldPhotoDate,
+        daysSinceLastPhoto: 45,
+        samplePhotos: []
+      },
+      localPosts: [{ createTime: oldPostDate, summary: 'Old post' }],
+      reviewsSummary: {
+        averageRating: 4.5,
+        totalReviewCount: 7,
+        reviews: [
+          { reviewId: 'r1', starRating: 'FIVE', comment: 'Good shop' },
+          { reviewId: 'r2', starRating: 'FIVE', comment: 'Nice', reviewReply: { comment: 'Thanks' } }
+        ]
+      },
+      perfMetrics: {
+        metricsAvailable: true,
+        periodDays: 30,
+        views30d: 1240,
+        mapsViews30d: 840,
+        searchViews30d: 400,
+        calls30d: 32,
+        websiteClicks30d: 18,
+        directions30d: 45
+      },
+      audit: {
+        score: 68,
+        checks: [
+          { key: 'description', aiAutoFill: true, ok: false, label: '4. SEO Business Description', value: 'Short' },
+          { key: 'logo_photo', aiAutoFill: false, ok: false, label: '14. Business Logo Uploaded', value: 'Missing' }
+        ]
+      },
+      apiStatus: {
+        placesApiActive: true,
+        gbpInfoApiActive: true,
+        gbpPerformanceApiActive: true,
+        gbpReviewsPostsActive: true,
+        warnings: []
+      }
+    });
+
+    expect(hud.profileMirror.daysSinceLastPhoto).toBeGreaterThanOrEqual(44);
+    expect(hud.profileMirror.daysSinceLastPost).toBeGreaterThanOrEqual(11);
+    expect(hud.profileMirror.unrepliedReviewsCount).toBe(1);
+    expect(hud.rankSignals.views30d).toBe(1240);
+    expect(hud.rankSignals.calls30d).toBe(32);
+    expect(hud.rankSignals.directions30d).toBe(45);
+    expect(hud.liveApiStatus.gbpPerformanceApiActive).toBe(true);
+    expect(hud.smartTasks.ownerActionTasks.some((t) => t.key === 'photo_freshness')).toBe(true);
+    expect(hud.smartTasks.aiAutoTasks.some((t) => t.key === 'pending_review_replies')).toBe(true);
+    expect(hud.smartTasks.aiAutoTasks.some((t) => t.key === 'post_recency')).toBe(true);
+  });
+});

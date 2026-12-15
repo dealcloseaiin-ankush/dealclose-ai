@@ -7,7 +7,7 @@ import useWorkspaceStore from '../store/workspaceStore';
 import {
   MapPin, Star, Search, RefreshCw, ExternalLink, Copy, CheckCircle2,
   ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2,
-  Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink
+  Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink, Globe, Phone
 } from 'lucide-react';
 import { openExternalLink, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
@@ -58,6 +58,8 @@ export default function GoogleBusinessProfile() {
   // AI Profile Audit
   const [auditing, setAuditing] = useState(false);
   const [auditData, setAuditData] = useState(null);
+  const [hudData, setHudData] = useState(null);
+  const [loadingHud, setLoadingHud] = useState(false);
   const [applyingAuditFix, setApplyingAuditFix] = useState(false);
   const [auditDraft, setAuditDraft] = useState({
     description: '',
@@ -133,6 +135,19 @@ export default function GoogleBusinessProfile() {
     } catch (_) {}
   };
 
+  const loadOverviewHud = async (wsId = activeWorkspaceId || 'main') => {
+    setLoadingHud(true);
+    try {
+      const res = await api.get('/gbp/overview-hud', { params: { workspaceId: wsId || 'main' } });
+      if (res.data?.success && res.data?.data) {
+        setHudData(res.data.data);
+      }
+    } catch (_) {
+    } finally {
+      setLoadingHud(false);
+    }
+  };
+
   // Handle Google OAuth redirect callback (?code=...&state=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -170,6 +185,7 @@ export default function GoogleBusinessProfile() {
 
   useEffect(() => {
     loadGbpStatus(activeWorkspaceId || 'main');
+    loadOverviewHud(activeWorkspaceId || 'main');
     setAuditData(null);
     setReviewsList([]);
     setLiveLocalPosts([]);
@@ -429,7 +445,7 @@ export default function GoogleBusinessProfile() {
         workspaceId: activeWorkspaceId || 'main'
       });
       toast.success(res.data?.message || 'GBP Auto-Pilot sync complete! ⚡');
-      await Promise.all([loadUserProfile(), loadGbpStatus(activeWorkspaceId || 'main')]);
+      await Promise.all([loadUserProfile(), loadGbpStatus(activeWorkspaceId || 'main'), loadOverviewHud(activeWorkspaceId || 'main')]);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Auto-Pilot run fail hua.');
     } finally {
@@ -917,6 +933,227 @@ export default function GoogleBusinessProfile() {
 
         {activeTab === 'overview' && (
         <>
+
+        {/* Phase 1: Google Business Live Customer Mirror & Rank Command HUD */}
+        <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                <Globe size={15} className="text-blue-400" />
+                Google Profile Live Mirror &amp; Rank Command HUD
+              </h2>
+              <p className="text-[11px] text-gray-400">
+                Customer ko Google Search / Maps par aapka business kaisa dikhta hai + live API &amp; rank signals
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadOverviewHud(activeWorkspaceId || 'main')}
+              disabled={loadingHud}
+              className="px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={loadingHud ? 'animate-spin' : ''} />
+              {loadingHud ? 'Checking APIs...' : 'Check Live APIs & Refresh HUD'}
+            </button>
+          </div>
+
+          {hudData ? (
+            <div className="space-y-4">
+              {/* Live Google APIs Activation Checker */}
+              <div className="bg-black/60 border border-gray-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <span className="font-black text-gray-300 uppercase tracking-wider">🔑 Google APIs Live Check:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Places API (Search/Rating)', ok: hudData.liveApiStatus?.placesApiActive },
+                    { label: 'GBP Business Info API', ok: hudData.liveApiStatus?.gbpInfoApiActive },
+                    { label: 'GBP Performance API', ok: hudData.liveApiStatus?.gbpPerformanceApiActive },
+                    { label: 'GBP Reviews/Posts/Media API', ok: hudData.liveApiStatus?.gbpReviewsPostsActive }
+                  ].map((item) => (
+                    <span
+                      key={item.label}
+                      className={`px-2 py-0.5 rounded-full font-bold border ${
+                        item.ok
+                          ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                          : 'bg-amber-950/50 border-amber-500/40 text-amber-300'
+                      }`}
+                    >
+                      {item.ok ? '✅ Active' : '⏳ Pending/Link'}: {item.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Left: Google Customer View Mirror Card */}
+                <div className="bg-gradient-to-br from-[#0e111a] to-[#0b0b12] border border-blue-500/30 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold text-blue-400 uppercase tracking-wider">Google Maps Customer Preview</div>
+                      <h3 className="text-base font-black text-white truncate">{hudData.profileMirror?.title || form.businessName}</h3>
+                      <p className="text-[11px] text-gray-400 truncate">{hudData.profileMirror?.category}</p>
+                    </div>
+                    <div className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/40 text-right shrink-0">
+                      <div className="text-sm font-black text-amber-300">
+                        {hudData.profileMirror?.rating ? `${hudData.profileMirror.rating}★` : '—★'}
+                      </div>
+                      <div className="text-[10px] text-amber-200/80">
+                        {hudData.profileMirror?.reviewCount || 0} Reviews
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-[11px] text-gray-300">
+                    {hudData.profileMirror?.address && (
+                      <div className="flex items-start gap-1.5">
+                        <MapPin size={13} className="text-rose-400 shrink-0 mt-0.5" />
+                        <span>{hudData.profileMirror.address}</span>
+                      </div>
+                    )}
+                    {hudData.profileMirror?.openingHours && (
+                      <div className="flex items-center gap-1.5 text-emerald-300">
+                        <Clock size={13} className="shrink-0" />
+                        <span>{hudData.profileMirror.openingHours}</span>
+                      </div>
+                    )}
+                    {hudData.profileMirror?.phone && (
+                      <div className="flex items-center gap-1.5 text-blue-300">
+                        <Phone size={13} className="shrink-0" />
+                        <span>{hudData.profileMirror.phone}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Photo Recency, Post Recency, Unreplied Reviews Badges */}
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-800/80 text-center text-[10px]">
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
+                      <div className="font-black text-white text-xs">{hudData.profileMirror?.totalPhotos || 0} Photos</div>
+                      <div className={`mt-0.5 font-bold ${
+                        hudData.profileMirror?.daysSinceLastPhoto !== null && hudData.profileMirror.daysSinceLastPhoto > 30
+                          ? 'text-rose-400'
+                          : 'text-emerald-400'
+                      }`}>
+                        {hudData.profileMirror?.daysSinceLastPhoto !== null
+                          ? `${hudData.profileMirror.daysSinceLastPhoto}d ago`
+                          : 'Upload fresh'}
+                      </div>
+                    </div>
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
+                      <div className="font-black text-white text-xs">{hudData.profileMirror?.localPostsCount || 0} Posts</div>
+                      <div className={`mt-0.5 font-bold ${
+                        hudData.profileMirror?.daysSinceLastPost !== null && hudData.profileMirror.daysSinceLastPost <= 7
+                          ? 'text-emerald-400'
+                          : 'text-amber-400'
+                      }`}>
+                        {hudData.profileMirror?.daysSinceLastPost !== null
+                          ? `${hudData.profileMirror.daysSinceLastPost}d ago`
+                          : 'No live post'}
+                      </div>
+                    </div>
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
+                      <div className="font-black text-white text-xs">{hudData.profileMirror?.unrepliedReviewsCount || 0} Unreplied</div>
+                      <div className="mt-0.5 text-purple-300 font-bold">
+                        Audit {hudData.profileMirror?.auditScore || 0}%
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: 30-Day Rank Signals (Views, Calls, Directions, Website Clicks) */}
+                <div className="bg-black/60 border border-gray-800 rounded-2xl p-4 flex flex-col justify-between space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-black text-emerald-300">📊 30-Day Customer Actions &amp; Rank Signals</div>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      hudData.rankSignals?.metricsAvailable
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-gray-800 text-gray-400'
+                    }`}>
+                      {hudData.rankSignals?.metricsAvailable ? 'Live Performance Data' : 'Performance Quota Pending'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                    <div className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5">
+                      <div className="text-base font-black text-white">{hudData.rankSignals?.views30d || 0}</div>
+                      <div className="text-[10px] text-gray-400">Profile Views</div>
+                    </div>
+                    <div className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5">
+                      <div className="text-base font-black text-emerald-400">{hudData.rankSignals?.calls30d || 0}</div>
+                      <div className="text-[10px] text-gray-400">Phone Calls</div>
+                    </div>
+                    <div className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5">
+                      <div className="text-base font-black text-amber-400">{hudData.rankSignals?.directions30d || 0}</div>
+                      <div className="text-[10px] text-gray-400">Direction Clicks</div>
+                    </div>
+                    <div className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5">
+                      <div className="text-base font-black text-blue-400">{hudData.rankSignals?.websiteClicks30d || 0}</div>
+                      <div className="text-[10px] text-gray-400">Website Clicks</div>
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-gray-400 leading-relaxed">
+                    Google Local Rank 3 cheezon par badhta hai: <strong>Fresh Photos (har 15-30 din)</strong>, <strong>Weekly GBP Posts</strong>, aur <strong>Fast Review Replies</strong>.
+                  </p>
+                </div>
+              </div>
+
+              {/* Smart Tasks: Owner Action vs AI Can Auto-Fill */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-purple-950/20 border border-purple-500/30 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-purple-300">🤖 AI Khud Fill Kar Sakta Hai ({hudData.smartTasks?.aiAutoTasks?.length || 0})</span>
+                    <button
+                      type="button"
+                      onClick={() => { setActiveTab('audit'); if (!auditData) handleRunAiAudit(); }}
+                      className="text-[10px] px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold"
+                    >
+                      Open AI Auto-Fill ➔
+                    </button>
+                  </div>
+                  {hudData.smartTasks?.aiAutoTasks?.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {hudData.smartTasks.aiAutoTasks.map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          onClick={() => setActiveTab(t.tab || 'audit')}
+                          className="w-full text-left bg-black/50 hover:bg-black/80 border border-purple-500/20 rounded-lg p-2 text-[11px] flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-white truncate">{t.title}</div>
+                            <div className="text-[10px] text-gray-400 truncate">{t.detail}</div>
+                          </div>
+                          <span className="text-purple-300 font-bold shrink-0">Fix →</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-emerald-300">✅ Saare AI-fillable fields complete hain!</div>
+                  )}
+                </div>
+
+                <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 space-y-2">
+                  <div className="text-xs font-black text-amber-300">📸 Abhi Owner Ko Karna Hai ({hudData.smartTasks?.ownerActionTasks?.length || 0})</div>
+                  {hudData.smartTasks?.ownerActionTasks?.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {hudData.smartTasks.ownerActionTasks.map((t) => (
+                        <div key={t.key} className="bg-black/50 border border-amber-500/20 rounded-lg p-2 text-[11px]">
+                          <div className="font-bold text-white">{t.title}</div>
+                          <div className="text-[10px] text-gray-400 mt-0.5">{t.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-emerald-300">✅ Photos, Name, Address aur Reviews goal strong hai!</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-gray-400 py-3">
+              {loadingHud ? 'Loading live Google Profile HUD...' : 'Click "Check Live APIs & Refresh HUD" to inspect Google status.'}
+            </div>
+          )}
+        </div>
 
         {/* Step 1: 1-Tap Google Places Search */}
         <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3">

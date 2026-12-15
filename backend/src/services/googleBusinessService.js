@@ -851,6 +851,264 @@ Rules:
   return sanitizeAndValidateGbpPost(fallbackRaw).cleanedSummary || `${ctx.businessName}: Genuine products & local service available now${locLine}. Tap below to connect.`;
 };
 
+exports.listLocationMedia = async (accessToken, accountName, locationName) => {
+  const v4Path = buildV4LocationPath(accountName, locationName);
+  if (!v4Path) throw new Error('GBP account & location are required to load media.');
+  const res = await axios.get(`https://mybusiness.googleapis.com/v4/${v4Path}/media`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    params: { pageSize: 50 },
+    timeout: 10000
+  });
+  const items = Array.isArray(res.data?.mediaItems) ? res.data.mediaItems : [];
+  const totalPhotos = Number(res.data?.totalMediaItemCount || items.length || 0);
+
+  // Ignore Unix epoch (1970-01-01) quirk returned by GBP v4 API for /media/profile
+  const MIN_VALID_TS = new Date('2005-01-01T00:00:00Z').getTime();
+  const validDates = items
+    .map((m) => (m?.createTime ? new Date(m.createTime).getTime() : 0))
+    .filter((ts) => Number.isFinite(ts) && ts >= MIN_VALID_TS)
+    .sort((a, b) => b - a);
+
+  const lastTs = validDates[0] || null;
+  const daysSinceLastPhoto = lastTs ? Math.max(0, Math.floor((Date.now() - lastTs) / (24 * 60 * 60 * 1000))) : null;
+
+  return {
+    totalPhotos,
+    lastPhotoUploadedAt: lastTs ? new Date(lastTs).toISOString() : null,
+    daysSinceLastPhoto,
+    samplePhotos: items.slice(0, 6).map((m) => ({
+      name: m.name,
+      category: m.locationAssociation?.category || 'ADDITIONAL',
+      thumbnailUrl: m.thumbnailUrl || m.googleUrl || '',
+      createTime: m.createTime || null
+    }))
+  };
+};
+
+exports.fetchPerformanceMetrics = async (accessToken, locationName, days = 30) => {
+  const v1Loc = buildV1LocationPath(locationName);
+  if (!v1Loc) throw new Error('GBP location is required to load performance metrics.');
+
+  const end = new Date();
+  const start = new Date(Date.now() - Math.max(7, days) * 24 * 60 * 60 * 1000);
+  const metrics = [
+    'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
+    'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
+    'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
+    'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
+    'CALL_CLICKS',
+    'WEBSITE_CLICKS',
+    'BUSINESS_DIRECTION_REQUESTS'
+  ];
+
+  const qp = new URLSearchParams();
+  metrics.forEach((m) => qp.append('dailyMetrics', m));
+  qp.append('dailyRange.start_date.year', String(start.getUTCFullYear()));
+  qp.append('dailyRange.start_date.month', String(start.getUTCMonth() + 1));
+  qp.append('dailyRange.start_date.day', String(start.getUTCDate()));
+  qp.append('dailyRange.end_date.year', String(end.getUTCFullYear()));
+  qp.append('dailyRange.end_date.month', String(end.getUTCMonth() + 1));
+  qp.append('dailyRange.end_date.day', String(end.getUTCDate()));
+
+  const res = await axios.get(
+    `https://businessprofileperformance.googleapis.com/v1/${v1Loc}:fetchMultiDailyMetricsTimeSeries?${qp.toString()}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 8000
+    }
+  );
+
+  const seriesList = Array.isArray(res.data?.multiDailyMetricTimeSeries)
+    ? res.data.multiDailyMetricTimeSeries
+    : [];
+
+  const totals = {
+    views30d: 0,
+    mapsViews30d: 0,
+    searchViews30d: 0,
+    calls30d: 0,
+    websiteClicks30d: 0,
+    directions30d: 0
+  };
+
+  for (const wrapper of seriesList) {
+    const innerList = Array.isArray(wrapper?.dailyMetricTimeSeries) ? wrapper.dailyMetricTimeSeries : [wrapper];
+    for (const entry of innerList) {
+      const metricName = entry?.dailyMetric || '';
+      const dated = Array.isArray(entry?.timeSeries?.datedValues) ? entry.timeSeries.datedValues : [];
+      const sum = dated.reduce((acc, pt) => acc + Number(pt?.value || 0), 0);
+      if (metricName.includes('MAPS')) {
+        totals.mapsViews30d += sum;
+        totals.views30d += sum;
+      } else if (metricName.includes('SEARCH')) {
+        totals.searchViews30d += sum;
+        totals.views30d += sum;
+      } else if (metricName === 'CALL_CLICKS') {
+        totals.calls30d += sum;
+      } else if (metricName === 'WEBSITE_CLICKS') {
+        totals.websiteClicks30d += sum;
+      } else if (metricName === 'BUSINESS_DIRECTION_REQUESTS') {
+        totals.directions30d += sum;
+      }
+    }
+  }
+
+  return {
+    metricsAvailable: true,
+    periodDays: days,
+    ...totals
+  };
+};
+
+exports.buildRankCommandSummary = ({
+  ctx = {},
+  liveLocation = null,
+  placesMatch = null,
+  mediaSummary = null,
+  localPosts = [],
+  reviewsSummary = null,
+  perfMetrics = null,
+  audit = null,
+  apiStatus = {}
+}) => {
+  const title = liveLocation?.title || placesMatch?.name || ctx.businessName || 'Your Business';
+  const category = liveLocation?.categories?.primaryCategory?.displayName || placesMatch?.primaryType || ctx.category || 'Local Business';
+  const address = (liveLocation?.storefrontAddress?.addressLines || []).join(', ') || placesMatch?.address || ctx.address || '';
+  const phone = liveLocation?.phoneNumbers?.primaryPhone || placesMatch?.phoneNumber || ctx.phone || '';
+  const website = liveLocation?.websiteUri || placesMatch?.website || ctx.website || '';
+  const rating = Number(reviewsSummary?.averageRating || placesMatch?.rating || ctx.googleRating || 0);
+  const reviewCount = Number(reviewsSummary?.totalReviewCount || placesMatch?.userRatingCount || ctx.googleReviewCount || 0);
+  const placeId = ctx.googlePlaceId || placesMatch?.placeId || '';
+  const mapsUrl = ctx.mapsUrl || placesMatch?.googleMapsUri || (placeId ? `https://maps.google.com/?q=place_id:${placeId}` : '');
+  const reviewUrl = ctx.googleReview || (placeId ? `https://search.google.com/local/writereview?placeid=${placeId}` : '');
+  const openingHours = ctx.openingHours || (placesMatch?.weekdayHours?.[0] || '') || ((liveLocation?.regularHours?.periods || []).length ? 'Active on Google' : '');
+
+  const reviewsList = Array.isArray(reviewsSummary?.reviews) ? reviewsSummary.reviews : [];
+  const unrepliedReviewsCount = reviewsList.filter((r) => !r.reviewReply?.comment).length;
+
+  const sortedPostTs = (Array.isArray(localPosts) ? localPosts : [])
+    .map((p) => new Date(p.updateTime || p.createTime || 0).getTime())
+    .filter((ts) => Number.isFinite(ts) && ts > 0)
+    .sort((a, b) => b - a);
+  const lastPostTs = sortedPostTs[0] || null;
+  const daysSinceLastPost = lastPostTs ? Math.max(0, Math.floor((Date.now() - lastPostTs) / (24 * 60 * 60 * 1000))) : null;
+
+  const totalPhotos = Math.max(
+    Number(mediaSummary?.totalPhotos || 0),
+    Number(placesMatch?.photoCount || 0),
+    Number(ctx.coverPhoto ? 1 : 0)
+  );
+  const daysSinceLastPhoto = mediaSummary?.daysSinceLastPhoto ?? null;
+
+  const aiAutoTasks = [];
+  const ownerActionTasks = [];
+
+  (audit?.checks || []).forEach((chk) => {
+    if (chk.ok) return;
+    if (chk.aiAutoFill === true) {
+      aiAutoTasks.push({
+        key: chk.key,
+        title: chk.label,
+        detail: chk.value,
+        tab: ['weekly_posts', 'post_cta'].includes(chk.key) ? 'posts' : chk.key === 'review_replies' ? 'reviews' : 'audit'
+      });
+    } else if (chk.aiAutoFill === false) {
+      ownerActionTasks.push({
+        key: chk.key,
+        severity: ['business_name', 'address', 'logo_photo', 'cover_photo'].includes(chk.key) ? 'high' : 'medium',
+        title: chk.label,
+        detail: chk.value
+      });
+    }
+  });
+
+  if (totalPhotos < 5 || (daysSinceLastPhoto !== null && daysSinceLastPhoto > 30)) {
+    ownerActionTasks.unshift({
+      key: 'photo_freshness',
+      severity: 'high',
+      title: daysSinceLastPhoto !== null && daysSinceLastPhoto > 30
+        ? `📸 Last Photo ${daysSinceLastPhoto} din pehle dali thi (Rank Drop Alert!)`
+        : `📸 Sirf ${totalPhotos} Google Photo(s) hain (Kam se kam 5+ dalein)`,
+      detail: 'Google fresh storefront, interior aur product photos dekh kar Maps ranking boost karta hai.'
+    });
+  }
+
+  if (lastPostTs === null || (daysSinceLastPost !== null && daysSinceLastPost > 7)) {
+    aiAutoTasks.unshift({
+      key: 'post_recency',
+      title: daysSinceLastPost !== null
+        ? `📢 Last Google Post ${daysSinceLastPost} din pehle hua tha`
+        : '📢 Abhi koi active Google Business Post nahi mila',
+      detail: 'AI Guarded Weekly Offer Post 1-click me publish karke profile ko active rakhein.',
+      tab: 'posts'
+    });
+  }
+
+  if (unrepliedReviewsCount > 0) {
+    aiAutoTasks.unshift({
+      key: 'pending_review_replies',
+      title: `💬 ${unrepliedReviewsCount} Customer Review(s) par Reply Pending hai`,
+      detail: 'Reviews tab me jaakar AI Reply 1-click me publish karein.',
+      tab: 'reviews'
+    });
+  }
+
+  if (reviewCount < 10) {
+    ownerActionTasks.push({
+      key: 'review_velocity',
+      severity: 'high',
+      title: `⭐ Review Goal: ${reviewCount}/10 Reviews (${Math.max(1, 10 - reviewCount)} aur chahiye)`,
+      detail: 'Dukaan par Review Booster QR lagayein aur bill ke baad WhatsApp par bhejein.'
+    });
+  }
+
+  return {
+    profileMirror: {
+      title,
+      category,
+      address,
+      phone,
+      website,
+      rating,
+      reviewCount,
+      placeId,
+      mapsUrl,
+      reviewUrl,
+      openingHours,
+      totalPhotos,
+      lastPhotoUploadedAt: mediaSummary?.lastPhotoUploadedAt || null,
+      daysSinceLastPhoto,
+      samplePhotos: mediaSummary?.samplePhotos || [],
+      localPostsCount: Array.isArray(localPosts) ? localPosts.length : 0,
+      lastPostAt: lastPostTs ? new Date(lastPostTs).toISOString() : null,
+      daysSinceLastPost,
+      unrepliedReviewsCount,
+      auditScore: Number(audit?.score || 0)
+    },
+    rankSignals: perfMetrics || {
+      metricsAvailable: false,
+      periodDays: 30,
+      views30d: 0,
+      mapsViews30d: 0,
+      searchViews30d: 0,
+      calls30d: 0,
+      websiteClicks30d: 0,
+      directions30d: 0
+    },
+    smartTasks: {
+      aiAutoTasks: aiAutoTasks.slice(0, 6),
+      ownerActionTasks: ownerActionTasks.slice(0, 6)
+    },
+    liveApiStatus: {
+      placesApiActive: Boolean(apiStatus.placesApiActive),
+      gbpInfoApiActive: Boolean(apiStatus.gbpInfoApiActive),
+      gbpPerformanceApiActive: Boolean(apiStatus.gbpPerformanceApiActive),
+      gbpReviewsPostsActive: Boolean(apiStatus.gbpReviewsPostsActive),
+      warnings: Array.isArray(apiStatus.warnings) ? apiStatus.warnings : []
+    }
+  };
+};
+
 exports.classifyGbpApiError = classifyGbpApiError;
 exports.buildV1LocationPath = buildV1LocationPath;
 exports.buildV4LocationPath = buildV4LocationPath;

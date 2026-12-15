@@ -22,7 +22,7 @@ exports.searchGoogleBusiness = async (query) => {
           headers: {
             'Content-Type': 'application/json',
             'X-Goog-Api-Key': apiKey,
-            'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.googleMapsUri,places.websiteUri,places.nationalPhoneNumber'
+            'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.googleMapsUri,places.websiteUri,places.nationalPhoneNumber,places.photos,places.regularOpeningHours,places.primaryTypeDisplayName'
           },
           timeout: 6000
         }
@@ -40,6 +40,9 @@ exports.searchGoogleBusiness = async (query) => {
           googleMapsUri: p.googleMapsUri || '',
           phoneNumber: p.nationalPhoneNumber || '',
           website: p.websiteUri || '',
+          photoCount: Array.isArray(p.photos) ? p.photos.length : 0,
+          primaryType: p.primaryTypeDisplayName?.text || '',
+          weekdayHours: Array.isArray(p.regularOpeningHours?.weekdayDescriptions) ? p.regularOpeningHours.weekdayDescriptions : [],
           source: 'google_places_api'
         }));
       }
@@ -125,6 +128,7 @@ exports.syncUserGoogleRating = async (userId, workspaceId = 'main') => {
       'digitalCardConfig.googleReviewCount': matched.userRatingCount,
       'digitalCardConfig.lastRatingSyncedAt': new Date(),
       'digitalCardConfig.googlePlaceId': matched.placeId,
+      'digitalCardConfig.googlePhotoCount': Number(matched.photoCount || currentCardConfig.googlePhotoCount || 0),
       'digitalCardConfig.address': matched.address || currentCardConfig.address || '',
       'digitalCardConfig.mapsUrl': mapsDirUrl,
       'digitalCardConfig.googleReview': currentCardConfig.googleReview || reviewLink,
@@ -146,6 +150,7 @@ exports.syncUserGoogleRating = async (userId, workspaceId = 'main') => {
             'workspaces.$.digitalCardConfig.googleReviewCount': matched.userRatingCount,
             'workspaces.$.digitalCardConfig.lastRatingSyncedAt': new Date(),
             'workspaces.$.digitalCardConfig.googlePlaceId': matched.placeId,
+            'workspaces.$.digitalCardConfig.googlePhotoCount': Number(matched.photoCount || currentCardConfig.googlePhotoCount || 0),
             'workspaces.$.digitalCardConfig.address': matched.address || currentCardConfig.address || '',
             'workspaces.$.digitalCardConfig.mapsUrl': mapsDirUrl,
             'workspaces.$.digitalCardConfig.googleReview': currentCardConfig.googleReview || reviewLink,

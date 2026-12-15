@@ -621,3 +621,112 @@ exports.runGbpAutoPilotNow = async (req, res) => {
     res.status(500).json({ success: false, message: error.message || 'Auto-pilot sync failed.' });
   }
 };
+
+// @route   GET /api/gbp/overview-hud
+exports.getGbpOverviewHud = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
+
+    let liveLocation = null;
+    let mediaSummary = null;
+    let localPosts = [];
+    let reviewsSummary = null;
+    let perfMetrics = null;
+    let placesMatch = null;
+    const warnings = [];
+    const apiStatus = {
+      placesApiActive: false,
+      gbpInfoApiActive: false,
+      gbpPerformanceApiActive: false,
+      gbpReviewsPostsActive: false,
+      warnings
+    };
+
+    const searchQuery = [ctx.businessName, ctx.address].filter(Boolean).join(' ').trim();
+
+    const [placesSettled, locSettled, mediaSettled, postsSettled, reviewsSettled, perfSettled, socialCount] = await Promise.all([
+      searchQuery
+        ? googlePlacesService.searchGoogleBusiness(searchQuery).then((r) => r[0] || null).catch((e) => {
+            warnings.push(`Places API: ${e.message}`);
+            return null;
+          })
+        : Promise.resolve(null),
+      accessToken && cfg?.locationName
+        ? googleBusinessService.getLiveLocation(accessToken, cfg.locationName).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listLocationMedia(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listReviews(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.locationName
+        ? googleBusinessService.fetchPerformanceMetrics(accessToken, cfg.locationName, 30).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      Post.countDocuments({ userId }).catch(() => 0)
+    ]);
+
+    if (placesSettled) {
+      placesMatch = placesSettled;
+      apiStatus.placesApiActive = true;
+    }
+    if (locSettled?.ok) {
+      liveLocation = locSettled.d;
+      apiStatus.gbpInfoApiActive = true;
+    } else if (locSettled?.e) {
+      warnings.push(`GBP Business Info API: ${googleBusinessService.classifyGbpApiError(locSettled.e).message}`);
+    }
+    if (mediaSettled?.ok) {
+      mediaSummary = mediaSettled.d;
+      apiStatus.gbpReviewsPostsActive = true;
+    }
+    if (postsSettled?.ok) {
+      localPosts = Array.isArray(postsSettled.d) ? postsSettled.d : [];
+      apiStatus.gbpReviewsPostsActive = true;
+    } else if (postsSettled?.e) {
+      warnings.push(`GBP Posts/Reviews v4 API: ${googleBusinessService.classifyGbpApiError(postsSettled.e).message}`);
+    }
+    if (reviewsSettled?.ok) {
+      reviewsSummary = reviewsSettled.d;
+      apiStatus.gbpReviewsPostsActive = true;
+    }
+    if (perfSettled?.ok) {
+      perfMetrics = perfSettled.d;
+      apiStatus.gbpPerformanceApiActive = true;
+    } else if (perfSettled?.e) {
+      warnings.push(`GBP Performance API: ${googleBusinessService.classifyGbpApiError(perfSettled.e).message}`);
+    }
+
+    const audit = await googleBusinessService.auditProfileAndGenerateFill({
+      userId,
+      ctx,
+      liveLocation,
+      placesMatch,
+      localPostsCount: localPosts.length,
+      socialPostsCount: socialCount,
+      reviewsSummary
+    });
+
+    const hud = googleBusinessService.buildRankCommandSummary({
+      ctx,
+      liveLocation,
+      placesMatch,
+      mediaSummary,
+      localPosts,
+      reviewsSummary,
+      perfMetrics,
+      audit,
+      apiStatus
+    });
+
+    res.json({ success: true, data: hud });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to load GBP overview HUD.' });
+  }
+};

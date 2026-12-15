@@ -12,6 +12,7 @@ router.post('/disconnect', protect, googleBusinessController.disconnectGbpAccoun
 
 router.post('/audit', protect, googleBusinessController.auditGbpProfile);
 router.post('/apply-profile-fix', protect, googleBusinessController.applyGbpProfileFix);
+router.get('/overview-hud', protect, googleBusinessController.getGbpOverviewHud);
 router.post('/auto-pilot', protect, googleBusinessController.updateGbpAutoPilot);
 router.post('/auto-pilot/run-now', protect, googleBusinessController.runGbpAutoPilotNow);
 
