@@ -59,6 +59,9 @@ exports.getGbpStatus = async (req, res) => {
         autoPostEnabled: Boolean(gbp?.autoPostEnabled),
         lastAutoAuditAt: gbp?.lastAutoAuditAt || null,
         lastAutoPostAt: gbp?.lastAutoPostAt || null,
+        oauthClientHint: process.env.GOOGLE_CLIENT_ID
+          ? `${String(process.env.GOOGLE_CLIENT_ID).slice(0, 22)}...`
+          : '',
         recentSocialPosts: recentPosts.map((p) => ({
           _id: p._id,
           caption: p.caption || '',

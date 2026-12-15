@@ -726,9 +726,9 @@ Return STRICT valid JSON only (no markdown fences) with keys:
   "seoKeywords": ["6 high-intent local search keywords"],
   "recommendedPostIdea": "1 crisp Google Post idea",
   "weeklyPostDrafts": [
-    { "title": "Post 1 Title", "topicType": "STANDARD", "summary": "Ready GBP post 150-450 chars with location & phone CTA" },
-    { "title": "Post 2 Title", "topicType": "OFFER", "summary": "Ready GBP offer post 150-450 chars with location & phone CTA" },
-    { "title": "Post 3 Title", "topicType": "STANDARD", "summary": "Ready GBP trust post 150-450 chars with location & phone CTA" }
+    { "title": "Post 1 Title", "topicType": "STANDARD", "summary": "Ready policy-safe GBP post 150-450 chars with location mention & Call/Visit CTA (NO phone numbers, NO URLs, NO #hashtags)" },
+    { "title": "Post 2 Title", "topicType": "OFFER", "summary": "Ready policy-safe GBP offer post 150-450 chars with location mention (NO phone numbers, NO URLs, NO #hashtags)" },
+    { "title": "Post 3 Title", "topicType": "STANDARD", "summary": "Ready policy-safe GBP trust post 150-450 chars with location mention (NO phone numbers, NO URLs, NO #hashtags)" }
   ],
   "suggestedQaPairs": [
     { "question": "Customer FAQ 1", "answer": "Helpful SEO answer" },
@@ -741,12 +741,19 @@ Return STRICT valid JSON only (no markdown fences) with keys:
     const jsonMatch = String(raw || '').match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       const parsed = JSON.parse(jsonMatch[0]);
+      const parsedDrafts = Array.isArray(parsed.weeklyPostDrafts) && parsed.weeklyPostDrafts.length
+        ? parsed.weeklyPostDrafts.map((d) => ({
+            ...d,
+            summary: sanitizeAndValidateGbpPost(d?.summary || '').cleanedSummary || d?.summary || ''
+          }))
+        : aiSuggestions.weeklyPostDrafts;
+
       aiSuggestions = {
         ...aiSuggestions,
         ...parsed,
         secondaryCategories: Array.isArray(parsed.secondaryCategories) && parsed.secondaryCategories.length ? parsed.secondaryCategories : aiSuggestions.secondaryCategories,
         seoKeywords: Array.isArray(parsed.seoKeywords) && parsed.seoKeywords.length ? parsed.seoKeywords : aiSuggestions.seoKeywords,
-        weeklyPostDrafts: Array.isArray(parsed.weeklyPostDrafts) && parsed.weeklyPostDrafts.length ? parsed.weeklyPostDrafts : aiSuggestions.weeklyPostDrafts,
+        weeklyPostDrafts: parsedDrafts,
         suggestedQaPairs: Array.isArray(parsed.suggestedQaPairs) && parsed.suggestedQaPairs.length ? parsed.suggestedQaPairs : aiSuggestions.suggestedQaPairs,
         suggestedServices: Array.isArray(parsed.suggestedServices) && parsed.suggestedServices.length ? parsed.suggestedServices : aiSuggestions.suggestedServices
       };

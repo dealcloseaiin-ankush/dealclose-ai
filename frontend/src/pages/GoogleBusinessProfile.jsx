@@ -791,6 +791,25 @@ export default function GoogleBusinessProfile() {
                   ? `Connected: ${gbpStatus.connectedEmail || 'Google Account'}${gbpStatus.locationTitle ? ` • Location: ${gbpStatus.locationTitle}` : ' (Select location)'}`
                   : 'Apna Google account link karein taaki AI seedhe Google Reviews par reply aur GBP Posts publish kar sake.'}
               </p>
+              {!gbpStatus.connected && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-gray-400">
+                  <span>
+                    Redirect URI: <code className="text-blue-300">{`${window.location.origin}/google-business`}</code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('Redirect URI', `${window.location.origin}/google-business`)}
+                    className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-700 text-gray-200 hover:border-blue-500"
+                  >
+                    Copy URI
+                  </button>
+                  {gbpStatus.oauthClientHint && (
+                    <span className="text-amber-300/90">
+                      Active OAuth Client: <code>{gbpStatus.oauthClientHint}</code>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {gbpStatus.connected ? (
