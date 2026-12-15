@@ -282,13 +282,116 @@ exports.listLocalPosts = async (accessToken, accountName, locationName) => {
   return res.data?.localPosts || [];
 };
 
+const PROHIBITED_GBP_PATTERNS = [
+  { regex: /\b(casino|satta|matka|betting|gambl(?:e|ing)|rummy\s*cash|teen\s*patti\s*real)\b/i, reason: 'Gambling / betting terms Google Business Profile par restricted hain (account suspend ho sakta hai).' },
+  { regex: /\b(escort|adult\s*service|xxx|porn|nude|sex\s*chat)\b/i, reason: 'Adult / NSFW content Google Business Profile par strictly banned hai.' },
+  { regex: /\b(first\s*copy|1st\s*copy|replica\s*watch|fake\s*brand|counterfeit)\b/i, reason: 'Counterfeit / first-copy product claims Google profile suspend kar sakte hain.' },
+  { regex: /\b(free\s*cash|get\s*rich\s*quick|guaranteed\s*profit|100%\s*sure\s*shot|double\s*your\s*money|lottery\s*winner)\b/i, reason: 'Deceptive / financial scam phrases Google policy ke khilaaf hain.' },
+  { regex: /\b(cure\s*cancer|miracle\s*cure|guaranteed\s*weight\s*loss|steroid)\b/i, reason: 'Unsubstantiated medical / miracle health claims Google par reject hote hain.' }
+];
+
+const sanitizeAndValidateGbpPost = (rawSummary = '') => {
+  const original = String(rawSummary || '').trim();
+  const warnings = [];
+  const reasons = [];
+
+  if (!original) {
+    return {
+      allowed: false,
+      cleanedSummary: '',
+      warnings: [],
+      reasons: ['Post text khaali hai — kripya valid offer ya update likhein.']
+    };
+  }
+
+  for (const rule of PROHIBITED_GBP_PATTERNS) {
+    if (rule.regex.test(original)) {
+      reasons.push(rule.reason);
+    }
+  }
+
+  const nearMeCount = (original.match(/\bnear\s+me\b/gi) || []).length;
+  if (nearMeCount > 1) {
+    reasons.push('"near me" keyword stuffing detected — Google spam filter isse suspend/reject kar sakta hai.');
+  }
+
+  let cleaned = original;
+
+  if (/https?:\/\/\S+|www\.\S+|wa\.me\/\S+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/https?:\/\/\S+|www\.\S+|wa\.me\/\S+/gi, '');
+    warnings.push('Raw website/WhatsApp links post text se hata kar CTA button ke liye rakhe gaye (Google Post Policy).');
+  }
+
+  const phoneRegex = /(?:\+?\d[\d\s-]{8,14}\d)/g;
+  if (phoneRegex.test(cleaned)) {
+    cleaned = cleaned
+      .replace(/(?:📞|☎️|📱)?\s*(?:call|whatsapp|contact|mob|phone)?\s*[:/-]?\s*(?:\+?\d[\d\s-]{8,14}\d)/gi, 'Tap Call / Order button below')
+      .replace(phoneRegex, '');
+    warnings.push('Phone numbers post text se hataye gaye (Google GBP Posts me phone number CTA button ke zariye jaata hai).');
+  }
+
+  if (/#[\p{L}\p{N}_]+/u.test(cleaned)) {
+    cleaned = cleaned.replace(/#([\p{L}\p{N}_]+)/gu, '').trim();
+    warnings.push('Instagram #hashtags hataye gaye taaki Google Business Profile spam na maane.');
+  }
+
+  if (/@[\w.]+/.test(cleaned)) {
+    cleaned = cleaned.replace(/@[\w.]+/g, '').trim();
+    warnings.push('Instagram @mentions post text se hataye gaye.');
+  }
+
+  const igSpamRegex = /\b(link\s+in\s+(?:the\s+)?bio|tag\s+\d+\s+friends|follow\s+(?:us\s+)?for\s+more|comment\s+["'\w]+\s+to\s+get\s+dm|dm\s+for\s+price)\b/gi;
+  if (igSpamRegex.test(cleaned)) {
+    cleaned = cleaned.replace(igSpamRegex, 'Visit our store or tap the button below');
+    warnings.push('Instagram-only CTA ("link in bio" / "DM" / "tag friends") ko Google-friendly CTA me badla gaya.');
+  }
+
+  // Collapse multi-spaces/blank lines and trim cleanly under 1450 chars
+  cleaned = cleaned
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^[,.\-:\s]+|[,.\-:\s]+$/g, '')
+    .trim()
+    .slice(0, 1450);
+
+  // Convert excessive ALL-CAPS shouting lines to normal readable text
+  const alphaChars = (cleaned.match(/[A-Za-z]/g) || []).length;
+  const upperChars = (cleaned.match(/[A-Z]/g) || []).length;
+  if (alphaChars >= 25 && upperChars / alphaChars > 0.8) {
+    cleaned = cleaned.toLowerCase().replace(/(^\s*\w|[.!?]\s+\w)/g, (m) => m.toUpperCase());
+    warnings.push('Excessive ALL CAPS text ko readable case me badla gaya (anti-spam check).');
+  }
+
+  if (cleaned.length < 20) {
+    reasons.push('Hashtags/links hatane ke baad post text bahut chhota (20 chars se kam) reh gaya — kam se kam 1-2 meaningful lines likhein.');
+  }
+
+  return {
+    allowed: reasons.length === 0,
+    cleanedSummary: cleaned,
+    warnings: Array.from(new Set(warnings)),
+    reasons
+  };
+};
+
+exports.sanitizeAndValidateGbpPost = sanitizeAndValidateGbpPost;
+
 exports.createLocalPost = async (accessToken, accountName, locationName, { summary, topicType = 'STANDARD', mediaUrl = '', ctaType = 'LEARN_MORE', ctaUrl = '' }) => {
   const v4Path = buildV4LocationPath(accountName, locationName);
   if (!v4Path) throw new Error('GBP account & location are required to publish a post.');
 
+  const safety = sanitizeAndValidateGbpPost(summary);
+  if (!safety.allowed) {
+    const err = new Error(`GBP Anti-Ban Guard blocked this post: ${safety.reasons.join(' ')}`);
+    err.status = 400;
+    err.blockedBySafetyGuard = true;
+    err.safetyReasons = safety.reasons;
+    throw err;
+  }
+
   const body = {
     languageCode: 'en-IN',
-    summary: String(summary || '').trim().slice(0, 1500),
+    summary: safety.cleanedSummary.slice(0, 1500),
     topicType
   };
 
@@ -429,23 +532,26 @@ exports.fetchLiveSearchKeywords = async ({
   }
 
   // 2. Live Google Search Autocomplete (Real Indian customer search queries around business/city/category)
-  const cleanCity = String(city || '').split(',')[0].trim();
-  const cleanCat = String(category || '').split(/[,&/]+/)[0].trim();
+  const addressParts = String(city || '').split(',').map((s) => s.trim()).filter((s) => s && !/^india$/i.test(s));
+  const cleanCity = addressParts.length >= 2 ? addressParts[addressParts.length - 2] : (addressParts[0] || '');
+  const cleanCat = String(category || '').split(/[,&/]+/)[0].trim() || 'hardware store';
   const topProd = products
     .map((p) => (typeof p === 'string' ? p : p?.name))
     .filter(Boolean)[0] || '';
   const queries = Array.from(new Set([
-    [cleanCat, cleanCity].filter(Boolean).join(' in ').trim(),
-    [businessName, cleanCity].filter(Boolean).join(' ').trim(),
-    topProd ? [topProd, cleanCity].filter(Boolean).join(' ').trim() : ''
-  ].filter((q) => q.length >= 4))).slice(0, 3);
+    cleanCity ? `${cleanCat} ${cleanCity}`.trim() : '',
+    cleanCat ? `${cleanCat} near me`.trim() : '',
+    topProd ? `${topProd} dealer near me`.trim() : '',
+    cleanCity && businessName ? `${businessName} ${cleanCity}`.trim() : (businessName ? String(businessName).trim() : '')
+  ].filter((q) => q.length >= 4))).slice(0, 4);
 
   await Promise.allSettled(
     queries.map(async (q) => {
       try {
         const res = await axios.get('https://suggestqueries.google.com/complete/search', {
           params: { client: 'firefox', gl: 'in', hl: 'en', q },
-          timeout: 2500
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          timeout: 3000
         });
         const list = Array.isArray(res.data?.[1]) ? res.data[1] : [];
         list.slice(0, 4).forEach((term) => {
@@ -566,17 +672,17 @@ exports.auditProfileAndGenerateFill = async ({
       {
         title: 'Fresh Stock & Wholesale Rate Update',
         topicType: 'STANDARD',
-        summary: `🏗️ ${effectiveName}${effectiveAddress ? ` — ${effectiveAddress}` : ''}\nGenuine branded materials at competitive wholesale & retail rates! Ready stock available for immediate billing & site delivery.\n📞 Call / WhatsApp: ${effectivePhone || 'Contact store'} for today's rate card.`
+        summary: `🏗️ ${effectiveName}${effectiveAddress ? ` — ${effectiveAddress}` : ''}\nGenuine branded materials at competitive wholesale & retail rates! Ready stock available for immediate billing & site delivery. Tap the button below for today's rate card.`
       },
       {
         title: 'Festival / Contractor Bulk Offer',
         topicType: 'OFFER',
-        summary: `🎉 Special Contractor & Bulk Buyer Deals at ${effectiveName}!\nGet genuine brands, accurate billing & reliable delivery across ${cityGuess}.\n💬 Message us on WhatsApp or visit store with your requirement list for best quote.`
+        summary: `🎉 Special Contractor & Bulk Buyer Deals at ${effectiveName}!\nGet genuine brands, accurate billing & reliable delivery across ${cityGuess}. Visit our store or tap the Call / Order button below for best quote.`
       },
       {
         title: 'Customer Trust & Quality Guarantee',
         topicType: 'STANDARD',
-        summary: `⭐ Why customers trust ${effectiveName}?\n✅ 100% Genuine Branded Products\n✅ Transparent Billing & Instant Quotations\n✅ Prompt Support on Call & WhatsApp\n📍 Visit: ${effectiveAddress || cityGuess}`
+        summary: `⭐ Why customers trust ${effectiveName}?\n✅ 100% Genuine Branded Products\n✅ Transparent Billing & Instant Quotations\n✅ Visit us in ${cityGuess} or tap below to connect.`
       }
     ],
     suggestedQaPairs: [
@@ -722,23 +828,27 @@ Language: ${language}
 
 Rules:
 - Length: 120 to 600 characters (under Google's 1500 char limit).
-- No excessive hashtags (Google Business Posts perform best with 0-2 clean hashtags max, unlike Instagram).
-- Include clear benefit, location mention, and polite call-to-action (Visit shop or WhatsApp ${ctx.phone || 'us'}).
-- Return ONLY the ready-to-publish Google Post text.`;
+- STRICT GOOGLE POLICY: ZERO hashtags (#), ZERO @mentions, ZERO URLs/links inside post text, ZERO phone numbers in post text (Google CTA button handles call/link!).
+- Convert any Instagram casual phrases ("link in bio", "DM us") into local Google Business copy ("Visit our showroom" or "Tap button below").
+- Include clear benefit, location (${ctx.address || 'our city'}) mention, and natural SEO terms.
+- Return ONLY the clean ready-to-publish Google Post text.`;
 
   try {
-    const postText = await aiService.generateAIResponse(prompt, `You write crisp local SEO posts for ${ctx.businessName}.`, 'whatsapp', userId, 'gbp-post-writer');
+    const postText = await aiService.generateAIResponse(prompt, `You write policy-safe local SEO posts for ${ctx.businessName}. Never include hashtags, phone numbers, URLs, or spam words.`, 'whatsapp', userId, 'gbp-post-writer');
     if (postText && String(postText).trim()) {
-      return String(postText).trim().slice(0, 1500);
+      const checked = sanitizeAndValidateGbpPost(String(postText).trim());
+      if (checked.allowed && checked.cleanedSummary) {
+        return checked.cleanedSummary;
+      }
     }
   } catch (err) {
     console.warn('[GBP Post Writer AI Fallback]:', err.message);
   }
 
-  const baseCopy = String(sourceCaption || topic || 'Special offers & genuine products now available!').replace(/#\S+/g, '').trim();
+  const baseCopy = String(sourceCaption || topic || 'Special offers & genuine products now available!').trim();
   const locLine = ctx.address ? `\n📍 Visit us: ${ctx.address}` : '';
-  const contactLine = ctx.phone ? `\n📞 Call / WhatsApp: ${ctx.phone}` : '';
-  return `${ctx.businessName}: ${baseCopy}${locLine}${contactLine}`.trim().slice(0, 1500);
+  const fallbackRaw = `${ctx.businessName}: ${baseCopy}${locLine}\nTap the button below to call or view our catalog.`.trim();
+  return sanitizeAndValidateGbpPost(fallbackRaw).cleanedSummary || `${ctx.businessName}: Genuine products & local service available now${locLine}. Tap below to connect.`;
 };
 
 exports.classifyGbpApiError = classifyGbpApiError;

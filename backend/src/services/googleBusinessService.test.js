@@ -96,3 +96,26 @@ describe('googleBusinessService 22-point Grexa-style audit', () => {
     expect(updatedCtx.gbpFaqs.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('googleBusinessService Anti-Ban Post Guard', () => {
+  it('sanitizes Instagram hashtags, @mentions, links, and phone numbers from GBP posts', () => {
+    const rawIgCaption = 'Mega Paint & Cement Offer at Ganesh Traders! Visit us at https://dealcloseai.in or call +91 94255-74230. Link in bio! #AsianPaints #Sarangarh #Hardware @dealcloseai';
+    const result = googleBusinessService.sanitizeAndValidateGbpPost(rawIgCaption);
+
+    expect(result.allowed).toBe(true);
+    expect(result.cleanedSummary).not.toContain('#AsianPaints');
+    expect(result.cleanedSummary).not.toContain('@dealcloseai');
+    expect(result.cleanedSummary).not.toContain('https://');
+    expect(result.cleanedSummary).not.toContain('94255');
+    expect(result.warnings.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('blocks bannable gambling, counterfeit, or keyword-stuffed GBP posts before hitting Google API', () => {
+    const risky = googleBusinessService.sanitizeAndValidateGbpPost(
+      'Best shop near me best hardware near me! First copy brands & free cash lottery offer!'
+    );
+
+    expect(risky.allowed).toBe(false);
+    expect(risky.reasons.length).toBeGreaterThanOrEqual(2);
+  });
+});

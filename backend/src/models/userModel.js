@@ -44,7 +44,12 @@ const gbpConfigSchema = new Schema({
   accountDisplayName: { type: String, default: '' },
   locationName: { type: String, default: '' },
   locationTitle: { type: String, default: '' },
-  lastSyncedAt: { type: Date }
+  lastSyncedAt: { type: Date },
+  autoSyncEnabled: { type: Boolean, default: true },
+  autoReplyEnabled: { type: Boolean, default: false },
+  autoPostEnabled: { type: Boolean, default: false },
+  lastAutoAuditAt: { type: Date },
+  lastAutoPostAt: { type: Date }
 }, { _id: false });
 
 const userSchema = new Schema({

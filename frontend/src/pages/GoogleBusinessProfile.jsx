@@ -388,6 +388,9 @@ export default function GoogleBusinessProfile() {
         ctaUrl: postDraft.ctaUrl || digitalCardUrl
       });
       toast.success(res.data?.message || 'Google Business Profile par post live ho gaya! 🎉');
+      if (Array.isArray(res.data?.sanitizedWarnings) && res.data.sanitizedWarnings.length > 0) {
+        toast(`🛡️ Anti-Ban Clean: ${res.data.sanitizedWarnings[0]}`, { icon: '🛡️' });
+      }
       setPostDraft((prev) => ({ ...prev, topic: '', summary: '' }));
       await handleLoadLocalPosts();
     } catch (err) {
@@ -395,9 +398,42 @@ export default function GoogleBusinessProfile() {
       if (data?.needsGbpApproval) {
         setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
       }
-      toast.error(data?.message || 'Google Post publish fail hua.');
+      if (data?.blockedBySafetyGuard) {
+        toast.error(data.message || 'GBP Anti-Ban Guard ne unsafe post block kiya!', { duration: 6000 });
+      } else {
+        toast.error(data?.message || 'Google Post publish fail hua.');
+      }
     } finally {
       setPublishingPost(false);
+    }
+  };
+
+  const handleToggleAutoPilot = async (field, nextVal) => {
+    try {
+      setGbpStatus((prev) => ({ ...prev, [field]: nextVal }));
+      await api.post('/gbp/auto-pilot', {
+        workspaceId: activeWorkspaceId || 'main',
+        [field]: nextVal
+      });
+      toast.success('GBP Auto-Pilot setting update ho gayi! ⚡');
+    } catch (err) {
+      toast.error('Auto-Pilot setting save nahi ho paayi.');
+      await loadGbpStatus(activeWorkspaceId || 'main');
+    }
+  };
+
+  const handleRunAutoPilotNow = async () => {
+    setSyncingRating(true);
+    try {
+      const res = await api.post('/gbp/auto-pilot/run-now', {
+        workspaceId: activeWorkspaceId || 'main'
+      });
+      toast.success(res.data?.message || 'GBP Auto-Pilot sync complete! ⚡');
+      await Promise.all([loadUserProfile(), loadGbpStatus(activeWorkspaceId || 'main')]);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Auto-Pilot run fail hua.');
+    } finally {
+      setSyncingRating(false);
     }
   };
 
@@ -543,8 +579,9 @@ export default function GoogleBusinessProfile() {
     setSaving(true);
     try {
       await persistGbpFields(nextValues);
-      toast.success(`"${place.name}" Google Business connect ho gaya!`);
+      toast.success(`"${place.name}" Google Business connect ho gaya! Keywords & Audit sync ho raha hai...`);
       setSearchResults([]);
+      api.post('/gbp/auto-pilot/run-now', { workspaceId: activeWorkspaceId || 'main' }).catch(() => {});
     } catch (err) {
       toast.error(err.response?.data?.message || 'Save karne me error aaya.');
     } finally {
@@ -792,6 +829,48 @@ export default function GoogleBusinessProfile() {
               })}
             </div>
           )}
+
+          {/* ⚡ GBP Auto-Pilot Bar */}
+          <div className="pt-2.5 border-t border-gray-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-black text-emerald-400">⚡ Auto-Pilot:</span>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 border border-gray-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gbpStatus.autoSyncEnabled !== false}
+                  onChange={(e) => handleToggleAutoPilot('autoSyncEnabled', e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>6-Hr Star Rating &amp; Keywords</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 border border-gray-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(gbpStatus.autoReplyEnabled)}
+                  onChange={(e) => handleToggleAutoPilot('autoReplyEnabled', e.target.checked)}
+                  className="accent-purple-500"
+                />
+                <span>Auto-Reply Reviews</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/60 border border-gray-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(gbpStatus.autoPostEnabled)}
+                  onChange={(e) => handleToggleAutoPilot('autoPostEnabled', e.target.checked)}
+                  className="accent-blue-500"
+                />
+                <span>Policy-Safe Weekly Auto-Post</span>
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={handleRunAutoPilotNow}
+              disabled={syncingRating}
+              className="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold disabled:opacity-50"
+            >
+              {syncingRating ? 'Syncing...' : 'Run Rating + Keywords Now 🔄'}
+            </button>
+          </div>
 
           {gbpWarning?.needsGbpApproval && (
             <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3 text-[11px] text-amber-200 flex items-start gap-2.5">
@@ -1542,6 +1621,9 @@ export default function GoogleBusinessProfile() {
                 >
                   <Sparkles size={12} /> {generatingPostDraft ? 'Writing...' : 'AI Write Post'}
                 </button>
+              </div>
+              <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl px-3 py-2 text-[10px] text-emerald-200">
+                🛡️ <strong>GBP Anti-Ban Guard Active:</strong> Instagram #hashtags, @mentions, raw links/phone numbers aur risky spam words publish se pehle automatically clean/block hote hain taaki Google account safe rahe.
               </div>
 
               <input

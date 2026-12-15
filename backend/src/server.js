@@ -17,6 +17,7 @@ const compression = require('compression'); // 🚀 NEW: Import compression
 // 🚀 NEW: Schedule background jobs like trash cleanup
 require('../jobs/trashCleanup'); // Cron job ko start karne ke liye
 const { scheduleTokenRefreshJob } = require('./workers/tokenRefreshWorker');
+const { scheduleGbpAutomationJob } = require('./workers/gbpAutomationWorker');
 const { createMetaReviewerAccount } = require('./controllers/authController'); // 🚀 NEW: Import reviewer account creator
 const app = require('./app');
 const http = require('http');
@@ -134,3 +135,5 @@ mongoose.connect(process.env.MONGO_URI, {
 
 // Schedule the daily Instagram token refresh job
 scheduleTokenRefreshJob();
+// Schedule 6-hourly Google Business Profile Auto-Pilot (rating, keywords, audit & guarded automation)
+scheduleGbpAutomationJob();

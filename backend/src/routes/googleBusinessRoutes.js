@@ -12,6 +12,8 @@ router.post('/disconnect', protect, googleBusinessController.disconnectGbpAccoun
 
 router.post('/audit', protect, googleBusinessController.auditGbpProfile);
 router.post('/apply-profile-fix', protect, googleBusinessController.applyGbpProfileFix);
+router.post('/auto-pilot', protect, googleBusinessController.updateGbpAutoPilot);
+router.post('/auto-pilot/run-now', protect, googleBusinessController.runGbpAutoPilotNow);
 
 router.get('/reviews', protect, googleBusinessController.getGbpReviews);
 router.post('/reviews/ai-reply', protect, googleBusinessController.generateAiReviewReply);

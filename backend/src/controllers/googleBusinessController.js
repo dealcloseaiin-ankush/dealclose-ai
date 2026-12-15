@@ -2,6 +2,7 @@ const User = require('../models/userModel');
 const Post = require('../models/postModel');
 const googleBusinessService = require('../services/googleBusinessService');
 const googlePlacesService = require('../services/googlePlacesService');
+const { runWorkspaceGbpAutoPilot } = require('../workers/gbpAutomationWorker');
 
 const getWorkspaceScope = (workspaceId = 'main') => {
   const clean = String(workspaceId || 'main').trim();
@@ -53,6 +54,11 @@ exports.getGbpStatus = async (req, res) => {
         locationName: gbp?.locationName || '',
         locationTitle: gbp?.locationTitle || '',
         lastSyncedAt: gbp?.lastSyncedAt || null,
+        autoSyncEnabled: gbp?.autoSyncEnabled !== false,
+        autoReplyEnabled: Boolean(gbp?.autoReplyEnabled),
+        autoPostEnabled: Boolean(gbp?.autoPostEnabled),
+        lastAutoAuditAt: gbp?.lastAutoAuditAt || null,
+        lastAutoPostAt: gbp?.lastAutoPostAt || null,
         recentSocialPosts: recentPosts.map((p) => ({
           _id: p._id,
           caption: p.caption || '',
@@ -189,7 +195,10 @@ exports.selectGbpLocation = async (req, res) => {
       locationTitle,
       lastSyncedAt: new Date()
     });
-    res.json({ success: true, message: `Location "${locationTitle || locationName}" selected!` });
+    setImmediate(() => {
+      runWorkspaceGbpAutoPilot(userId, workspaceId, { force: true }).catch(() => {});
+    });
+    res.json({ success: true, message: `Location "${locationTitle || locationName}" selected! Auto-Sync & Keyword Audit background me start ho gaya hai.` });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -539,20 +548,76 @@ exports.publishGbpPost = async (req, res) => {
       });
     }
 
+    const safety = googleBusinessService.sanitizeAndValidateGbpPost(summary);
+    if (!safety.allowed) {
+      return res.status(400).json({
+        success: false,
+        blockedBySafetyGuard: true,
+        safetyReasons: safety.reasons,
+        message: `🛡️ GBP Anti-Ban Guard: ${safety.reasons.join(' ')}`
+      });
+    }
+
     const post = await googleBusinessService.createLocalPost(
       accessToken,
       cfg.accountName,
       cfg.locationName,
-      { summary, topicType, mediaUrl, ctaType, ctaUrl }
+      { summary: safety.cleanedSummary, topicType, mediaUrl, ctaType, ctaUrl }
     );
-    res.json({ success: true, post, message: 'Google Business Profile par post live publish ho gaya! 🎉' });
+    res.json({
+      success: true,
+      post,
+      sanitizedWarnings: safety.warnings,
+      message: safety.warnings.length > 0
+        ? 'Google Business Profile par post policy-safe clean karke live publish ho gaya! 🛡️🎉'
+        : 'Google Business Profile par post live publish ho gaya! 🎉'
+    });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);
     res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
       success: false,
+      blockedBySafetyGuard: Boolean(error.blockedBySafetyGuard),
+      safetyReasons: error.safetyReasons || [],
       message: info.message,
       needsGbpApproval: info.needsGbpApproval,
       helpText: info.helpText
     });
+  }
+};
+
+// @route   POST /api/gbp/auto-pilot
+exports.updateGbpAutoPilot = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', autoSyncEnabled, autoReplyEnabled, autoPostEnabled } = req.body;
+    const patch = {};
+    if (typeof autoSyncEnabled === 'boolean') patch.autoSyncEnabled = autoSyncEnabled;
+    if (typeof autoReplyEnabled === 'boolean') patch.autoReplyEnabled = autoReplyEnabled;
+    if (typeof autoPostEnabled === 'boolean') patch.autoPostEnabled = autoPostEnabled;
+
+    if (Object.keys(patch).length > 0) {
+      await updateWorkspaceGbpConfig(userId, workspaceId, patch);
+    }
+    res.json({ success: true, message: 'GBP Auto-Pilot settings saved! ⚡' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @route   POST /api/gbp/auto-pilot/run-now
+exports.runGbpAutoPilotNow = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main' } = req.body;
+    const result = await runWorkspaceGbpAutoPilot(userId, workspaceId, { force: true });
+    res.json({
+      success: true,
+      summary: result.summary,
+      message: result.summary?.ratingSynced
+        ? `Live Sync Complete: ${result.summary.rating || '-'}★ (${result.summary.reviewCount || 0} reviews) & ${result.summary.keywordsFound || 0} SEO keywords refreshed!`
+        : `GBP Audit & ${result.summary?.keywordsFound || 0} SEO keywords refreshed!`
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Auto-pilot sync failed.' });
   }
 };
