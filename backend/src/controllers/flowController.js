@@ -1,5 +1,6 @@
 const Flow = require('../models/flowModel');
 const User = require('../models/userModel');
+const Lead = require('../models/leadModel');
 
 const buildFlowSaveQuery = ({ userId, name, workspaceId, platform }) => {
   const isMainWorkspace = !workspaceId || workspaceId === 'main';
@@ -494,6 +495,235 @@ async function getIndustryStarterFlows(req, res) {
   }
 }
 
+const evaluateFlowDiagnostics = ({
+  user = {},
+  targetFlow = null,
+  allFlows = [],
+  workspaceId = 'main',
+  platform = 'whatsapp',
+  leadStats = {}
+}) => {
+  const effectiveWsId = targetFlow?.workspaceId || workspaceId || 'main';
+  const effectivePlatform = targetFlow?.platform || platform || 'whatsapp';
+  const isMain = !effectiveWsId || effectiveWsId === 'main' || effectiveWsId === 'ws_main';
+  const workspaces = Array.isArray(user?.workspaces) ? user.workspaces : [];
+  const branchWs = !isMain
+    ? workspaces.find((w) => String(w._id) === String(effectiveWsId) || (w.name && w.name.toLowerCase() === String(effectiveWsId).toLowerCase()))
+    : null;
+
+  const branchName = isMain
+    ? (user?.businessName || 'Main Business')
+    : (branchWs?.name || effectiveWsId);
+
+  // 1. Live Channel Connection Check (Branch-specific first, Main fallback)
+  let channelConnected = false;
+  let credentialSource = 'missing';
+  let channelIdentifier = '';
+
+  if (effectivePlatform === 'instagram') {
+    const branchIg = branchWs?.instagramConfig || branchWs?.igConfig || {};
+    const mainIg = user?.instagramConfig || user?.igConfig || {};
+    const branchIgId = branchIg.instagramBusinessAccountId || branchIg.facebookPageId || branchIg.instagramAccountId;
+    const mainIgId = mainIg.instagramBusinessAccountId || mainIg.facebookPageId || mainIg.instagramAccountId;
+    if (branchIg.accessToken && branchIgId) {
+      channelConnected = true;
+      credentialSource = 'branch';
+      channelIdentifier = branchIg.username ? `@${branchIg.username}` : String(branchIgId);
+    } else if (mainIg.accessToken && mainIgId) {
+      channelConnected = true;
+      credentialSource = isMain ? 'main' : 'main_fallback';
+      channelIdentifier = mainIg.username ? `@${mainIg.username}` : String(mainIgId);
+    }
+  } else {
+    const branchWa = branchWs?.whatsappConfig || {};
+    const mainWa = user?.whatsappConfig || {};
+    if (branchWa.accessToken && branchWa.phoneNumberId) {
+      channelConnected = true;
+      credentialSource = 'branch';
+      channelIdentifier = branchWa.displayPhoneNumber || String(branchWa.phoneNumberId);
+    } else if (mainWa.accessToken && mainWa.phoneNumberId) {
+      channelConnected = true;
+      credentialSource = isMain ? 'main' : 'main_fallback';
+      channelIdentifier = mainWa.displayPhoneNumber || String(mainWa.phoneNumberId);
+    }
+  }
+
+  // 2. Graph & Trigger Diagnostics
+  const nodes = Array.isArray(targetFlow?.flowData?.nodes) ? targetFlow.flowData.nodes : [];
+  const edges = Array.isArray(targetFlow?.flowData?.edges) ? targetFlow.flowData.edges : [];
+  const triggerNodes = nodes.filter((n) => n.type === 'trigger' || n.type === 'triggerNode');
+  const connectedTriggers = triggerNodes.filter((t) => edges.some((e) => e.source === t.id && e.target));
+
+  const keywordList = [];
+  const triggerTypes = [];
+  triggerNodes.forEach((t) => {
+    const tType = t.data?.triggerType || 'keyword';
+    triggerTypes.push(tType);
+    const kw = String(t.data?.keyword || t.data?.keywords || t.data?.trigger || '').trim();
+    if (kw) {
+      kw.split(/[,/|]+/).map((k) => k.trim().toLowerCase()).filter(Boolean).forEach((k) => keywordList.push(k));
+    }
+  });
+
+  // 3. Cross-flow Keyword Conflicts on same platform
+  const samePlatformActiveFlows = (allFlows || []).filter(
+    (f) => (!targetFlow?._id || String(f._id) !== String(targetFlow._id))
+      && f.isActive !== false
+      && (f.platform || 'whatsapp') === effectivePlatform
+  );
+  const keywordConflicts = [];
+  if (keywordList.length > 0) {
+    samePlatformActiveFlows.forEach((other) => {
+      const otherKws = [];
+      (other.flowData?.nodes || [])
+        .filter((n) => n.type === 'trigger' || n.type === 'triggerNode')
+        .forEach((ot) => {
+          const okw = String(ot.data?.keyword || ot.data?.keywords || ot.data?.trigger || '').trim();
+          if (okw) okw.split(/[,/|]+/).map((k) => k.trim().toLowerCase()).filter(Boolean).forEach((k) => otherKws.push(k));
+        });
+      const overlap = Array.from(new Set(keywordList.filter((k) => otherKws.includes(k))));
+      if (overlap.length > 0) {
+        keywordConflicts.push({
+          flowId: String(other._id),
+          flowName: other.name,
+          workspaceId: other.workspaceId || 'main',
+          keywords: overlap
+        });
+      }
+    });
+  }
+
+  const checks = [
+    {
+      key: 'saved',
+      label: 'Flow Saved in Database',
+      ok: Boolean(targetFlow?._id),
+      detail: targetFlow?._id ? `Saved (${targetFlow.name})` : 'Abhi save nahi hua hai — Save Flow 💾 dabayein.'
+    },
+    {
+      key: 'active',
+      label: 'Flow Active Status (ON/OFF)',
+      ok: targetFlow ? targetFlow.isActive !== false : false,
+      detail: !targetFlow
+        ? 'Save karne ke baad check hoga.'
+        : targetFlow.isActive !== false
+          ? 'ACTIVE ✅ — Webhook is flow ko run kar sakta hai.'
+          : 'PAUSED ⏸️ — Manage List me jaakar isse ACTIVE karein.'
+    },
+    {
+      key: 'branch_link',
+      label: 'Branch / Workspace Binding',
+      ok: isMain || Boolean(branchWs),
+      detail: isMain
+        ? `Linked to Main Business: ${branchName}`
+        : branchWs
+          ? `Linked to Branch: "${branchName}" (${credentialSource === 'branch' ? 'Dedicated Branch Number' : 'Shared Main Number + Smart Cross-Branch Routing'})`
+          : `Warning: Workspace "${effectiveWsId}" profile me nahi mila.`
+    },
+    {
+      key: 'channel',
+      label: `${effectivePlatform === 'instagram' ? 'Instagram' : 'WhatsApp'} Webhook & Token Connection`,
+      ok: channelConnected,
+      detail: channelConnected
+        ? `Connected (${credentialSource === 'branch' ? 'Dedicated Branch' : 'Main Account'}): ${channelIdentifier}`
+        : `${effectivePlatform === 'instagram' ? 'Instagram Page/Token' : 'WhatsApp Phone ID / Token'} connected nahi hai. Settings > Integrations check karein.`
+    },
+    {
+      key: 'trigger_wiring',
+      label: 'Trigger & Edge Wiring',
+      ok: connectedTriggers.length > 0 && (keywordList.length > 0 || triggerTypes.includes('business_selected')),
+      detail: connectedTriggers.length === 0
+        ? 'Start Trigger kisi next block se connected nahi hai.'
+        : (keywordList.length > 0
+            ? `Keywords active: ${keywordList.join(', ')}${!isMain && credentialSource === 'main_fallback' ? ' (Main number par seedha keyword bhejne par bhi trigger hoga!)' : ''}`
+            : triggerTypes.includes('business_selected')
+              ? 'Trigger mode: Branch Select hone par chalega ("When Business is Selected"). Direct keyword ke liye Keywords bhi add kar sakte hain.'
+              : 'Trigger me koi keyword set nahi hai.')
+    },
+    {
+      key: 'conflicts',
+      label: 'Keyword Conflict Check',
+      ok: keywordConflicts.length === 0,
+      detail: keywordConflicts.length === 0
+        ? 'Kisi doosre active flow se keyword clash nahi hai.'
+        : keywordConflicts.map((c) => `"${c.flowName}" (${c.workspaceId}) se [${c.keywords.join(', ')}] clash kar raha hai`).join('; ')
+    }
+  ];
+
+  const isLiveReady = checks.every((c) => c.ok);
+  const ownerPhoneTip = user?.ownerPhone
+    ? `Owner Testing Tip: Aapka number (${user.ownerPhone}) Owner Co-Pilot mode me rehta hai. Apne WhatsApp se is flow ko live test karne ke liye "${keywordList[0] ? `TEST ${keywordList[0]}` : 'TEST'}" bhejein ya kisi doosre customer number se message karein.`
+    : null;
+
+  return {
+    isLiveReady,
+    workspaceId: effectiveWsId,
+    branchName,
+    platform: effectivePlatform,
+    channelConnected,
+    credentialSource,
+    channelIdentifier,
+    keywords: keywordList,
+    triggerTypes,
+    keywordConflicts,
+    ownerPhoneTip,
+    leadStats: {
+      activeInThisFlow: leadStats.activeInThisFlow || 0,
+      aiPausedCount: leadStats.aiPausedCount || 0
+    },
+    checks
+  };
+};
+
+// @desc    Live Diagnostics for Flow + Branch + Channel Link Health
+// @route   GET /api/whatsapp/flows/diagnostics
+async function getFlowDiagnostics(req, res) {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { flowId, workspaceId = 'main', platform = 'whatsapp' } = req.query;
+
+    const [user, allFlows] = await Promise.all([
+      User.findById(userId).lean(),
+      Flow.find({ userId }).lean()
+    ]);
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const targetFlow = flowId
+      ? allFlows.find((f) => String(f._id) === String(flowId)) || null
+      : null;
+
+    let activeInThisFlow = 0;
+    const aiPausedCount = await Lead.countDocuments({
+      userId,
+      isAiPaused: true,
+      aiPausedUntil: { $gt: new Date() }
+    });
+    if (targetFlow?._id) {
+      activeInThisFlow = await Lead.countDocuments({
+        userId,
+        'activeFlowState.flowId': String(targetFlow._id)
+      });
+    }
+
+    const diagnostics = evaluateFlowDiagnostics({
+      user,
+      targetFlow,
+      allFlows,
+      workspaceId,
+      platform,
+      leadStats: { activeInThisFlow, aiPausedCount }
+    });
+
+    res.status(200).json({ success: true, data: diagnostics });
+  } catch (error) {
+    console.error('❌ [DEBUG] Flow Diagnostics Error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+}
+
 module.exports = {
   saveFlow,
   getFlows,
@@ -502,6 +732,8 @@ module.exports = {
   reassignFlow,
   toggleFlow,
   getIndustryStarterFlows,
+  getFlowDiagnostics,
+  evaluateFlowDiagnostics,
   buildFlowSaveQuery,
   buildFlowListQuery
 };

@@ -335,6 +335,25 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
   const mapsUrl = ws?.mapsUrl || card.mapsUrl || '';
   const aiName = ws?.aiName || user.aiName || businessName;
   const aiRules = ws?.aiRules || user.aiRules || '';
+  const products = Array.isArray(card.products) && card.products.length > 0
+    ? card.products
+    : (Array.isArray(user.brandKit?.products) ? user.brandKit.products : []);
+  const logo = card.logo || user.brandKit?.logo || '';
+  const coverPhoto = card.banner || card.coverPhoto || '';
+  const googleRating = Number(card.googleRating || 0);
+  const googleReviewCount = Number(card.googleReviewCount || card.userRatingCount || 0);
+  const secondaryCategories = Array.isArray(card.secondaryCategories) && card.secondaryCategories.length > 0
+    ? card.secondaryCategories
+    : (Array.isArray(ws?.secondaryCategories) && ws.secondaryCategories.length > 0
+        ? ws.secondaryCategories
+        : (Array.isArray(user.brandKit?.secondaryCategories) ? user.brandKit.secondaryCategories : []));
+  const seoKeywords = Array.isArray(card.seoKeywords) ? card.seoKeywords : [];
+  const suggestedServices = Array.isArray(card.suggestedServices) ? card.suggestedServices : [];
+  const gbpFaqs = Array.isArray(card.gbpFaqs) ? card.gbpFaqs : [];
+  const cleanPhoneDigits = String(phone || '').replace(/\D/g, '');
+  const whatsappLink = cleanPhoneDigits.length >= 10
+    ? `https://wa.me/${cleanPhoneDigits.length === 10 ? `91${cleanPhoneDigits}` : cleanPhoneDigits}`
+    : '';
 
   return {
     isMain,
@@ -350,58 +369,267 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
     googleReview,
     mapsUrl,
     aiName,
-    aiRules
+    aiRules,
+    products,
+    logo,
+    coverPhoto,
+    googleRating,
+    googleReviewCount,
+    secondaryCategories,
+    seoKeywords,
+    suggestedServices,
+    gbpFaqs,
+    whatsappLink
   };
 };
 
-exports.auditProfileAndGenerateFill = async ({ userId, ctx, liveLocation = null }) => {
-  const effectiveName = liveLocation?.title || ctx.businessName;
-  const effectiveDesc = liveLocation?.profile?.description || ctx.description || '';
-  const effectivePhone = liveLocation?.phoneNumbers?.primaryPhone || ctx.phone || '';
-  const effectiveWebsite = liveLocation?.websiteUri || ctx.website || '';
-  const effectiveAddress = (liveLocation?.storefrontAddress?.addressLines || []).join(', ') || ctx.address || '';
-  const hasHours = Boolean((liveLocation?.regularHours?.periods || []).length > 0 || ctx.openingHours);
-  const hasPlaceId = Boolean(ctx.googlePlaceId);
-  const hasCategories = Boolean(liveLocation?.categories?.primaryCategory?.displayName || ctx.category);
+exports.fetchLiveSearchKeywords = async ({
+  accessToken = null,
+  locationName = '',
+  businessName = '',
+  category = '',
+  city = '',
+  products = []
+}) => {
+  const realGbpSearchKeywords = [];
+  const googleTrendingKeywords = [];
 
+  // 1. Live Google Business Profile Performance API (Actual queries customers searched to find this profile)
+  if (accessToken && locationName) {
+    try {
+      const v1Loc = buildV1LocationPath(locationName);
+      const now = new Date();
+      const endYear = now.getUTCFullYear();
+      const endMonth = now.getUTCMonth() + 1;
+      const startDate = new Date(Date.UTC(endYear, now.getUTCMonth() - 3, 1));
+      const perfRes = await axios.get(
+        `https://businessprofileperformance.googleapis.com/v1/${v1Loc}/searchkeywords/impressions/monthly`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          params: {
+            'monthlyRange.start_month.year': startDate.getUTCFullYear(),
+            'monthlyRange.start_month.month': startDate.getUTCMonth() + 1,
+            'monthlyRange.end_month.year': endYear,
+            'monthlyRange.end_month.month': endMonth,
+            pageSize: 20
+          },
+          timeout: 4000
+        }
+      );
+      const rows = Array.isArray(perfRes.data?.searchKeywordsCounts) ? perfRes.data.searchKeywordsCounts : [];
+      rows.forEach((row) => {
+        const kw = String(row?.searchKeyword || '').trim();
+        if (!kw) return;
+        const val = Number(row?.insightsValue?.value || row?.insightsValue?.threshold || 0);
+        realGbpSearchKeywords.push({ keyword: kw, impressions: val });
+      });
+    } catch (_) {
+      // GBP Performance API quota/approval pending or offline — fall through cleanly
+    }
+  }
+
+  // 2. Live Google Search Autocomplete (Real Indian customer search queries around business/city/category)
+  const cleanCity = String(city || '').split(',')[0].trim();
+  const cleanCat = String(category || '').split(/[,&/]+/)[0].trim();
+  const topProd = products
+    .map((p) => (typeof p === 'string' ? p : p?.name))
+    .filter(Boolean)[0] || '';
+  const queries = Array.from(new Set([
+    [cleanCat, cleanCity].filter(Boolean).join(' in ').trim(),
+    [businessName, cleanCity].filter(Boolean).join(' ').trim(),
+    topProd ? [topProd, cleanCity].filter(Boolean).join(' ').trim() : ''
+  ].filter((q) => q.length >= 4))).slice(0, 3);
+
+  await Promise.allSettled(
+    queries.map(async (q) => {
+      try {
+        const res = await axios.get('https://suggestqueries.google.com/complete/search', {
+          params: { client: 'firefox', gl: 'in', hl: 'en', q },
+          timeout: 2500
+        });
+        const list = Array.isArray(res.data?.[1]) ? res.data[1] : [];
+        list.slice(0, 4).forEach((term) => {
+          const clean = String(term || '').trim();
+          if (clean && !googleTrendingKeywords.includes(clean)) {
+            googleTrendingKeywords.push(clean);
+          }
+        });
+      } catch (_) {}
+    })
+  );
+
+  return {
+    realGbpSearchKeywords: realGbpSearchKeywords.slice(0, 12),
+    googleTrendingKeywords: googleTrendingKeywords.slice(0, 12)
+  };
+};
+
+exports.auditProfileAndGenerateFill = async ({
+  userId,
+  ctx,
+  liveLocation = null,
+  placesMatch = null,
+  localPostsCount = 0,
+  socialPostsCount = 0,
+  reviewsSummary = null,
+  keywordInsights = { realGbpSearchKeywords: [], googleTrendingKeywords: [] }
+}) => {
+  const effectiveName = liveLocation?.title || placesMatch?.name || ctx.businessName || '';
+  const effectiveDesc = liveLocation?.profile?.description || ctx.description || '';
+  const effectivePhone = liveLocation?.phoneNumbers?.primaryPhone || placesMatch?.phoneNumber || ctx.phone || '';
+  const effectiveWebsite = liveLocation?.websiteUri || placesMatch?.website || ctx.website || '';
+  const effectiveAddress = (liveLocation?.storefrontAddress?.addressLines || []).join(', ') || placesMatch?.address || ctx.address || '';
+  const hasHours = Boolean((liveLocation?.regularHours?.periods || []).length > 0 || ctx.openingHours);
+  const effectivePlaceId = ctx.googlePlaceId || placesMatch?.placeId || '';
+  const hasPlaceId = Boolean(effectivePlaceId);
+  const effectiveMapsUrl = ctx.mapsUrl || placesMatch?.googleMapsUri || (effectivePlaceId ? `https://maps.google.com/?q=place_id:${effectivePlaceId}` : '');
+  const effectiveReviewLink = ctx.googleReview || (effectivePlaceId ? `https://search.google.com/local/writereview?placeid=${effectivePlaceId}` : '');
+  const effectivePrimaryCategory = liveLocation?.categories?.primaryCategory?.displayName || ctx.category || '';
+  const effectiveSecondaryCategories = (liveLocation?.categories?.additionalCategories || []).map((c) => c.displayName).filter(Boolean);
+  const mergedSecondaryCats = effectiveSecondaryCategories.length > 0 ? effectiveSecondaryCategories : (ctx.secondaryCategories || []);
+  const localityToken = String(effectiveAddress || '').split(',')[0]?.trim().toLowerCase() || '';
+  const hasLocalKeywordInDesc = Boolean(
+    effectiveDesc.trim() && (
+      (localityToken && effectiveDesc.toLowerCase().includes(localityToken)) ||
+      effectiveAddress.split(/[,\s]+/).some((w) => w.length >= 4 && effectiveDesc.toLowerCase().includes(w.toLowerCase()))
+    )
+  );
+  const productsList = Array.isArray(ctx.products) ? ctx.products : [];
+  const savedServicesCount = Array.isArray(ctx.suggestedServices) ? ctx.suggestedServices.length : 0;
+  const catalogTotalCount = productsList.length + savedServicesCount;
+  const totalPosts = Number(localPostsCount || 0) + Number(socialPostsCount || 0);
+  const totalReviews = Number(reviewsSummary?.totalReviewCount || placesMatch?.userRatingCount || ctx.googleReviewCount || 0);
+  const avgRating = Number(reviewsSummary?.averageRating || placesMatch?.rating || ctx.googleRating || 0);
+  const repliedReviewsCount = Array.isArray(reviewsSummary?.reviews)
+    ? reviewsSummary.reviews.filter((r) => Boolean(r.reviewReply?.comment)).length
+    : 0;
+  const hasReviews = Array.isArray(reviewsSummary?.reviews) && reviewsSummary.reviews.length > 0;
+
+  // Grexa-Style 22-Point Core GBP Checklist (Distilled actionable points across 108 Local SEO factors)
   const checks = [
-    { key: 'description', label: 'SEO Business Description', ok: effectiveDesc.trim().length >= 80, value: effectiveDesc ? `${effectiveDesc.slice(0, 70)}...` : 'Missing / Short' },
-    { key: 'address', label: 'Shop / Office Full Address', ok: Boolean(effectiveAddress.trim()), value: effectiveAddress || 'Missing' },
-    { key: 'phone', label: 'Primary Business Phone', ok: Boolean(effectivePhone.trim()), value: effectivePhone || 'Missing' },
-    { key: 'hours', label: 'Opening Hours / Timings', ok: hasHours, value: ctx.openingHours || ((liveLocation?.regularHours?.periods || []).length ? 'Synced from GBP' : 'Missing') },
-    { key: 'website', label: 'Website / Digital Card URL', ok: Boolean(effectiveWebsite.trim()), value: effectiveWebsite || 'Missing' },
-    { key: 'category', label: 'Business Category & Keywords', ok: hasCategories, value: ctx.category || liveLocation?.categories?.primaryCategory?.displayName || 'Missing' },
-    { key: 'placeId', label: 'Google Place ID & Review Booster', ok: hasPlaceId, value: ctx.googlePlaceId || 'Not Linked' }
+    { key: 'business_name', pillar: 'NAP & Basics', aiAutoFill: false, label: '1. Exact Store / Business Name (NAP)', ok: Boolean(effectiveName.trim()), value: effectiveName || 'Missing' },
+    { key: 'primary_category', pillar: 'Categories', aiAutoFill: true, label: '2. Primary Google Business Category', ok: Boolean(effectivePrimaryCategory.trim()), value: effectivePrimaryCategory || 'Missing' },
+    { key: 'secondary_categories', pillar: 'Categories', aiAutoFill: true, label: '3. Secondary Niche Categories', ok: mergedSecondaryCats.length > 0, value: mergedSecondaryCats.length > 0 ? mergedSecondaryCats.join(', ') : 'Missing (AI can suggest 3-5)' },
+    { key: 'description', pillar: 'Content & SEO', aiAutoFill: true, label: '4. SEO Business Description (150-750 chars)', ok: effectiveDesc.trim().length >= 120, value: effectiveDesc ? `${effectiveDesc.trim().length} chars: ${effectiveDesc.slice(0, 60)}...` : 'Missing / Short' },
+    { key: 'local_keywords', pillar: 'Content & SEO', aiAutoFill: true, label: '5. City & Area Keywords in Description', ok: hasLocalKeywordInDesc, value: hasLocalKeywordInDesc ? 'Locality keyword present' : 'Locality keyword missing' },
+    { key: 'address', pillar: 'NAP & Basics', aiAutoFill: false, label: '6. Complete Shop / Street Address', ok: Boolean(effectiveAddress.trim()), value: effectiveAddress || 'Missing' },
+    { key: 'phone', pillar: 'NAP & Basics', aiAutoFill: true, label: '7. Primary Contact Number', ok: Boolean(effectivePhone.trim()), value: effectivePhone || 'Missing' },
+    { key: 'hours', pillar: 'NAP & Basics', aiAutoFill: true, label: '8. Regular Business Opening Hours', ok: hasHours, value: ctx.openingHours || ((liveLocation?.regularHours?.periods || []).length ? 'Synced from GBP' : 'Missing') },
+    { key: 'website', pillar: 'Digital Links', aiAutoFill: true, label: '9. Website / Digital Card Link', ok: Boolean(effectiveWebsite.trim()), value: effectiveWebsite || 'Missing' },
+    { key: 'whatsapp_cta', pillar: 'Digital Links', aiAutoFill: true, label: '10. WhatsApp Instant Inquiry CTA', ok: Boolean(ctx.whatsappLink), value: ctx.whatsappLink || 'Add Business Phone' },
+    { key: 'placeId', pillar: 'Google Linking', aiAutoFill: 'partial', label: '11. Google Place ID Linked', ok: hasPlaceId, value: effectivePlaceId || 'Not Linked' },
+    { key: 'maps_url', pillar: 'Google Linking', aiAutoFill: 'partial', label: '12. Google Maps Direction Pin', ok: Boolean(effectiveMapsUrl), value: effectiveMapsUrl ? 'Maps Pin Active' : 'Missing' },
+    { key: 'review_link', pillar: 'Reviews & Trust', aiAutoFill: true, label: '13. Direct Google Review Booster Link', ok: Boolean(effectiveReviewLink), value: effectiveReviewLink ? 'Booster Link Ready' : 'Needs Place ID / Link' },
+    { key: 'logo_photo', pillar: 'Photos & Media', aiAutoFill: false, label: '14. Business Logo Uploaded', ok: Boolean(ctx.logo), value: ctx.logo ? 'Logo Set' : 'Upload Real Logo' },
+    { key: 'cover_photo', pillar: 'Photos & Media', aiAutoFill: false, label: '15. Shop Front / Cover Photo', ok: Boolean(ctx.coverPhoto), value: ctx.coverPhoto ? 'Cover Set' : 'Upload Real Shop Exterior Photo' },
+    { key: 'product_catalog', pillar: 'Catalog & Services', aiAutoFill: true, label: '16. Products / Services Catalog (>=3 items)', ok: catalogTotalCount >= 3, value: catalogTotalCount > 0 ? `${catalogTotalCount} item(s)/service(s) listed` : '0 items (AI can draft catalog)' },
+    { key: 'service_highlights', pillar: 'Catalog & Services', aiAutoFill: true, label: '17. Services & Wholesale/Retail USP', ok: Boolean(ctx.aiRules || effectiveDesc.length >= 150 || (ctx.seoKeywords || []).length > 0), value: (ctx.aiRules || effectiveDesc.length >= 150 || (ctx.seoKeywords || []).length > 0) ? 'Configured' : 'Needs Services Summary' },
+    { key: 'weekly_posts', pillar: 'Posts & Activity', aiAutoFill: true, label: '18. Active Google Business Updates/Posts', ok: totalPosts > 0, value: totalPosts > 0 ? `${totalPosts} post(s) tracked` : '0 active posts (AI ready to draft)' },
+    { key: 'post_cta', pillar: 'Posts & Activity', aiAutoFill: true, label: '19. Post Call-to-Action Button Ready', ok: Boolean(effectiveWebsite || effectivePhone), value: effectiveWebsite ? 'Learn More / Order CTA Ready' : 'Needs Link' },
+    { key: 'review_strength', pillar: 'Reviews & Trust', aiAutoFill: 'partial', label: '20. Customer Review Count & Rating', ok: totalReviews >= 10 && avgRating >= 4.0, value: totalReviews > 0 ? `${avgRating || '-'}★ (${totalReviews} reviews)` : 'No synced reviews yet' },
+    { key: 'review_replies', pillar: 'Reviews & Trust', aiAutoFill: true, label: '21. Owner Replies to Reviews', ok: hasReviews ? repliedReviewsCount === reviewsSummary.reviews.length : false, value: hasReviews ? `${repliedReviewsCount}/${reviewsSummary.reviews.length} replied` : 'Pending Live GBP Sync / Auto-Reply Ready' },
+    { key: 'qa_seeded', pillar: 'Engagement & Q&A', aiAutoFill: true, label: '22. Profile Q&A / Customer FAQs Ready', ok: Boolean((ctx.gbpFaqs || []).length > 0 || (ctx.aiRules && ctx.openingHours && catalogTotalCount > 0)), value: (ctx.gbpFaqs || []).length > 0 ? `${ctx.gbpFaqs.length} FAQ Q&A saved` : 'AI can generate FAQ Q&A seed' }
   ];
 
   const completed = checks.filter((c) => c.ok).length;
   const score = Math.round((completed / checks.length) * 100);
   const missingItems = checks.filter((c) => !c.ok).map((c) => c.label);
+  const aiAutoCompletableMissing = checks.filter((c) => !c.ok && (c.aiAutoFill === true || c.aiAutoFill === 'partial')).map((c) => c.label);
+  const manualOnlyMissing = checks.filter((c) => !c.ok && c.aiAutoFill === false).map((c) => c.label);
+
+  const cityGuess = effectiveAddress ? effectiveAddress.split(',')[0].trim() : 'your city';
+  const baseCat = effectivePrimaryCategory || 'Hardware, Paints, Pipes & Building Materials';
+  const liveSearchedList = (keywordInsights?.realGbpSearchKeywords || []).map((k) => k.keyword).filter(Boolean);
+  const autocompleteList = (keywordInsights?.googleTrendingKeywords || []).filter(Boolean);
+  const mergedSeoSeed = Array.from(new Set([
+    ...liveSearchedList,
+    ...autocompleteList,
+    effectiveName,
+    `${effectiveName} ${cityGuess}`,
+    baseCat,
+    `${baseCat} near ${cityGuess}`,
+    `wholesale ${cityGuess}`
+  ].filter(Boolean))).slice(0, 10);
 
   let aiSuggestions = {
-    aiDescription: effectiveDesc || `${effectiveName} offers trusted products and customer service${effectiveAddress ? ` at ${effectiveAddress}` : ''}. Contact us${effectivePhone ? ` on ${effectivePhone}` : ''} for inquiries, fast support, and best local pricing.`,
-    suggestedHours: ctx.openingHours || 'Mon - Sat: 10:00 AM - 8:30 PM, Sun: 11:00 AM - 5:00 PM',
-    suggestedCategory: ctx.category || 'Local Business & Service Provider',
-    seoKeywords: [effectiveName, ctx.category, ctx.address?.split(',')[0]].filter(Boolean),
-    recommendedPostIdea: `Visit ${effectiveName} today for quality service, verified offers, and instant WhatsApp support!`
+    aiDescription: effectiveDesc && effectiveDesc.length >= 120
+      ? effectiveDesc.slice(0, 740)
+      : `${effectiveName} in ${effectiveAddress || cityGuess} is your trusted destination for quality ${baseCat.toLowerCase()}, branded products, wholesale & retail pricing, and fast local delivery. Call or WhatsApp ${effectivePhone || 'us'} for instant quotes and genuine stock.`,
+    suggestedHours: ctx.openingHours || 'Mon - Sat: 9:30 AM - 8:30 PM, Sun: 10:00 AM - 2:00 PM',
+    suggestedCategory: effectivePrimaryCategory || 'Building Materials Supplier / Hardware Store',
+    secondaryCategories: mergedSecondaryCats.length > 0 ? mergedSecondaryCats : ['Paint Store', 'Pipe & Sanitaryware Supplier', 'Cement & Steel Dealer'],
+    seoKeywords: mergedSeoSeed,
+    realGbpSearchKeywords: keywordInsights?.realGbpSearchKeywords || [],
+    googleTrendingKeywords: autocompleteList,
+    recommendedPostIdea: `Visit ${effectiveName}${effectiveAddress ? ` (${effectiveAddress})` : ''} today for genuine branded stock, wholesale rates, and instant WhatsApp support!`,
+    weeklyPostDrafts: [
+      {
+        title: 'Fresh Stock & Wholesale Rate Update',
+        topicType: 'STANDARD',
+        summary: `🏗️ ${effectiveName}${effectiveAddress ? ` — ${effectiveAddress}` : ''}\nGenuine branded materials at competitive wholesale & retail rates! Ready stock available for immediate billing & site delivery.\n📞 Call / WhatsApp: ${effectivePhone || 'Contact store'} for today's rate card.`
+      },
+      {
+        title: 'Festival / Contractor Bulk Offer',
+        topicType: 'OFFER',
+        summary: `🎉 Special Contractor & Bulk Buyer Deals at ${effectiveName}!\nGet genuine brands, accurate billing & reliable delivery across ${cityGuess}.\n💬 Message us on WhatsApp or visit store with your requirement list for best quote.`
+      },
+      {
+        title: 'Customer Trust & Quality Guarantee',
+        topicType: 'STANDARD',
+        summary: `⭐ Why customers trust ${effectiveName}?\n✅ 100% Genuine Branded Products\n✅ Transparent Billing & Instant Quotations\n✅ Prompt Support on Call & WhatsApp\n📍 Visit: ${effectiveAddress || cityGuess}`
+      }
+    ],
+    suggestedQaPairs: [
+      {
+        question: `Does ${effectiveName} provide wholesale rates and GST billing?`,
+        answer: `Yes! ${effectiveName} provides competitive wholesale & retail pricing with transparent billing for both home builders and contractors. Contact ${effectivePhone || 'our store'} on WhatsApp with your material list.`
+      },
+      {
+        question: `What are the shop timings of ${effectiveName}?`,
+        answer: `We are open ${ctx.openingHours || 'Mon - Sat: 9:30 AM - 8:30 PM'}. You can also send your inquiry anytime on WhatsApp ${effectivePhone || ''}.`
+      },
+      {
+        question: `Can I get quotations on WhatsApp before visiting ${effectiveName}?`,
+        answer: `Yes, simply message your item list on WhatsApp${effectivePhone ? ` (${effectivePhone})` : ''} and get a fast itemized quotation and availability confirmation.`
+      }
+    ],
+    suggestedServices: productsList.length > 0
+      ? productsList.slice(0, 6).map((p) => typeof p === 'string' ? p : [p.name, p.price].filter(Boolean).join(' - '))
+      : ['Retail & Wholesale Material Supply', 'Contractor & Site Delivery', 'Instant WhatsApp Quotations', 'Authorized Branded Hardware & Pipes'],
+    sampleReviewReply: `Namaste! ${effectiveName} par aapke bharose aur 5-Star review ke liye dil se dhanyavaad 🙏 Aage bhi aapko best genuine quality aur rate milte rahenge!`
   };
 
   try {
-    const prompt = `You are a Google Business Profile (Local SEO) specialist for Indian businesses.
+    const prompt = `You are a Google Business Profile (Local SEO) specialist for Indian businesses (similar to Grexa 22-point GBP optimization).
 Business Name: ${effectiveName}
-Category: ${ctx.category || 'Local Store / Service'}
+Category: ${effectivePrimaryCategory || 'Local Store / Hardware / Supplier'}
 Address: ${effectiveAddress || 'India'}
 Phone: ${effectivePhone || 'N/A'}
+Products: ${productsList.slice(0, 8).map((p) => (typeof p === 'string' ? p : p.name)).filter(Boolean).join(', ') || 'Not listed yet'}
+Real Google Search Keywords Found: ${mergedSeoSeed.join(', ') || 'None'}
 Current Description: ${effectiveDesc || 'NONE'}
-Missing items: ${missingItems.join(', ') || 'None'}
+Missing items: ${missingItems.slice(0, 12).join(', ') || 'None'}
 
+Note: NEVER keyword-stuff the business title (violates Google policy). Weave real search keywords naturally inside aiDescription, secondaryCategories, weeklyPostDrafts, and suggestedServices.
 Return STRICT valid JSON only (no markdown fences) with keys:
 {
-  "aiDescription": "Under 700 chars crisp, natural English/Hinglish SEO-rich Google Business Profile description highlighting products, city/locality keywords, and trust",
-  "suggestedHours": "Clean opening hours string like Mon-Sat 10 AM - 8 PM",
-  "suggestedCategory": "Best Google Business category name",
-  "seoKeywords": ["5 local search keywords"],
-  "recommendedPostIdea": "1 engaging 2-line Google Update post idea with call-to-action"
+  "aiDescription": "Under 720 chars crisp SEO-rich Google Business Profile description in English/Hinglish mentioning products, city/locality keywords, and trust",
+  "suggestedHours": "Clean opening hours string like Mon-Sat 9:30 AM - 8:30 PM",
+  "suggestedCategory": "Best primary Google Business category name",
+  "secondaryCategories": ["3 relevant secondary Google categories"],
+  "seoKeywords": ["6 high-intent local search keywords"],
+  "recommendedPostIdea": "1 crisp Google Post idea",
+  "weeklyPostDrafts": [
+    { "title": "Post 1 Title", "topicType": "STANDARD", "summary": "Ready GBP post 150-450 chars with location & phone CTA" },
+    { "title": "Post 2 Title", "topicType": "OFFER", "summary": "Ready GBP offer post 150-450 chars with location & phone CTA" },
+    { "title": "Post 3 Title", "topicType": "STANDARD", "summary": "Ready GBP trust post 150-450 chars with location & phone CTA" }
+  ],
+  "suggestedQaPairs": [
+    { "question": "Customer FAQ 1", "answer": "Helpful SEO answer" },
+    { "question": "Customer FAQ 2", "answer": "Helpful SEO answer" },
+    { "question": "Customer FAQ 3", "answer": "Helpful SEO answer" }
+  ],
+  "suggestedServices": ["4 key products/services to list on GBP"]
 }`;
     const raw = await aiService.generateAIResponse(prompt, 'Return strict JSON only.', 'whatsapp', userId, 'gbp-audit');
     const jsonMatch = String(raw || '').match(/\{[\s\S]*\}/);
@@ -410,14 +638,35 @@ Return STRICT valid JSON only (no markdown fences) with keys:
       aiSuggestions = {
         ...aiSuggestions,
         ...parsed,
-        seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords : aiSuggestions.seoKeywords
+        secondaryCategories: Array.isArray(parsed.secondaryCategories) && parsed.secondaryCategories.length ? parsed.secondaryCategories : aiSuggestions.secondaryCategories,
+        seoKeywords: Array.isArray(parsed.seoKeywords) && parsed.seoKeywords.length ? parsed.seoKeywords : aiSuggestions.seoKeywords,
+        weeklyPostDrafts: Array.isArray(parsed.weeklyPostDrafts) && parsed.weeklyPostDrafts.length ? parsed.weeklyPostDrafts : aiSuggestions.weeklyPostDrafts,
+        suggestedQaPairs: Array.isArray(parsed.suggestedQaPairs) && parsed.suggestedQaPairs.length ? parsed.suggestedQaPairs : aiSuggestions.suggestedQaPairs,
+        suggestedServices: Array.isArray(parsed.suggestedServices) && parsed.suggestedServices.length ? parsed.suggestedServices : aiSuggestions.suggestedServices
       };
     }
   } catch (err) {
     console.warn('[GBP Audit AI Fallback]:', err.message);
   }
 
-  return { score, completed, total: checks.length, checks, missingItems, aiSuggestions };
+  return {
+    score,
+    completed,
+    total: checks.length,
+    auditStandard: '22-Point Grexa-Style GBP Audit (108-Factor Core)',
+    checks,
+    missingItems,
+    aiAutoCompletableMissing,
+    manualOnlyMissing,
+    capabilitiesSummary: {
+      totalChecks: checks.length,
+      passed: completed,
+      aiCanFixCount: aiAutoCompletableMissing.length,
+      manualActionCount: manualOnlyMissing.length
+    },
+    placesMatch: placesMatch || null,
+    aiSuggestions
+  };
 };
 
 exports.generateAiReviewReply = async ({ userId, ctx, reviewerName = 'Customer', starRating = 'FIVE', comment = '', language = 'English' }) => {

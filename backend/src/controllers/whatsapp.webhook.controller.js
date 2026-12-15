@@ -83,6 +83,73 @@ const formatSocialLinksText = (wsDetails) => {
   return `\n\n*Connect with us:* \n${socialLinks.join('\n')}`;
 };
 
+const buildWaFlowScope = (user, workspaceIdToUse) => {
+  const wsAliases = [];
+  if (workspaceIdToUse && workspaceIdToUse !== 'main') {
+    wsAliases.push(workspaceIdToUse);
+    const matchedWs = (user?.workspaces || []).find(
+      (w) => String(w._id) === String(workspaceIdToUse) || (w.name && w.name.toLowerCase() === String(workspaceIdToUse).toLowerCase())
+    );
+    if (matchedWs) {
+      wsAliases.push(String(matchedWs._id));
+      if (matchedWs.name) wsAliases.push(matchedWs.name);
+    }
+  }
+  const uniqueWsAliases = Array.from(new Set(wsAliases.filter(Boolean)));
+  const mainWsOr = [
+    { workspaceId: 'main' },
+    { workspaceId: { $in: [null, ''] } },
+    { workspaceId: { $exists: false } },
+    ...(user?.businessName ? [{ workspaceId: user.businessName }] : [])
+  ];
+  const wsScopeFilter = (workspaceIdToUse && workspaceIdToUse !== 'main')
+    ? (uniqueWsAliases.length > 1 ? { workspaceId: { $in: uniqueWsAliases } } : { workspaceId: workspaceIdToUse })
+    : { $or: mainWsOr };
+  return { uniqueWsAliases, mainWsOr, wsScopeFilter };
+};
+
+const findMatchingTriggerNode = (flow, incomingTextLower = '', { allowWildcard = true, allowBusinessSelected = false } = {}) => {
+  const nodes = flow?.flowData?.nodes || [];
+  const edges = flow?.flowData?.edges || [];
+  const triggerNodes = nodes.filter((n) => n.type === 'trigger' || n.type === 'triggerNode');
+  const cleanMsg = String(incomingTextLower || '').toLowerCase();
+  const cleanedIncoming = cleanMsg.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const incomingWords = cleanedIncoming.split(/\s+/).filter(Boolean);
+
+  for (const trigger of triggerNodes) {
+    const hasOutgoing = edges.some((e) => e.source === trigger.id && e.target);
+    if (!hasOutgoing) continue;
+
+    const tType = trigger.data?.triggerType || 'keyword';
+    const kwStr = String(trigger.data?.keyword || trigger.data?.keywords || trigger.data?.trigger || flow?.flowData?.trigger || '').trim();
+
+    if (allowBusinessSelected && tType === 'business_selected' && !kwStr) {
+      return trigger;
+    }
+
+    if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType) && !kwStr) {
+      continue;
+    }
+
+    if (!kwStr) continue;
+
+    if (kwStr.includes('*') || ['any', 'all'].includes(kwStr.toLowerCase())) {
+      if (allowWildcard) return trigger;
+      continue;
+    }
+
+    const keywords = kwStr.split(/[,/|]+/).map((k) => k.trim().toLowerCase()).filter(Boolean);
+    const isMatch = keywords.some((k) => {
+      if (cleanMsg === k || cleanedIncoming === k) return true;
+      if (k.includes(' ')) return cleanMsg.includes(k) || cleanedIncoming.includes(k);
+      return incomingWords.includes(k);
+    });
+
+    if (isMatch) return trigger;
+  }
+  return null;
+};
+
 // @desc    Verify Meta Webhook Setup (Required by Meta)
 // @route   GET /api/webhooks/whatsapp
 exports.verifyWhatsAppWebhook = async (req, res) => {
@@ -173,9 +240,9 @@ exports.handleWhatsApp = async (req, res) => {
         const activeWaConfig = (matchedWaWorkspace?.whatsappConfig?.accessToken && matchedWaWorkspace?.whatsappConfig?.phoneNumberId)
           ? matchedWaWorkspace.whatsappConfig
           : (user?.whatsappConfig || {});
-        const activeWaToken = activeWaConfig.accessToken;
-        const activeWaPhoneId = activeWaConfig.phoneNumberId || phoneNumberId;
-        const activeWaWabaId = activeWaConfig.wabaId;
+            const activeWaToken = activeWaConfig.accessToken;
+            const activeWaPhoneId = activeWaConfig.phoneNumberId || phoneNumberId;
+            const activeWaWabaId = activeWaConfig.wabaId;
         
         if (!user) {
           console.error(`❌ [Webhook Error] No user found with phoneNumberId: ${phoneNumberId}`);
@@ -183,6 +250,304 @@ exports.handleWhatsApp = async (req, res) => {
         } else {
           console.log(`✅ [Webhook] User found: ${user.email} for Phone ID: ${phoneNumberId}`);
         }
+
+        // Shared flow graph runner usable by interactive branch selection & text trigger engine
+        const runWaFlowGraph = async ({
+          flowDoc,
+          startNodeId,
+          leadDoc,
+          fromNumber,
+          msgId,
+          effectiveWsId,
+          isOwnerOrStaffMsg = false
+        }) => {
+          if (!startNodeId || !flowDoc?.flowData) return false;
+          if (!isOwnerOrStaffMsg) {
+            if (msgId && leadDoc && leadDoc.lastRepliedMsgId === msgId) {
+              console.log(`🛑 [WA Turn-Taking] Bot has already replied to incoming message ${msgId}. Suppressing duplicate.`);
+              return false;
+            }
+            if (leadDoc && (leadDoc.consecutiveBotReplies || 0) >= 3) {
+              console.log(`🛑 [WA Turn-Taking] Consecutive bot replies limit reached (${leadDoc.consecutiveBotReplies}) for ${fromNumber}. Waiting for customer input.`);
+              return false;
+            }
+          }
+
+          let recordedTurn = false;
+          const recordTurnStep = async (replyMsgId = msgId) => {
+            if (!leadDoc) return;
+            const incOp = recordedTurn ? {} : { $inc: { consecutiveBotReplies: 1 } };
+            await Lead.updateOne(
+              { _id: leadDoc._id },
+              {
+                $set: {
+                  lastRepliedMsgId: replyMsgId || msgId,
+                  lastBotReplyAt: new Date()
+                },
+                ...incOp
+              }
+            );
+            if (!recordedTurn) {
+              leadDoc.consecutiveBotReplies = (leadDoc.consecutiveBotReplies || 0) + 1;
+              recordedTurn = true;
+            }
+            leadDoc.lastRepliedMsgId = replyMsgId || msgId;
+          };
+
+          const formatMsg = (text) => {
+            if (!text) return '';
+            const cName = (leadDoc && leadDoc.name && !leadDoc.name.startsWith('User ')) ? leadDoc.name.split(' ')[0] : '';
+            return String(text).replace(/\{\{name\}\}/gi, cName || 'there');
+          };
+
+          const fNodes = flowDoc.flowData.nodes || [];
+          const fEdges = flowDoc.flowData.edges || [];
+          const currentFlowId = flowDoc._id.toString();
+          const visitedNodes = new Set();
+          let currNodeId = startNodeId;
+          let executedAny = false;
+          let metaTemplatesCache = null;
+
+          while (currNodeId && !visitedNodes.has(currNodeId) && visitedNodes.size < 25) {
+            visitedNodes.add(currNodeId);
+            const nextNode = fNodes.find((n) => n.id === currNodeId);
+            if (!nextNode) break;
+
+            if (['message', 'sendMessage', 'messageNode'].includes(nextNode.type)) {
+              const tplName = nextNode.data?.template && nextNode.data.template !== 'custom' ? nextNode.data.template : '';
+              const msgText = formatMsg(nextNode.data?.message || nextNode.data?.label || '');
+
+              if (tplName && activeWaToken && activeWaPhoneId) {
+                try {
+                  let tplLang = nextNode.data?.templateLanguage || 'en_US';
+                  let expectedParams = 0;
+                  if (activeWaWabaId) {
+                    if (!metaTemplatesCache) {
+                      metaTemplatesCache = await metaTemplateService.getTemplatesFromMeta(activeWaWabaId, activeWaToken).catch(() => []);
+                    }
+                    const matchedTpl = metaTemplatesCache.find((t) => t.name === tplName);
+                    if (matchedTpl) {
+                      if (matchedTpl.language) tplLang = matchedTpl.language;
+                      const cnt = metaTemplateService.countTemplateBodyParams(matchedTpl);
+                      if (typeof cnt === 'number') expectedParams = cnt;
+                    }
+                  }
+                  const leadFirstName = (leadDoc?.name && !leadDoc.name.startsWith('User '))
+                    ? leadDoc.name.split(' ')[0]
+                    : 'Customer';
+                  const tplParams = [leadFirstName, user.businessName || 'DealClose AI'].slice(0, expectedParams);
+
+                  const tplRes = await metaTemplateService.sendTemplateMessage(
+                    activeWaPhoneId,
+                    activeWaToken,
+                    fromNumber,
+                    tplName,
+                    tplLang,
+                    tplParams,
+                    nextNode.data?.mediaUrl || null
+                  );
+                  await recordTurnStep();
+                  await Message.create({
+                    userId: user._id,
+                    workspaceId: effectiveWsId || workspaceId,
+                    customerPhone: fromNumber,
+                    channel: 'whatsapp',
+                    messageText: `[Flow Template: ${tplName}]`,
+                    direction: 'outgoing',
+                    status: 'sent',
+                    sentBy: 'auto-reply',
+                    wamid: tplRes?.messages?.[0]?.id,
+                    expiresAt: getMessageExpiry(user, 'whatsapp')
+                  });
+                  executedAny = true;
+                } catch (tplErr) {
+                  console.warn(`[Flow Template Error] ${tplName}:`, tplErr.message);
+                  if (msgText.trim()) {
+                    const fallbackRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
+                    await recordTurnStep();
+                    await Message.create({
+                      userId: user._id,
+                      workspaceId: effectiveWsId || workspaceId,
+                      customerPhone: fromNumber,
+                      channel: 'whatsapp',
+                      messageText: msgText,
+                      direction: 'outgoing',
+                      status: 'sent',
+                      sentBy: 'auto-reply',
+                      wamid: fallbackRes?.messages?.[0]?.id,
+                      expiresAt: getMessageExpiry(user, 'whatsapp')
+                    });
+                    executedAny = true;
+                  }
+                }
+              } else if (msgText.trim()) {
+                const txtRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
+                await recordTurnStep();
+                await Message.create({
+                  userId: user._id,
+                  workspaceId: effectiveWsId || workspaceId,
+                  customerPhone: fromNumber,
+                  channel: 'whatsapp',
+                  messageText: msgText,
+                  direction: 'outgoing',
+                  status: 'sent',
+                  sentBy: 'auto-reply',
+                  wamid: txtRes?.messages?.[0]?.id,
+                  expiresAt: getMessageExpiry(user, 'whatsapp')
+                });
+                executedAny = true;
+              }
+
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'askQuestion') {
+              const msgText = formatMsg(nextNode.data?.question || nextNode.data?.label || '');
+              if (msgText.trim()) {
+                const qRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
+                await recordTurnStep();
+                await Message.create({
+                  userId: user._id,
+                  workspaceId: effectiveWsId || workspaceId,
+                  customerPhone: fromNumber,
+                  channel: 'whatsapp',
+                  messageText: msgText,
+                  direction: 'outgoing',
+                  status: 'sent',
+                  sentBy: 'auto-reply',
+                  wamid: qRes?.messages?.[0]?.id,
+                  expiresAt: getMessageExpiry(user, 'whatsapp')
+                });
+                if (leadDoc) {
+                  await Lead.updateOne({ _id: leadDoc._id }, { $set: { activeFlowState: { flowId: currentFlowId, nodeId: nextNode.id } } }, { strict: false });
+                }
+                executedAny = true;
+              }
+              currNodeId = null;
+            } else if (nextNode.type === 'menu') {
+              const msgText = formatMsg(nextNode.data?.message || nextNode.data?.question || 'Please choose an option:');
+              const options = [nextNode.data?.opt1, nextNode.data?.opt2, nextNode.data?.opt3].filter((opt) => opt && opt.trim() !== '');
+              if (options.length > 0) {
+                const buttons = options.map((opt, idx) => ({
+                  type: 'reply',
+                  reply: { id: `flow_opt_${idx}`, title: opt.substring(0, 20) }
+                }));
+                const mRes = await whatsappService.sendInteractiveMessage(activeWaToken, activeWaPhoneId, fromNumber, { type: 'button', body: { text: msgText }, action: { buttons } });
+                await recordTurnStep();
+                await Message.create({
+                  userId: user._id,
+                  workspaceId: effectiveWsId || workspaceId,
+                  customerPhone: fromNumber,
+                  channel: 'whatsapp',
+                  messageText: `[Sent Menu]: ${msgText}`,
+                  direction: 'outgoing',
+                  status: 'sent',
+                  sentBy: 'auto-reply',
+                  wamid: mRes?.messages?.[0]?.id,
+                  expiresAt: getMessageExpiry(user, 'whatsapp')
+                });
+                if (leadDoc) {
+                  await Lead.updateOne({ _id: leadDoc._id }, { $set: { activeFlowState: { flowId: currentFlowId, nodeId: nextNode.id } } }, { strict: false });
+                }
+                executedAny = true;
+              }
+              currNodeId = null;
+            } else if (nextNode.type === 'delay') {
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'condition') {
+              const condText = String(nextNode.data?.condition || '').toLowerCase();
+              let passed = true;
+              if (condText.includes('vip')) {
+                passed = Boolean(leadDoc?.tags?.some((t) => /vip/i.test(t)));
+              } else if (condText.includes('payment')) {
+                passed = leadDoc?.status !== 'converted' && leadDoc?.status !== 'won';
+              }
+              const branchHandle = passed ? 'true' : 'false';
+              const nextE = fEdges.find((e) => e.source === nextNode.id && e.sourceHandle === branchHandle) || fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'add_tag' || nextNode.type === 'tag_lead') {
+              if (nextNode.data?.tag && leadDoc) {
+                await Lead.updateOne({ _id: leadDoc._id }, { $addToSet: { tags: nextNode.data.tag } }, { strict: false });
+              }
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'crm_update') {
+              const updateFields = {};
+              if (nextNode.data?.status) updateFields.status = nextNode.data.status;
+              if (nextNode.data?.leadScore) updateFields.leadScore = parseInt(nextNode.data.leadScore, 10);
+              if (nextNode.data?.budget) updateFields.budget = nextNode.data.budget;
+              if (Object.keys(updateFields).length > 0 && leadDoc) {
+                await Lead.updateOne({ _id: leadDoc._id }, { $set: updateFields }, { strict: false });
+              }
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'human_handover' || nextNode.type === 'assign_staff') {
+              if (leadDoc) {
+                await Lead.updateOne({ _id: leadDoc._id }, { $set: { isAiPaused: true, aiPausedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) } }, { strict: false });
+              }
+              if (user.ownerPhone && activeWaToken && activeWaPhoneId) {
+                await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, user.ownerPhone, `🚨 *Human Handover Request*\nCustomer ${fromNumber} requested staff assistance from the automated flow.`);
+              }
+              executedAny = true;
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'google_sheet') {
+              if (leadDoc) {
+                const freshLead = await Lead.findById(leadDoc._id);
+                googleSheetsController.appendLeadToSheet(user._id, freshLead).catch((e) => console.log('Sheets flow sync error:', e.message));
+              }
+              const nextE = fEdges.find((e) => e.source === nextNode.id);
+              currNodeId = nextE ? nextE.target : null;
+            } else if (nextNode.type === 'ai_agent') {
+              if (leadDoc) {
+                await Lead.updateOne({ _id: leadDoc._id }, { $unset: { activeFlowState: 1 } }, { strict: false });
+              }
+              if (nextNode.data?.message) {
+                const msgText = formatMsg(nextNode.data.message);
+                if (msgText.trim()) {
+                  await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
+                  await recordTurnStep();
+                  executedAny = true;
+                }
+              }
+              currNodeId = null;
+            } else {
+              break;
+            }
+          }
+
+          return executedAny;
+        };
+
+        const tryRunBranchBusinessSelectedFlow = async ({ targetWsId, fromNumber, leadDoc, msgId }) => {
+          const { wsScopeFilter } = buildWaFlowScope(user, targetWsId);
+          const branchFlows = await Flow.find({
+            userId: user._id,
+            platform: { $ne: 'instagram' },
+            name: { $not: /instagram collab|instagram flow/i },
+            isActive: { $ne: false },
+            ...wsScopeFilter
+          }).sort({ updatedAt: -1 });
+
+          for (const flow of branchFlows) {
+            const trig = findMatchingTriggerNode(flow, '', { allowWildcard: false, allowBusinessSelected: true });
+            if (trig) {
+              const nextEdge = (flow.flowData?.edges || []).find((e) => e.source === trig.id);
+              if (nextEdge?.target) {
+                const ran = await runWaFlowGraph({
+                  flowDoc: flow,
+                  startNodeId: nextEdge.target,
+                  leadDoc,
+                  fromNumber,
+                  msgId,
+                  effectiveWsId: targetWsId
+                });
+                if (ran) return true;
+              }
+            }
+          }
+          return false;
+        };
 
         // 1. CHECK FOR STATUS UPDATES
         if (value.statuses && value.statuses.length > 0) {
@@ -414,6 +779,10 @@ exports.handleWhatsApp = async (req, res) => {
               );
               
               const currentLead = await Lead.findOne({ phoneNumber: fromNumber, userId: user._id });
+              const branchFlowRan = await tryRunBranchBusinessSelectedFlow({ targetWsId, fromNumber, leadDoc: currentLead, msgId });
+              if (branchFlowRan) {
+                continue;
+              }
               const wsDetails = getWorkspaceDetails(user, targetWsId);
               const displayName = (currentLead && currentLead.name && !currentLead.name.startsWith('User ')) ? ` ${currentLead.name.split(' ')[0]}` : '';
               const isRealEstate = (wsDetails.name && /property|real estate|estate|housing|plot/i.test(wsDetails.name)) || (wsDetails.type === 'real_estate');
@@ -464,7 +833,7 @@ exports.handleWhatsApp = async (req, res) => {
           }
 
           if (msg.type === 'text') {
-            const incomingText = msg.text.body.trim();
+            let incomingText = msg.text.body.trim();
             let responseMessage = null;
             let repliedBy = 'ai';
 
@@ -792,9 +1161,13 @@ exports.handleWhatsApp = async (req, res) => {
                 continue;
               }
 
-              // 6️⃣ TEST FLOW PASSTHROUGH (If owner wants to test customer flows)
-              if (['test', 'test flow', 'flow test', 'flow', 'run flow'].includes(incomingTextLower)) {
-                console.log(`🧪 [Owner Mode] Owner requested to test customer flow.`);
+              // 6️⃣ TEST FLOW PASSTHROUGH (Owner can send "TEST" or "TEST <keyword>" to test any customer flow live!)
+              const isOwnerFlowTestPrefix = incomingTextLower.startsWith('test ') && !['test flow'].includes(incomingTextLower);
+              if (['test', 'test flow', 'flow test', 'flow', 'run flow'].includes(incomingTextLower) || isOwnerFlowTestPrefix) {
+                if (isOwnerFlowTestPrefix) {
+                  incomingText = incomingText.replace(/^test\s+/i, '').trim();
+                }
+                console.log(`🧪 [Owner Mode] Owner requested to test customer flow with input: "${incomingText}"`);
                 // Allow execution to pass through to the Customer Flow Engine below!
               } else {
                 // 7️⃣ OWNER AI CO-PILOT CHAT MODE (Ask questions, strategy & instructions)
@@ -905,12 +1278,35 @@ Your Role:
               directSwitchTarget = user.workspaces[0]._id.toString();
             }
 
+            // Custom active Flow Builder triggers always take priority over the fallback division switcher
+            let hasExplicitCustomFlowForSwitchInput = false;
             if (directSwitchTarget && (!currentLeadCheck || !currentLeadCheck.activeFlowState || !currentLeadCheck.activeFlowState.flowId)) {
-              await Lead.findOneAndUpdate(
+              const activeSwitchFlows = await Flow.find({
+                userId: user._id,
+                platform: { $ne: 'instagram' },
+                name: { $not: /instagram collab|instagram flow/i },
+                isActive: { $ne: false }
+              }).lean();
+              hasExplicitCustomFlowForSwitchInput = activeSwitchFlows.some((fl) =>
+                Boolean(findMatchingTriggerNode(fl, incomingTextLower, { allowWildcard: false, allowBusinessSelected: false }))
+              );
+            }
+
+            if (directSwitchTarget && !hasExplicitCustomFlowForSwitchInput && (!currentLeadCheck || !currentLeadCheck.activeFlowState || !currentLeadCheck.activeFlowState.flowId)) {
+              const updatedLead = await Lead.findOneAndUpdate(
                 { phoneNumber: fromNumber, userId: user._id },
                 { $set: { lastSelectedWorkspaceId: directSwitchTarget, isAiPaused: false } },
-                { upsert: true }
+                { upsert: true, new: true }
               );
+              const branchFlowRan = await tryRunBranchBusinessSelectedFlow({
+                targetWsId: directSwitchTarget,
+                fromNumber,
+                leadDoc: updatedLead || currentLeadCheck,
+                msgId
+              });
+              if (branchFlowRan) {
+                continue;
+              }
               const wsDetails = getWorkspaceDetails(user, directSwitchTarget);
               const displayName = (currentLeadCheck && currentLeadCheck.name && !currentLeadCheck.name.startsWith('User ')) ? ` ${currentLeadCheck.name.split(' ')[0]}` : '';
               const isRealEstate = (wsDetails.name && /property|real estate|estate|housing|plot/i.test(wsDetails.name)) || (wsDetails.type === 'real_estate');
@@ -997,29 +1393,9 @@ Your Role:
               return text.replace(/\{\{name\}\}/gi, cName ? cName : 'there');
             };
             
-            // Workspace routing for Flows (STRICT WHATSAPP CHANNEL & WORKSPACE ISOLATION with alias resolution)
+            // Workspace routing for Flows (Selected workspace first, then main fallback, then explicit cross-branch keyword match)
             const workspaceIdToUse = (currentLeadCheck && currentLeadCheck.lastSelectedWorkspaceId) ? currentLeadCheck.lastSelectedWorkspaceId : workspaceId || 'main';
-            const wsAliases = [];
-            if (workspaceIdToUse && workspaceIdToUse !== 'main') {
-              wsAliases.push(workspaceIdToUse);
-              const matchedWs = (user.workspaces || []).find(
-                (w) => String(w._id) === String(workspaceIdToUse) || (w.name && w.name.toLowerCase() === String(workspaceIdToUse).toLowerCase())
-              );
-              if (matchedWs) {
-                wsAliases.push(String(matchedWs._id));
-                if (matchedWs.name) wsAliases.push(matchedWs.name);
-              }
-            }
-            const uniqueWsAliases = Array.from(new Set(wsAliases.filter(Boolean)));
-            const mainWsOr = [
-              { workspaceId: 'main' },
-              { workspaceId: { $in: [null, ''] } },
-              { workspaceId: { $exists: false } },
-              ...(user.businessName ? [{ workspaceId: user.businessName }] : [])
-            ];
-            const wsScopeFilter = (workspaceIdToUse && workspaceIdToUse !== 'main')
-              ? (uniqueWsAliases.length > 1 ? { workspaceId: { $in: uniqueWsAliases } } : { workspaceId: workspaceIdToUse })
-              : { $or: mainWsOr };
+            const { mainWsOr, wsScopeFilter } = buildWaFlowScope(user, workspaceIdToUse);
 
             const baseFlowFilter = {
               userId: user._id,
@@ -1030,236 +1406,24 @@ Your Role:
 
             let userFlows = await Flow.find({ ...baseFlowFilter, ...wsScopeFilter }).sort({ updatedAt: -1 });
             if ((!userFlows || userFlows.length === 0) && workspaceIdToUse !== 'main') {
-              // Fallback to main WhatsApp flows only if branch has zero WhatsApp flows configured
+              // Fallback to main WhatsApp flows if active branch has zero WhatsApp flows configured
               userFlows = await Flow.find({
                 ...baseFlowFilter,
                 $or: mainWsOr
               }).sort({ updatedAt: -1 });
             }
 
-            // Shared flow graph runner with cycle guard, Meta template dispatch, and dedup tracking
+            // Shared flow graph runner with cycle guard, Meta template dispatch, and single-turn reply cap
             const executeWaFlowSequence = async (flowDoc, startNodeId) => {
-              if (!startNodeId || !flowDoc?.flowData) return false;
-              const fNodes = flowDoc.flowData.nodes || [];
-              const fEdges = flowDoc.flowData.edges || [];
-              const currentFlowId = flowDoc._id.toString();
-              const visitedNodes = new Set();
-              let currNodeId = startNodeId;
-              let executedAny = false;
-              let metaTemplatesCache = null;
-
-              while (currNodeId && !visitedNodes.has(currNodeId) && visitedNodes.size < 25) {
-                visitedNodes.add(currNodeId);
-                const nextNode = fNodes.find(n => n.id === currNodeId);
-                if (!nextNode) break;
-
-                if (['message', 'sendMessage', 'messageNode'].includes(nextNode.type)) {
-                  if (shouldSkipWaBotReply()) break;
-                  const tplName = nextNode.data?.template && nextNode.data.template !== 'custom' ? nextNode.data.template : '';
-                  const msgText = formatFlowMsg(nextNode.data?.message || nextNode.data?.label || '');
-
-                  if (tplName && activeWaToken && activeWaPhoneId) {
-                    try {
-                      let tplLang = nextNode.data?.templateLanguage || 'en_US';
-                      let expectedParams = 0;
-                      if (activeWaWabaId) {
-                        if (!metaTemplatesCache) {
-                          metaTemplatesCache = await metaTemplateService.getTemplatesFromMeta(activeWaWabaId, activeWaToken).catch(() => []);
-                        }
-                        const matchedTpl = metaTemplatesCache.find(t => t.name === tplName);
-                        if (matchedTpl) {
-                          if (matchedTpl.language) tplLang = matchedTpl.language;
-                          const cnt = metaTemplateService.countTemplateBodyParams(matchedTpl);
-                          if (typeof cnt === 'number') expectedParams = cnt;
-                        }
-                      }
-                      const leadFirstName = (currentLeadCheck?.name && !currentLeadCheck.name.startsWith('User '))
-                        ? currentLeadCheck.name.split(' ')[0]
-                        : 'Customer';
-                      const tplParams = [leadFirstName, user.businessName || 'DealClose AI'].slice(0, expectedParams);
-
-                      const tplRes = await metaTemplateService.sendTemplateMessage(
-                        activeWaPhoneId,
-                        activeWaToken,
-                        fromNumber,
-                        tplName,
-                        tplLang,
-                        tplParams,
-                        nextNode.data?.mediaUrl || null
-                      );
-                      await recordWaBotReply();
-                      await Message.create({
-                        userId: user._id,
-                        workspaceId: effectiveWorkspaceId || workspaceId,
-                        customerPhone: fromNumber,
-                        channel: 'whatsapp',
-                        messageText: `[Flow Template: ${tplName}]`,
-                        direction: 'outgoing',
-                        status: 'sent',
-                        sentBy: 'auto-reply',
-                        wamid: tplRes?.messages?.[0]?.id,
-                        expiresAt: getMessageExpiry(user, 'whatsapp')
-                      });
-                      executedAny = true;
-                    } catch (tplErr) {
-                      console.warn(`[Flow Template Error] ${tplName}:`, tplErr.message);
-                      if (msgText.trim()) {
-                        const fallbackRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
-                        await recordWaBotReply();
-                        await Message.create({
-                          userId: user._id,
-                          workspaceId: effectiveWorkspaceId || workspaceId,
-                          customerPhone: fromNumber,
-                          channel: 'whatsapp',
-                          messageText: msgText,
-                          direction: 'outgoing',
-                          status: 'sent',
-                          sentBy: 'auto-reply',
-                          wamid: fallbackRes?.messages?.[0]?.id,
-                          expiresAt: getMessageExpiry(user, 'whatsapp')
-                        });
-                        executedAny = true;
-                      }
-                    }
-                  } else if (msgText.trim()) {
-                    const txtRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
-                    await recordWaBotReply();
-                    await Message.create({
-                      userId: user._id,
-                      workspaceId: effectiveWorkspaceId || workspaceId,
-                      customerPhone: fromNumber,
-                      channel: 'whatsapp',
-                      messageText: msgText,
-                      direction: 'outgoing',
-                      status: 'sent',
-                      sentBy: 'auto-reply',
-                      wamid: txtRes?.messages?.[0]?.id,
-                      expiresAt: getMessageExpiry(user, 'whatsapp')
-                    });
-                    executedAny = true;
-                  }
-
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'askQuestion') {
-                  if (shouldSkipWaBotReply()) break;
-                  const msgText = formatFlowMsg(nextNode.data?.question || nextNode.data?.label || '');
-                  if (msgText.trim()) {
-                    const qRes = await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
-                    await recordWaBotReply();
-                    await Message.create({
-                      userId: user._id,
-                      workspaceId: effectiveWorkspaceId || workspaceId,
-                      customerPhone: fromNumber,
-                      channel: 'whatsapp',
-                      messageText: msgText,
-                      direction: 'outgoing',
-                      status: 'sent',
-                      sentBy: 'auto-reply',
-                      wamid: qRes?.messages?.[0]?.id,
-                      expiresAt: getMessageExpiry(user, 'whatsapp')
-                    });
-                    if (currentLeadCheck) {
-                      await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { activeFlowState: { flowId: currentFlowId, nodeId: nextNode.id } } }, { strict: false });
-                    }
-                    executedAny = true;
-                  }
-                  currNodeId = null;
-                } else if (nextNode.type === 'menu') {
-                  if (shouldSkipWaBotReply()) break;
-                  const msgText = formatFlowMsg(nextNode.data?.message || nextNode.data?.question || 'Please choose an option:');
-                  const options = [nextNode.data?.opt1, nextNode.data?.opt2, nextNode.data?.opt3].filter(opt => opt && opt.trim() !== '');
-                  if (options.length > 0) {
-                    const buttons = options.map((opt, idx) => ({
-                      type: 'reply',
-                      reply: { id: `flow_opt_${idx}`, title: opt.substring(0, 20) }
-                    }));
-                    const mRes = await whatsappService.sendInteractiveMessage(activeWaToken, activeWaPhoneId, fromNumber, { type: 'button', body: { text: msgText }, action: { buttons } });
-                    await recordWaBotReply();
-                    await Message.create({
-                      userId: user._id,
-                      workspaceId: effectiveWorkspaceId || workspaceId,
-                      customerPhone: fromNumber,
-                      channel: 'whatsapp',
-                      messageText: `[Sent Menu]: ${msgText}`,
-                      direction: 'outgoing',
-                      status: 'sent',
-                      sentBy: 'auto-reply',
-                      wamid: mRes?.messages?.[0]?.id,
-                      expiresAt: getMessageExpiry(user, 'whatsapp')
-                    });
-                    if (currentLeadCheck) {
-                      await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { activeFlowState: { flowId: currentFlowId, nodeId: nextNode.id } } }, { strict: false });
-                    }
-                    executedAny = true;
-                  }
-                  currNodeId = null;
-                } else if (nextNode.type === 'delay') {
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'condition') {
-                  const condText = String(nextNode.data?.condition || '').toLowerCase();
-                  let passed = true;
-                  if (condText.includes('vip')) {
-                    passed = Boolean(currentLeadCheck?.tags?.some(t => /vip/i.test(t)));
-                  } else if (condText.includes('payment')) {
-                    passed = currentLeadCheck?.status !== 'converted' && currentLeadCheck?.status !== 'won';
-                  }
-                  const branchHandle = passed ? 'true' : 'false';
-                  const nextE = fEdges.find(e => e.source === nextNode.id && e.sourceHandle === branchHandle) || fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'add_tag' || nextNode.type === 'tag_lead') {
-                  if (nextNode.data?.tag && currentLeadCheck) {
-                    await Lead.updateOne({ _id: currentLeadCheck._id }, { $addToSet: { tags: nextNode.data.tag } }, { strict: false });
-                  }
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'crm_update') {
-                  const updateFields = {};
-                  if (nextNode.data?.status) updateFields.status = nextNode.data.status;
-                  if (nextNode.data?.leadScore) updateFields.leadScore = parseInt(nextNode.data.leadScore, 10);
-                  if (nextNode.data?.budget) updateFields.budget = nextNode.data.budget;
-                  if (Object.keys(updateFields).length > 0 && currentLeadCheck) {
-                    await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: updateFields }, { strict: false });
-                  }
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'human_handover' || nextNode.type === 'assign_staff') {
-                  if (currentLeadCheck) {
-                    await Lead.updateOne({ _id: currentLeadCheck._id }, { $set: { isAiPaused: true, aiPausedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) } }, { strict: false });
-                  }
-                  if (user.ownerPhone && activeWaToken && activeWaPhoneId) {
-                    await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, user.ownerPhone, `🚨 *Human Handover Request*\nCustomer ${fromNumber} requested staff assistance from the automated flow.`);
-                  }
-                  executedAny = true;
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'google_sheet') {
-                  if (currentLeadCheck) {
-                    const freshLead = await Lead.findById(currentLeadCheck._id);
-                    googleSheetsController.appendLeadToSheet(user._id, freshLead).catch(e => console.log('Sheets flow sync error:', e.message));
-                  }
-                  const nextE = fEdges.find(e => e.source === nextNode.id);
-                  currNodeId = nextE ? nextE.target : null;
-                } else if (nextNode.type === 'ai_agent') {
-                  if (currentLeadCheck) {
-                    await Lead.updateOne({ _id: currentLeadCheck._id }, { $unset: { activeFlowState: 1 } }, { strict: false });
-                  }
-                  if (nextNode.data?.message) {
-                    const msgText = formatFlowMsg(nextNode.data.message);
-                    if (msgText.trim()) {
-                      await whatsappService.sendTextMessage(activeWaToken, activeWaPhoneId, fromNumber, msgText);
-                      await recordWaBotReply();
-                      executedAny = true;
-                    }
-                  }
-                  currNodeId = null;
-                } else {
-                  break;
-                }
-              }
-
-              return executedAny;
+              return runWaFlowGraph({
+                flowDoc,
+                startNodeId,
+                leadDoc: currentLeadCheck,
+                fromNumber,
+                msgId,
+                effectiveWsId: (flowDoc?.workspaceId && flowDoc.workspaceId !== 'main') ? flowDoc.workspaceId : (effectiveWorkspaceId || workspaceId),
+                isOwnerOrStaffMsg: isOwnerOrStaff
+              });
             };
 
             // STEP 1: Check if customer is currently inside an active "Ask Question" Flow block
@@ -1343,52 +1507,56 @@ Your Role:
               }
             }
 
-            // STEP 2: Check for Keyword Triggers (If not already inside an active flow)
+            // STEP 2: Check for Keyword Triggers (Active workspace first, then cross-branch explicit keyword fallback)
             if (!flowReplyHandled) {
-              const cleanedIncoming = incomingTextLower.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-              const incomingWords = cleanedIncoming.split(/\s+/).filter(Boolean);
-
               for (const flow of userFlows) {
                 if (!flow.flowData || flow.isActive === false) continue;
-                const nodes = flow.flowData.nodes || [];
-                const edges = flow.flowData.edges || [];
-                
-                const triggerNodes = nodes.filter(n => n.type === 'trigger' || n.type === 'triggerNode');
-                
-                let matchedTrigger = null;
-                for (const trigger of triggerNodes) {
-                  const tType = trigger.data?.triggerType || 'keyword';
-                  if (['new_lead', 'abandoned_cart', 'business_selected'].includes(tType) && !trigger.data?.keyword) {
-                    continue;
-                  }
-                  const kwStr = trigger.data?.keyword || trigger.data?.keywords || trigger.data?.trigger || flow.flowData?.trigger || '';
-                  if (!kwStr || !kwStr.trim()) {
-                    continue;
-                  }
-                  if (kwStr.includes('*') || kwStr.trim().toLowerCase() === 'any') {
-                    matchedTrigger = trigger;
-                    break;
-                  }
-                  const keywords = kwStr.split(/[,/|]+/).map(k => k.trim().toLowerCase()).filter(Boolean);
-                  const isMatch = keywords.some(k => {
-                    if (incomingTextLower === k || cleanedIncoming === k) return true;
-                    if (k.includes(' ')) return incomingTextLower.includes(k) || cleanedIncoming.includes(k);
-                    return incomingWords.includes(k);
-                  });
-                  if (isMatch) {
-                    matchedTrigger = trigger;
-                    break;
-                  }
-                }
-
+                const matchedTrigger = findMatchingTriggerNode(flow, incomingTextLower, {
+                  allowWildcard: true,
+                  allowBusinessSelected: false
+                });
                 if (matchedTrigger) {
-                  const nextEdge = edges.find(e => e.source === matchedTrigger.id);
+                  const nextEdge = (flow.flowData.edges || []).find(e => e.source === matchedTrigger.id);
                   if (!nextEdge?.target) continue;
-                  console.log(`[Flow Engine] 🚀 Trigger matched in Flow: ${flow.name}`);
+                  console.log(`[Flow Engine] 🚀 Trigger matched in Flow: ${flow.name} (workspace: ${flow.workspaceId || 'main'})`);
                   const executed = await executeWaFlowSequence(flow, nextEdge.target);
                   if (executed) {
                     flowReplyHandled = true;
-                    break; // Stop checking other flows once one flow handles the message
+                    break;
+                  }
+                }
+              }
+
+              // Cross-branch explicit keyword fallback: if customer typed a keyword owned by a branch flow
+              // (without first running the branch switch menu), trigger that branch flow & bind lead workspace!
+              if (!flowReplyHandled) {
+                const scopedIds = (userFlows || []).map((f) => f._id);
+                const otherBranchFlows = await Flow.find({
+                  ...baseFlowFilter,
+                  ...(scopedIds.length > 0 ? { _id: { $nin: scopedIds } } : {})
+                }).sort({ updatedAt: -1 });
+
+                for (const flow of otherBranchFlows) {
+                  const matchedTrigger = findMatchingTriggerNode(flow, incomingTextLower, {
+                    allowWildcard: false,
+                    allowBusinessSelected: false
+                  });
+                  if (matchedTrigger) {
+                    const nextEdge = (flow.flowData?.edges || []).find((e) => e.source === matchedTrigger.id);
+                    if (!nextEdge?.target) continue;
+                    console.log(`[Flow Engine] 🏢 Cross-branch keyword trigger matched in Flow: ${flow.name} (${flow.workspaceId || 'main'})`);
+                    if (currentLeadCheck && flow.workspaceId && flow.workspaceId !== 'main') {
+                      await Lead.updateOne(
+                        { _id: currentLeadCheck._id },
+                        { $set: { lastSelectedWorkspaceId: flow.workspaceId } }
+                      );
+                      currentLeadCheck.lastSelectedWorkspaceId = flow.workspaceId;
+                    }
+                    const executed = await executeWaFlowSequence(flow, nextEdge.target);
+                    if (executed) {
+                      flowReplyHandled = true;
+                      break;
+                    }
                   }
                 }
               }
@@ -2002,4 +2170,9 @@ exports.handleMetaDataDeletion = async (req, res) => {
     console.error("Data Deletion Error:", error);
     res.status(500).send("Server Error");
   }
+};
+
+exports.__flowHelpers = {
+  buildWaFlowScope,
+  findMatchingTriggerNode
 };

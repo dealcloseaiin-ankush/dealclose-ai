@@ -1,6 +1,7 @@
 const User = require('../models/userModel');
 const Post = require('../models/postModel');
 const googleBusinessService = require('../services/googleBusinessService');
+const googlePlacesService = require('../services/googlePlacesService');
 
 const getWorkspaceScope = (workspaceId = 'main') => {
   const clean = String(workspaceId || 'main').trim();
@@ -225,18 +226,56 @@ exports.auditGbpProfile = async (req, res) => {
 
     let liveLocation = null;
     let liveWarning = null;
+    let localPostsCount = 0;
+    let reviewsSummary = null;
     if (accessToken && cfg?.locationName) {
       try {
         liveLocation = await googleBusinessService.getLiveLocation(accessToken, cfg.locationName);
       } catch (err) {
         liveWarning = googleBusinessService.classifyGbpApiError(err);
       }
+      if (cfg?.accountName) {
+        try {
+          const posts = await googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName);
+          localPostsCount = Array.isArray(posts) ? posts.length : 0;
+        } catch (_) {}
+        try {
+          reviewsSummary = await googleBusinessService.listReviews(accessToken, cfg.accountName, cfg.locationName);
+        } catch (_) {}
+      }
     }
+
+    let placesMatch = null;
+    const searchQuery = String(req.body.searchQuery || [ctx.businessName, ctx.address].filter(Boolean).join(' ')).trim();
+    if (searchQuery) {
+      try {
+        const placeResults = await googlePlacesService.searchGoogleBusiness(searchQuery);
+        if (Array.isArray(placeResults) && placeResults.length > 0) {
+          placesMatch = placeResults[0];
+        }
+      } catch (_) {}
+    }
+
+    const socialPostsCount = await Post.countDocuments({ userId }).catch(() => 0);
+
+    const keywordInsights = await googleBusinessService.fetchLiveSearchKeywords({
+      accessToken,
+      locationName: cfg?.locationName || '',
+      businessName: ctx.businessName,
+      category: ctx.category,
+      city: placesMatch?.address || ctx.address,
+      products: ctx.products
+    }).catch(() => ({ realGbpSearchKeywords: [], googleTrendingKeywords: [] }));
 
     const audit = await googleBusinessService.auditProfileAndGenerateFill({
       userId,
       ctx,
-      liveLocation
+      liveLocation,
+      placesMatch,
+      localPostsCount,
+      socialPostsCount,
+      reviewsSummary,
+      keywordInsights
     });
 
     res.json({
@@ -256,12 +295,29 @@ exports.auditGbpProfile = async (req, res) => {
 exports.applyGbpProfileFix = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { workspaceId = 'main', description, openingHours, category, websiteUri, primaryPhone, pushToGoogle = true } = req.body;
+    const {
+      workspaceId = 'main',
+      description,
+      openingHours,
+      category,
+      websiteUri,
+      primaryPhone,
+      secondaryCategories,
+      seoKeywords,
+      suggestedServices,
+      suggestedQaPairs,
+      pushToGoogle = true
+    } = req.body;
     const { clean, isMain } = getWorkspaceScope(workspaceId);
     const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
 
     // 1. Always save improvements into DealClose AI DB
     const setObj = {};
+    const cleanSecondary = Array.isArray(secondaryCategories) ? secondaryCategories.map((c) => String(c || '').trim()).filter(Boolean) : null;
+    const cleanKeywords = Array.isArray(seoKeywords) ? seoKeywords.map((k) => String(k || '').trim()).filter(Boolean) : null;
+    const cleanServices = Array.isArray(suggestedServices) ? suggestedServices.map((s) => String(s || '').trim()).filter(Boolean) : null;
+    const cleanFaqs = Array.isArray(suggestedQaPairs) ? suggestedQaPairs.filter((qa) => qa?.question && qa?.answer) : null;
+
     if (isMain) {
       if (description) setObj.businessDescription = description;
       if (openingHours) setObj['digitalCardConfig.openingHours'] = openingHours;
@@ -271,6 +327,13 @@ exports.applyGbpProfileFix = async (req, res) => {
       }
       if (websiteUri) setObj['digitalCardConfig.website'] = websiteUri;
       if (primaryPhone) setObj.ownerPhone = primaryPhone;
+      if (cleanSecondary && cleanSecondary.length > 0) {
+        setObj['brandKit.secondaryCategories'] = cleanSecondary;
+        setObj['digitalCardConfig.secondaryCategories'] = cleanSecondary;
+      }
+      if (cleanKeywords && cleanKeywords.length > 0) setObj['digitalCardConfig.seoKeywords'] = cleanKeywords;
+      if (cleanServices && cleanServices.length > 0) setObj['digitalCardConfig.suggestedServices'] = cleanServices;
+      if (cleanFaqs && cleanFaqs.length > 0) setObj['digitalCardConfig.gbpFaqs'] = cleanFaqs;
       if (Object.keys(setObj).length > 0) await User.updateOne({ _id: userId }, { $set: setObj });
     } else {
       if (description) setObj['workspaces.$.businessDescription'] = description;
@@ -281,6 +344,10 @@ exports.applyGbpProfileFix = async (req, res) => {
       if (category) setObj['workspaces.$.category'] = category;
       if (websiteUri) setObj['workspaces.$.website'] = websiteUri;
       if (primaryPhone) setObj['workspaces.$.phone'] = primaryPhone;
+      if (cleanSecondary && cleanSecondary.length > 0) setObj['workspaces.$.digitalCardConfig.secondaryCategories'] = cleanSecondary;
+      if (cleanKeywords && cleanKeywords.length > 0) setObj['workspaces.$.digitalCardConfig.seoKeywords'] = cleanKeywords;
+      if (cleanServices && cleanServices.length > 0) setObj['workspaces.$.digitalCardConfig.suggestedServices'] = cleanServices;
+      if (cleanFaqs && cleanFaqs.length > 0) setObj['workspaces.$.digitalCardConfig.gbpFaqs'] = cleanFaqs;
       if (Object.keys(setObj).length > 0) {
         await User.updateOne({ _id: userId, 'workspaces._id': clean }, { $set: setObj });
       }

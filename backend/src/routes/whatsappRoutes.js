@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
-const { saveFlow, getFlows, deleteFlow, renameFlow, reassignFlow, toggleFlow, getIndustryStarterFlows } = require('../controllers/flowController');
+const { saveFlow, getFlows, deleteFlow, renameFlow, reassignFlow, toggleFlow, getIndustryStarterFlows, getFlowDiagnostics } = require('../controllers/flowController');
 const { protect } = require('../middleware/authMiddleware');
 
 // Industry Flow Blueprints
 router.get('/flows/industry-templates', protect, getIndustryStarterFlows);
+router.get('/flows/diagnostics', protect, getFlowDiagnostics);
 
 // WhatsApp Automation Rules Route
 router.get('/rules', protect, async (req, res) => {

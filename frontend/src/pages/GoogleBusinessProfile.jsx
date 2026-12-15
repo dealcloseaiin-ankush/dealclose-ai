@@ -64,7 +64,11 @@ export default function GoogleBusinessProfile() {
     openingHours: '',
     category: '',
     websiteUri: '',
-    primaryPhone: ''
+    primaryPhone: '',
+    secondaryCategories: [],
+    seoKeywords: [],
+    suggestedServices: [],
+    suggestedQaPairs: []
   });
 
   // Live Google Reviews & AI Reply
@@ -245,7 +249,11 @@ export default function GoogleBusinessProfile() {
           openingHours: data.aiSuggestions.suggestedHours || form.openingHours || '',
           category: data.aiSuggestions.suggestedCategory || '',
           websiteUri: digitalCardUrl,
-          primaryPhone: form.activeWhatsappPhone || ''
+          primaryPhone: form.activeWhatsappPhone || '',
+          secondaryCategories: data.aiSuggestions.secondaryCategories || [],
+          seoKeywords: data.aiSuggestions.seoKeywords || [],
+          suggestedServices: data.aiSuggestions.suggestedServices || [],
+          suggestedQaPairs: data.aiSuggestions.suggestedQaPairs || []
         });
       }
       toast.success(`AI Audit complete: ${data?.score || 0}% Profile Score!`);
@@ -1120,9 +1128,11 @@ export default function GoogleBusinessProfile() {
 
             {auditData ? (
               <div className="space-y-4">
-                <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-gray-300">Profile SEO Completeness Score</span>
+                <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                    <span className="text-gray-300">
+                      {auditData.auditStandard || '22-Point Grexa-Style GBP Score'}
+                    </span>
                     <span className={auditData.score >= 80 ? 'text-emerald-400' : 'text-amber-400'}>
                       {auditData.score}% ({auditData.completed}/{auditData.total} checks passed)
                     </span>
@@ -1133,14 +1143,41 @@ export default function GoogleBusinessProfile() {
                       style={{ width: `${auditData.score}%` }}
                     />
                   </div>
+                  {auditData.capabilitiesSummary && (
+                    <div className="flex flex-wrap gap-2 text-[10px] pt-1">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 font-bold">
+                        ✅ Complete: {auditData.capabilitiesSummary.passed}/{auditData.capabilitiesSummary.totalChecks}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-300 font-bold">
+                        ✨ AI Auto-Fillable Gaps: {auditData.capabilitiesSummary.aiCanFixCount}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-950/60 border border-amber-500/30 text-amber-300 font-bold">
+                        📸 Manual Photo/Verify Gaps: {auditData.capabilitiesSummary.manualActionCount}
+                      </span>
+                      {auditData.placesMatch && (
+                        <span className="px-2 py-0.5 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-300 font-bold">
+                          📍 Google Maps Detected: {auditData.placesMatch.name} ({auditData.placesMatch.rating || '—'}★ / {auditData.placesMatch.userRatingCount || 0} reviews)
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
                     {auditData.checks.map((c) => (
                       <div key={c.key} className="flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2">
                         <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
                           {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
                         </span>
-                        <div className="min-w-0">
-                          <div className="font-bold text-white">{c.label}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-white truncate">{c.label}</span>
+                            {!c.ok && (
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
+                                c.aiAutoFill ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-300'
+                              }`}>
+                                {c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-gray-400 truncate">{c.value}</div>
                         </div>
                       </div>
@@ -1199,14 +1236,48 @@ export default function GoogleBusinessProfile() {
                       />
                     </div>
                   </div>
-                  {auditData.aiSuggestions?.seoKeywords?.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold text-gray-400">SEO Keywords:</span>
-                      {auditData.aiSuggestions.seoKeywords.map((kw, i) => (
-                        <span key={i} className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-200 text-[10px]">
-                          {kw}
-                        </span>
-                      ))}
+                  {(auditData.aiSuggestions?.realGbpSearchKeywords?.length > 0 || auditData.aiSuggestions?.googleTrendingKeywords?.length > 0 || auditData.aiSuggestions?.seoKeywords?.length > 0) && (
+                    <div className="bg-black/50 border border-gray-800 rounded-xl p-3 space-y-2">
+                      {auditData.aiSuggestions?.realGbpSearchKeywords?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-emerald-400">🔍 Google Live Search Keywords (Impressions):</span>
+                          {auditData.aiSuggestions.realGbpSearchKeywords.map((item, i) => (
+                            <span key={i} className="px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-200 text-[10px]">
+                              {item.keyword}{item.impressions ? ` (${item.impressions})` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {auditData.aiSuggestions?.googleTrendingKeywords?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-blue-400">📈 Google Search Trending Queries:</span>
+                          {auditData.aiSuggestions.googleTrendingKeywords.map((kw, i) => (
+                            <span key={i} className="px-2 py-0.5 rounded-full bg-blue-950/60 border border-blue-500/30 text-blue-200 text-[10px]">
+                              {kw}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {auditData.aiSuggestions?.seoKeywords?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-purple-300">🤖 AI Selected SEO Keywords (Auto-Saved &amp; Used in Posts):</span>
+                          {auditData.aiSuggestions.seoKeywords.map((kw, i) => (
+                            <span key={i} className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-200 text-[10px]">
+                              {kw}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {auditData.aiSuggestions?.secondaryCategories?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-amber-300">🏷️ Secondary Categories:</span>
+                          {auditData.aiSuggestions.secondaryCategories.map((cat, i) => (
+                            <span key={i} className="px-2 py-0.5 rounded-full bg-amber-950/50 border border-amber-500/30 text-amber-200 text-[10px]">
+                              {cat}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                   <button
@@ -1218,6 +1289,74 @@ export default function GoogleBusinessProfile() {
                     <Save size={14} />
                     {applyingAuditFix ? 'Saving & Updating Google...' : 'Save & Apply AI Fixes (DealClose + Live Google Business Profile)'}
                   </button>
+
+                  {/* AI Ready Content Pack: Weekly GBP Posts + Ready Q&A Seed */}
+                  {auditData.aiSuggestions?.weeklyPostDrafts?.length > 0 && (
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5 mt-3">
+                      <div className="text-xs font-black text-emerald-300 flex items-center justify-between">
+                        <span>📣 AI Weekly Google Post Drafts ({auditData.aiSuggestions.weeklyPostDrafts.length} Ready)</span>
+                        <span className="text-[10px] text-gray-400 font-normal">1-click me Posts tab par bhejein ya copy karein</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        {auditData.aiSuggestions.weeklyPostDrafts.map((draft, i) => (
+                          <div key={i} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5 flex flex-col justify-between gap-2">
+                            <div>
+                              <div className="text-[11px] font-bold text-white mb-1">{draft.title}</div>
+                              <p className="text-[10px] text-gray-300 whitespace-pre-line leading-relaxed">{draft.summary}</p>
+                            </div>
+                            <div className="flex gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPostDraft((prev) => ({
+                                    ...prev,
+                                    topic: draft.title,
+                                    summary: draft.summary,
+                                    topicType: draft.topicType || 'STANDARD'
+                                  }));
+                                  setActiveTab('posts');
+                                  toast.success('Post draft loaded! Review & Publish to Google.');
+                                }}
+                                className="flex-1 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 font-bold text-[10px]"
+                              >
+                                Use in Posts ➔
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(draft.title, draft.summary)}
+                                className="px-2 py-1.5 rounded-lg bg-gray-900 border border-gray-700 text-gray-200 text-[10px]"
+                              >
+                                <Copy size={11} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {auditData.aiSuggestions?.suggestedQaPairs?.length > 0 && (
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2 mt-2">
+                      <div className="text-xs font-black text-purple-300">❓ Ready Google Profile Q&amp;A Seed (Copy &amp; Post on Google)</div>
+                      <div className="space-y-2">
+                        {auditData.aiSuggestions.suggestedQaPairs.map((qa, i) => (
+                          <div key={i} className="bg-[#0b0b12] border border-gray-800 rounded-lg p-2.5 flex items-start justify-between gap-2">
+                            <div className="text-[11px]">
+                              <div className="font-bold text-white">Q: {qa.question}</div>
+                              <div className="text-gray-400 mt-0.5">A: {qa.answer}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy('Q&A', `Q: ${qa.question}\nA: ${qa.answer}`)}
+                              className="px-2 py-1 rounded-lg bg-gray-900 border border-gray-700 text-gray-300 shrink-0"
+                            >
+                              <Copy size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (

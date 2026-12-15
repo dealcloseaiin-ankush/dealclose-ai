@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Handle, Position, useReactFlow } from 'reactflow';
 import { MessageSquare, Zap, Clock, GitBranch, ListPlus, Camera, X, GripHorizontal } from 'lucide-react';
 
@@ -7,6 +7,10 @@ import { MessageSquare, Zap, Clock, GitBranch, ListPlus, Camera, X, GripHorizont
 export const TriggerNode = ({ id, data }) => {
   const { setNodes, setEdges } = useReactFlow();
   const [triggerType, setTriggerType] = useState(data?.triggerType || 'keyword');
+
+  useEffect(() => {
+    setTriggerType(data?.triggerType || 'keyword');
+  }, [data?.triggerType]);
 
   const handleTriggerTypeChange = (e) => {
     const val = e.target.value;

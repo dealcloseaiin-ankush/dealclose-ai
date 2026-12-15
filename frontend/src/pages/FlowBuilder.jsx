@@ -112,6 +112,8 @@ function FlowBuilder() {
   // 🛡️ Flow Doctor / Security & Conflict Inspector States
   const [isHealthModalOpen, setIsHealthModalOpen] = useState(false);
   const [healthReport, setHealthReport] = useState({ score: 100, issues: [], passes: [] });
+  const [liveDiagnostics, setLiveDiagnostics] = useState(null);
+  const [loadingDiagnostics, setLoadingDiagnostics] = useState(false);
 
   // 📱 Interactive Flow Simulator / Phone Sandbox State
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
@@ -863,6 +865,9 @@ Please generate the customized flow for "${biz}" now.`;
       });
       if (saveRes.data?.flow?._id) {
         setLoadedFlowId(saveRes.data.flow._id);
+        fetchLiveDiagnostics(saveRes.data.flow._id, selectedWorkspace, platform);
+      } else {
+        fetchLiveDiagnostics(loadedFlowId, selectedWorkspace, platform);
       }
       await fetchSavedFlows();
       
@@ -912,6 +917,30 @@ Please generate the customized flow for "${biz}" now.`;
 
     await executeSaveToBackend();
   };
+
+  const fetchLiveDiagnostics = useCallback(async (fId = loadedFlowId, wsId = selectedWorkspace, plat = platform) => {
+    setLoadingDiagnostics(true);
+    try {
+      const res = await api.get('/whatsapp/flows/diagnostics', {
+        params: {
+          ...(fId ? { flowId: fId } : {}),
+          workspaceId: wsId || 'main',
+          platform: plat || 'whatsapp'
+        }
+      });
+      if (res.data?.data) {
+        setLiveDiagnostics(res.data.data);
+      }
+    } catch (err) {
+      console.error('Flow diagnostics error:', err);
+    } finally {
+      setLoadingDiagnostics(false);
+    }
+  }, [loadedFlowId, selectedWorkspace, platform]);
+
+  useEffect(() => {
+    fetchLiveDiagnostics(loadedFlowId, selectedWorkspace, platform);
+  }, [loadedFlowId, selectedWorkspace, platform, fetchLiveDiagnostics]);
 
   // 🚀 Fetch and Load Flows Logic
   const fetchSavedFlows = useCallback(async () => {
@@ -1489,6 +1518,66 @@ Please generate the customized flow for "${biz}" now.`;
 
           {/* Report Body: Issues & Passes */}
           <div className="p-4 md:p-5 overflow-y-auto flex-1 space-y-4">
+            {/* Live Branch & Webhook Link Check Panel */}
+            <div className="bg-[#0d0d14] border border-gray-800 rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-black uppercase tracking-wider text-blue-400 flex items-center gap-1.5">
+                    🔌 Live Branch &amp; Channel Link Status
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {liveDiagnostics
+                      ? `${liveDiagnostics.branchName} (${liveDiagnostics.platform === 'instagram' ? 'Instagram' : 'WhatsApp'})`
+                      : 'Backend se live link & webhook status check ho raha hai...'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {liveDiagnostics && (
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                      liveDiagnostics.isLiveReady
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    }`}>
+                      {liveDiagnostics.isLiveReady ? 'LINKED & LIVE ✅' : 'ACTION NEEDED ⚠️'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => fetchLiveDiagnostics(loadedFlowId, selectedWorkspace, platform)}
+                    disabled={loadingDiagnostics}
+                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-gray-200 disabled:opacity-50"
+                  >
+                    {loadingDiagnostics ? 'Checking...' : 'Re-Check 🔄'}
+                  </button>
+                </div>
+              </div>
+
+              {liveDiagnostics?.checks && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {liveDiagnostics.checks.map((chk) => (
+                    <div
+                      key={chk.key}
+                      className={`rounded-xl p-2.5 border text-[11px] flex items-start gap-2 ${
+                        chk.ok ? 'bg-emerald-950/15 border-emerald-500/25' : 'bg-rose-950/20 border-rose-500/40'
+                      }`}
+                    >
+                      <span className="shrink-0 mt-0.5">{chk.ok ? '✅' : '❌'}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-white">{chk.label}</div>
+                        <div className="text-[10px] text-gray-300 leading-snug mt-0.5">{chk.detail}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {liveDiagnostics?.ownerPhoneTip && (
+                <div className="bg-indigo-950/30 border border-indigo-500/30 rounded-xl p-2.5 text-[11px] text-indigo-200 leading-relaxed">
+                  💡 {liveDiagnostics.ownerPhoneTip}
+                </div>
+              )}
+            </div>
+
             {/* Issues List */}
             {healthReport.issues.length > 0 && (
               <div className="space-y-3">
@@ -1853,30 +1942,24 @@ Please generate the customized flow for "${biz}" now.`;
             </button>
 
             <button 
-              onClick={() => { inspectFlowHealth(); setIsHealthModalOpen(true); }}
+              onClick={() => { inspectFlowHealth(); fetchLiveDiagnostics(loadedFlowId, selectedWorkspace, platform); setIsHealthModalOpen(true); }}
               className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 rounded-xl font-bold text-xs transition-all shadow-sm shrink-0 cursor-pointer active:scale-95"
-              title="Flow Doctor: Run Security, Health & Conflict Inspector"
+              title="Flow Doctor: Live Link, Branch & Conflict Inspector"
             >
               <ShieldCheck size={14} className="text-emerald-400" />
-              <span>Flow Doctor 🛡️</span>
+              <span>Flow Check &amp; Doctor</span>
+              {liveDiagnostics && (
+                <span className={`w-2 h-2 rounded-full ${liveDiagnostics.isLiveReady ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
+              )}
             </button>
 
             <button 
               onClick={() => setIsScriptModalOpen(true)} 
-              className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-black text-xs transition-all shadow-md shadow-purple-600/20 active:scale-95 shrink-0"
+              className="flex md:hidden items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl font-black text-xs transition-all shadow-md shadow-purple-600/20 active:scale-95 shrink-0"
               title="Generate Prompt for ChatGPT/Gemini & Import Script"
             >
               <Sparkles size={13} />
               <span>AI Script ✨</span>
-            </button>
-
-            <button 
-              onClick={() => setIsAiChatOpen(prev => !prev)} 
-              className="flex items-center gap-1.5 px-3 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl font-bold text-xs transition-all shadow-md shadow-blue-600/30 active:scale-95 shrink-0 cursor-pointer"
-              title="Toggle AI Flow Builder Chatbox"
-            >
-              <Bot size={13} className="animate-pulse" />
-              <span>AI Chatbot 🤖</span>
             </button>
           </div>
         </div>
