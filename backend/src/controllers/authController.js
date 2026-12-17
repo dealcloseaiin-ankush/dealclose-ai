@@ -231,71 +231,182 @@ exports.createMetaReviewerAccount = async () => {
   }
 };
 
-// @desc    Sync Supabase User with MongoDB
+const resolveGoogleLoginRedirectUri = (req, explicitUri = '') => {
+  if (explicitUri && /^https?:\/\//i.test(String(explicitUri).trim())) {
+    return String(explicitUri).trim();
+  }
+  const origin = req?.headers?.origin || req?.headers?.referer;
+  if (origin) {
+    try {
+      return `${new URL(origin).origin}/login`;
+    } catch (_) {}
+  }
+  const frontendUrl = (process.env.FRONTEND_URL || 'https://www.dealcloseai.in').replace(/\/+$/, '');
+  return `${frontendUrl}/login`;
+};
+
+const upsertOAuthUserAndSignToken = async ({ email: rawEmail, providerId, name, avatar = '' }) => {
+  const email = normalizeEmail(rawEmail);
+  if (!email || !providerId) {
+    const err = new Error('Missing Google account details. Please try login again.');
+    err.status = 400;
+    throw err;
+  }
+
+  let isNewUser = false;
+  let user = await User.findOne({ email });
+
+  if (!user) {
+    try {
+      isNewUser = true;
+      user = await User.create({
+        email,
+        supabaseId: String(providerId),
+        name: name || `User-${email.split('@')[0]}`,
+        fullName: name || `User-${email.split('@')[0]}`,
+        ...(avatar ? { logo: avatar } : {}),
+        password: String(providerId) || `google-oauth-dummy-${Date.now()}`
+      });
+    } catch (createError) {
+      if (createError?.code !== 11000) throw createError;
+      user = await User.findOne({ email });
+      isNewUser = false;
+      if (!user) throw createError;
+    }
+  } else {
+    const patch = {};
+    if (!user.role) {
+      patch.role = 'owner';
+      user.role = 'owner';
+    }
+    if (!user.supabaseId) {
+      patch.supabaseId = String(providerId);
+      user.supabaseId = String(providerId);
+    }
+    if (Object.keys(patch).length > 0) {
+      await User.updateOne({ _id: user._id }, { $set: patch });
+    }
+  }
+
+  if (isNewUser) {
+    await autoCreateDefaultFlow(user._id, '', user.fullName);
+  }
+  const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
+  return { token, user, isNewUser };
+};
+
+// @desc    Get Direct Google OAuth Login URL (No Supabase dependency)
+// @route   GET /api/users/google-auth/url
+exports.googleAuthUrl = async (req, res) => {
+  try {
+    const clientId = process.env.GOOGLE_LOGIN_CLIENT_ID || process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_LOGIN_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return res.status(500).json({ success: false, message: 'Google OAuth credentials are not configured on the server.' });
+    }
+
+    const redirectUri = resolveGoogleLoginRedirectUri(req, req.query.redirectUri);
+    const state = Buffer.from(JSON.stringify({ redirect: String(req.query.redirect || '') })).toString('base64url');
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      access_type: 'online',
+      prompt: 'select_account',
+      state
+    });
+
+    res.status(200).json({
+      success: true,
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      redirectUri
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to initiate Google login.' });
+  }
+};
+
+// @desc    Exchange Direct Google OAuth Code & Sign In / Register (No Supabase dependency)
+// @route   POST /api/users/google-auth
+exports.googleDirectAuth = async (req, res) => {
+  try {
+    const { code, redirectUri, state } = req.body;
+    const clientId = process.env.GOOGLE_LOGIN_CLIENT_ID || process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_LOGIN_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+
+    if (!code) {
+      return res.status(400).json({ success: false, message: 'Authorization code is required.' });
+    }
+    if (!clientId || !clientSecret) {
+      return res.status(500).json({ success: false, message: 'Google OAuth credentials are not configured on the server.' });
+    }
+
+    const resolvedRedirect = resolveGoogleLoginRedirectUri(req, redirectUri);
+    const tokenParams = new URLSearchParams({
+      code: String(code),
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: resolvedRedirect,
+      grant_type: 'authorization_code'
+    });
+
+    const tokenRes = await axios.post('https://oauth2.googleapis.com/token', tokenParams.toString(), {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      timeout: 12000
+    });
+
+    const googleAccessToken = tokenRes.data?.access_token;
+    if (!googleAccessToken) {
+      return res.status(400).json({ success: false, message: 'Google did not return an access token.' });
+    }
+
+    const profileRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${googleAccessToken}` },
+      timeout: 10000
+    });
+
+    const { sub, email, name, picture } = profileRes.data || {};
+    const { token, user, isNewUser } = await upsertOAuthUserAndSignToken({
+      email,
+      providerId: sub,
+      name,
+      avatar: picture
+    });
+
+    let redirectPath = '';
+    if (state) {
+      try {
+        redirectPath = JSON.parse(Buffer.from(String(state), 'base64url').toString('utf8'))?.redirect || '';
+      } catch (_) {}
+    }
+
+    res.status(200).json({ success: true, token, user, isNewUser, redirect: redirectPath });
+  } catch (error) {
+    const googleErr = error.response?.data?.error_description || error.response?.data?.error || error.message;
+    console.error('❌ [Direct Google Login Error]:', googleErr);
+    res.status(error.status || 400).json({
+      success: false,
+      message: `Google Login failed: ${googleErr}`
+    });
+  }
+};
+
+// @desc    Sync Supabase User with MongoDB (Backward-compatible fallback)
 // @route   POST /api/users/supabase-auth
 exports.supabaseAuth = async (req, res) => {
-  console.log('\n\n🚀 [DEBUG] /api/users/supabase-auth endpoint hit!');
   const { supabaseId, name } = req.body;
   const email = normalizeEmail(req.body.email);
 
   try {
-    if (!email || !supabaseId) {
-      return res.status(400).json({ success: false, message: 'Missing Google account details. Please try login again.' });
-    }
-
-    console.log(`[DEBUG] 1. Received Supabase details: Email=${email}, Name=${name || 'N/A'}`);
-
-    // Check agar user pehle se MongoDB me hai
-    let isNewUser = false;
-    let user = await User.findOne({ email });
-    console.log(`[DEBUG] 2. User exists in DB? ${user ? '✅ Yes' : '❌ No'}`);
-
-    if (!user) {
-      // Agar naya user hai, toh create kar do. 
-      // Agar model me password required hai toh ye dummy password usko bypass kar dega.
-      try {
-        console.log(`[DEBUG] 3. Creating new user in MongoDB...`);
-        isNewUser = true;
-        user = await User.create({ 
-          email, 
-          supabaseId,
-          // 🐛 FIX: Use a more robust fallback for fullName to prevent crashes if name is null from Google.
-          // The 'fullName' field is required in the User model.
-          name: name || `User-${email.split('@')[0]}`,
-          fullName: name || `User-${email.split('@')[0]}`,
-          password: supabaseId || `google-oauth-dummy-${Date.now()}` // Use a more unique dummy password
-        });
-        console.log(`[DEBUG] 4. New user created successfully! User ID: ${user._id}`);
-      } catch (createError) {
-        console.error('❌ [DEBUG] CRITICAL: Failed to create new user!', createError);
-        if (createError?.code !== 11000) throw createError;
-        user = await User.findOne({ email });
-        isNewUser = false;
-        if (!user) throw createError;
-      }
-    } else if (!user.role) {
-      console.log(`[DEBUG] 3a. Existing user found, but role is missing. Setting role to 'owner'.`);
-      // 🐛 FIX: Use updateOne to prevent re-hashing password via pre-save hook.
-      // The user.save() call was triggering the password hash logic again, corrupting it.
-      await User.updateOne({ _id: user._id }, { $set: { role: 'owner' } });
-      user.role = 'owner';
-      console.log(`[DEBUG] 4a. Role updated successfully.`);
-    }
-
-    // Humara apna Backend JWT token generate karke frontend ko wapas bhejenge
-    // 🔥 MAGIC ONBOARDING: Auto-create a default flow for new users
-    if (isNewUser) {
-        console.log(`[DEBUG] 5. New user detected, triggering Magic Onboarding...`);
-        // We don't have business description here, so we create a general one.
-        // The user can get a more specific one when they update their profile.
-        await autoCreateDefaultFlow(user._id, "", user.fullName);
-    }
-    const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
+    const { token, user } = await upsertOAuthUserAndSignToken({ email, providerId: supabaseId, name });
     res.status(200).json({ success: true, token, user });
   } catch (error) {
-    // 🐛 FIX: Added detailed logging to catch the exact crash reason.
     console.error('❌ [DEBUG] CRITICAL CRASH in supabaseAuth:', error);
-    res.status(500).json({ success: false, message: `Server error during Google login sync: ${error.message}`, stack: error.stack });
+    res.status(error.status || 500).json({
+      success: false,
+      message: error.status === 400 ? error.message : `Server error during Google login sync: ${error.message}`
+    });
   }
 };
 

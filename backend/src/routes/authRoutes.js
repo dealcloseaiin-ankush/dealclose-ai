@@ -19,7 +19,9 @@ router.get('/onboarding-config', authController.getOnboardingConfig);
 router.post('/login', loginLimiter, authController.login);
 router.post('/reset-password', loginLimiter, authController.resetPassword);
 router.post('/change-password', protect, changePasswordLimiter, authController.changePassword);
-router.post('/supabase-auth', authController.supabaseAuth); // Google Login ke liye
+router.get('/google-auth/url', loginLimiter, authController.googleAuthUrl);
+router.post('/google-auth', loginLimiter, authController.googleDirectAuth);
+router.post('/supabase-auth', authController.supabaseAuth); // Backward-compatible fallback
 
 router.get('/profile', protect, authController.getProfile);
 router.put('/profile', protect, authController.updateProfile);

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import Button from '../components/Button';
-import { supabase } from '../lib/supabase'; // Centralized Supabase client
+import api from '../services/api';
 import { isRealMobileDevice } from '../utils/deviceDetect';
 
 export default function Login() {
@@ -16,15 +16,57 @@ export default function Login() {
   const { login, resetPassword } = useAuth();
   const navigate = useNavigate();
 
-  const getPostLoginDestination = () => {
+  const getPostLoginDestination = (explicitRedirect = '') => {
     const params = new URLSearchParams(window.location.search);
-    const redirectParam = params.get('redirect');
+    const redirectParam = explicitRedirect || params.get('redirect');
     if (redirectParam) return redirectParam;
     if (isRealMobileDevice()) {
       return '/mobile';
     }
     return '/dashboard';
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state') || '';
+    const oauthError = params.get('error');
+
+    if (oauthError) {
+      setError(`Google Login cancelled or blocked (${oauthError}).`);
+      window.history.replaceState({}, document.title, '/login');
+      return;
+    }
+
+    if (!code) return;
+
+    const completeGoogleLogin = async () => {
+      setError('');
+      setLoading(true);
+      try {
+        const redirectUri = `${window.location.origin}/login`;
+        const { data } = await api.post('/users/google-auth', { code, redirectUri, state });
+        if (!data?.token || !data?.user) {
+          throw new Error(data?.message || 'Google authentication failed.');
+        }
+        await login(data.token, data.user);
+        window.history.replaceState({}, document.title, '/login');
+        if (data.isNewUser) {
+          navigate('/onboarding?step=2');
+        } else {
+          navigate(getPostLoginDestination(data.redirect));
+        }
+      } catch (err) {
+        console.error('Direct Google login callback error:', err);
+        setError(err.response?.data?.message || err.message || 'Google Login failed. Please try Email/Password below.');
+        window.history.replaceState({}, document.title, '/login');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    completeGoogleLogin();
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -57,19 +99,19 @@ export default function Login() {
     setError('');
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin + '/dashboard'
-        }
+      const params = new URLSearchParams(window.location.search);
+      const redirectParam = params.get('redirect') || '';
+      const redirectUri = `${window.location.origin}/login`;
+      const { data } = await api.get('/users/google-auth/url', {
+        params: { redirectUri, redirect: redirectParam }
       });
-      if (error) {
-        throw error;
+      if (!data?.url) {
+        throw new Error(data?.message || 'Unable to generate Google login link.');
       }
+      window.location.href = data.url;
     } catch (error) {
-      setError(error.message || 'Google Login failed. If your Supabase project is paused, please use Email/Password below.');
+      setError(error.response?.data?.message || error.message || 'Google Login failed. Please use Email/Password below.');
       console.error(error);
-    } finally {
       setLoading(false);
     }
   };

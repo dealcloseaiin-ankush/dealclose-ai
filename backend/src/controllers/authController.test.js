@@ -14,7 +14,9 @@ jest.mock('../models/userModel');
 jest.mock('../models/flowModel');
 jest.mock('jsonwebtoken');
 jest.mock('bcryptjs');
-const { register, login, supabaseAuth } = require('./authController');
+jest.mock('axios');
+const axios = require('axios');
+const { register, login, supabaseAuth, googleAuthUrl, googleDirectAuth } = require('./authController');
 
 describe('Auth Controller - Register', () => {
   beforeEach(() => {
@@ -366,6 +368,98 @@ describe('Auth Controller - Supabase Google Login', () => {
       success: true,
       token: 'race-jwt-token',
       user: mockUser
+    }));
+  });
+});
+
+describe('Auth Controller - Direct Google OAuth (No Supabase)', () => {
+  const prevId = process.env.GOOGLE_CLIENT_ID;
+  const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env.GOOGLE_CLIENT_ID = 'test-google-client-id';
+    process.env.GOOGLE_CLIENT_SECRET = 'test-google-client-secret';
+  });
+
+  afterAll(() => {
+    process.env.GOOGLE_CLIENT_ID = prevId;
+    process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+  });
+
+  it('builds a direct Google OAuth URL targeting /login', async () => {
+    const mockReq = {
+      query: { redirectUri: 'https://dealcloseai.in/login', redirect: '/mobile' },
+      headers: {}
+    };
+    const mockRes = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn()
+    };
+
+    await googleAuthUrl(mockReq, mockRes);
+
+    expect(mockRes.status).toHaveBeenCalledWith(200);
+    const payload = mockRes.json.mock.calls[0][0];
+    expect(payload.success).toBe(true);
+    expect(payload.redirectUri).toBe('https://dealcloseai.in/login');
+    expect(payload.url).toContain('https://accounts.google.com/o/oauth2/v2/auth?');
+    expect(payload.url).toContain('redirect_uri=https%3A%2F%2Fdealcloseai.in%2Flogin');
+  });
+
+  it('exchanges Google code directly, creates/finds MongoDB user, and returns JWT', async () => {
+    axios.post.mockResolvedValueOnce({ data: { access_token: 'google-access-tok' } });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        sub: 'google-sub-999',
+        email: 'ankush.bani@gmail.com',
+        name: 'Ankush Bani',
+        picture: 'https://lh3.googleusercontent.com/avatar.jpg'
+      }
+    });
+
+    const mockUser = {
+      _id: 'directGoogleUserId',
+      email: 'ankush.bani@gmail.com',
+      fullName: 'Ankush Bani',
+      role: 'owner',
+      supabaseId: 'google-sub-999'
+    };
+    User.findOne.mockResolvedValue(mockUser);
+    jwt.sign.mockReturnValue('direct-jwt-token');
+
+    const mockReq = {
+      body: {
+        code: '4/0AcvDMr_test_code',
+        redirectUri: 'https://dealcloseai.in/login',
+        state: Buffer.from(JSON.stringify({ redirect: '/mobile' })).toString('base64url')
+      },
+      headers: {}
+    };
+    const mockRes = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn()
+    };
+
+    await googleDirectAuth(mockReq, mockRes);
+
+    expect(axios.post).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/token',
+      expect.stringContaining('grant_type=authorization_code'),
+      expect.any(Object)
+    );
+    expect(axios.get).toHaveBeenCalledWith(
+      'https://www.googleapis.com/oauth2/v3/userinfo',
+      expect.objectContaining({ headers: { Authorization: 'Bearer google-access-tok' } })
+    );
+    expect(User.findOne).toHaveBeenCalledWith({ email: 'ankush.bani@gmail.com' });
+    expect(mockRes.status).toHaveBeenCalledWith(200);
+    expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      token: 'direct-jwt-token',
+      user: mockUser,
+      isNewUser: false,
+      redirect: '/mobile'
     }));
   });
 });
