@@ -4,6 +4,7 @@ import StampCardManager from './components/StampCardManager';
 import CouponGenerator from './components/CouponGenerator';
 import CouponRedeemDesk from './components/CouponRedeemDesk';
 import PassDispatchDesk from './components/PassDispatchDesk';
+import ReferralHubPanel from './components/ReferralHubPanel';
 
 export default function LoyaltyOffersHub() {
   const [activeTab, setActiveTab] = useState('stamps');
@@ -32,6 +33,12 @@ export default function LoyaltyOffersHub() {
       label: 'कूपन रिडीम डेस्क',
       icon: CheckSquare,
       badge: 'Counter Tool'
+    },
+    {
+      id: 'referrals',
+      label: '🎁 रेफर एंड अर्न',
+      icon: Gift,
+      badge: 'Both Earn'
     }
   ];
 
@@ -94,6 +101,7 @@ export default function LoyaltyOffersHub() {
         {activeTab === 'dispatch' && <PassDispatchDesk />}
         {activeTab === 'coupons' && <CouponGenerator />}
         {activeTab === 'redeem' && <CouponRedeemDesk />}
+        {activeTab === 'referrals' && <ReferralHubPanel />}
       </div>
     </div>
   );

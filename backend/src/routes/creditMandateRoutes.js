@@ -47,4 +47,8 @@ router.post('/stamps/mark-pass-sent', protect, creditController.markPassSent);
 router.get('/public/pass/:phone', creditController.getPublicCustomerPass);
 router.post('/public/register-walkin', creditController.publicRegisterWalkin);
 
+// 🎁 Double-Sided Referral Engine (Refer & Both Earn)
+router.get('/referrals', protect, creditController.getReferralsDashboard);
+router.put('/referrals/config', protect, creditController.updateReferralConfig);
+
 module.exports = router;

@@ -138,6 +138,17 @@ export const creditMandateApi = {
   publicRegisterWalkin: async (data) => {
     const res = await api.post('/credit-mandate/public/register-walkin', data);
     return res.data;
+  },
+
+  // 🎁 Double-Sided Referral Engine
+  getReferrals: async () => {
+    const res = await api.get('/credit-mandate/referrals');
+    return res.data;
+  },
+
+  updateReferralConfig: async (data) => {
+    const res = await api.put('/credit-mandate/referrals/config', data);
+    return res.data;
   }
 };
 

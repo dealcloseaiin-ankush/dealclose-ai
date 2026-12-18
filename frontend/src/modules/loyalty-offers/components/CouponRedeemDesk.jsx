@@ -12,6 +12,7 @@ export default function CouponRedeemDesk() {
   const [searchedCoupons, setSearchedCoupons] = useState(null);
   const [redeeming, setRedeeming] = useState(false);
   const [redeemSuccess, setRedeemSuccess] = useState(null);
+  const [referrerReward, setReferrerReward] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
 
@@ -21,6 +22,7 @@ export default function CouponRedeemDesk() {
       setLoading(true);
       setErrorMsg('');
       setRedeemSuccess(null);
+      setReferrerReward(null);
       const res = await loyaltyOffersApi.lookupCoupon(searchStr);
       if (res.success && res.coupons?.length > 0) {
         setSearchedCoupons(res.coupons);
@@ -64,6 +66,7 @@ export default function CouponRedeemDesk() {
       const res = await loyaltyOffersApi.redeemCoupon(code);
       if (res.success) {
         setRedeemSuccess(res.coupon);
+        setReferrerReward(res.referrerReward || null);
         // Refresh searched coupons
         handleSearch();
       }
@@ -165,6 +168,32 @@ export default function CouponRedeemDesk() {
               className="bg-white text-emerald-800 hover:bg-emerald-50 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all shrink-0"
             >
               <span>📱 WhatsApp रसीद भेजें</span>
+              <Send className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </div>
+      )}
+
+      {/* Double-Sided Referrer Auto-Reward Banner */}
+      {referrerReward && (
+        <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-black rounded-2xl p-4 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-black">
+              🎁 रेफरर {referrerReward.referrerName} को भी सेम {referrerReward.rewardLabel} इनाम मिल गया!
+            </h4>
+            <p className="text-xs font-semibold mt-0.5">
+              नया कूपन कोड: <span className="font-mono bg-black/15 px-2 py-0.5 rounded font-black">{referrerReward.code}</span>{' '}
+              ({referrerReward.sentViaApi ? '✅ WhatsApp API से भेजा गया' : 'नीचे क्लिक करके WhatsApp भेजें'})
+            </p>
+          </div>
+          {referrerReward.waLink && (
+            <a
+              href={referrerReward.waLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-black text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shrink-0"
+            >
+              <span>📲 Referrer को WhatsApp भेजें</span>
               <Send className="w-3.5 h-3.5" />
             </a>
           )}

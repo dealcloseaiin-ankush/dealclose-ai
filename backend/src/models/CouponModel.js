@@ -81,6 +81,18 @@ const couponSchema = new mongoose.Schema({
   validUntil: { 
     type: Date, 
     default: () => new Date(Date.now() + 60 * 24 * 60 * 60 * 1000) // 60 days default
+  },
+  referralMeta: {
+    couponRole: {
+      type: String,
+      enum: ['NONE', 'FRIEND_WELCOME', 'REFERRER_REWARD'],
+      default: 'NONE'
+    },
+    referralId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ReferralRecord',
+      default: null
+    }
   }
 }, { 
   timestamps: true 

@@ -84,7 +84,7 @@ export default function CustomerPassView() {
     );
   }
 
-  const { customer, shop, coupons } = passData;
+  const { customer, shop, coupons, referralProgram } = passData;
   const target = customer.targetVisits || 5;
   const completed = customer.completedVisits || 0;
   const visitsLeft = Math.max(0, target - completed);
@@ -291,6 +291,97 @@ export default function CustomerPassView() {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Double-Sided Refer & Both Earn Card + Live Friend Tracking */}
+        {referralProgram?.enabled !== false && (
+          <div className="bg-gradient-to-br from-amber-950/50 via-[#14141c] to-rose-950/40 border border-amber-500/40 rounded-3xl p-5 space-y-4 shadow-xl">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                🎁 Refer &amp; Both Earn
+              </span>
+              <h3 className="text-base font-black text-white">
+                {referralProgram?.headline || 'दोस्त को शेयर करें — दोनों पाएं सेम इनाम!'}
+              </h3>
+              <p className="text-xs text-gray-300">
+                नीचे दिया अपना लिंक दोस्त को भेजें। जब वे जॉइन करके ऑफर इस्तेमाल करेंगे तो{' '}
+                <strong className="text-amber-300">
+                  उन्हें और आपको दोनों को {referralProgram?.discountType === 'PERCENTAGE' ? `${referralProgram?.discountValue || 10}% OFF` : `₹${referralProgram?.discountValue || 100} OFF`}
+                </strong>{' '}
+                कूपन मिलेगा!
+              </p>
+            </div>
+
+            <div className="bg-black/60 border border-gray-700 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-gray-400">आपका रेफरल कोड:</span>
+                <span className="font-mono font-black text-amber-300">{referralProgram?.myReferralCode}</span>
+              </div>
+              <div className="text-[11px] font-mono text-gray-300 break-all bg-[#0b0d14] p-2 rounded-xl border border-gray-800">
+                {referralProgram?.myReferralLink}
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rewardTxt = referralProgram?.discountType === 'PERCENTAGE' ? `${referralProgram?.discountValue || 10}% OFF` : `₹${referralProgram?.discountValue || 100} OFF`;
+                    const msg = `नमस्ते! 🎁 मुझे ${shop.name} का ये स्पेशल ऑफर मिला है।\n\nमेरे लिंक से जुड़ें और पाएं ${rewardTxt} वेलकम कूपन (और मुझे भी वही इनाम मिलेगा!):\n👉 ${referralProgram?.myReferralLink}`;
+                    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+                  }}
+                  className="py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl flex items-center justify-center gap-1.5"
+                >
+                  <Share2 className="w-3.5 h-3.5" /> WhatsApp पर भेजें
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(referralProgram?.myReferralLink || '');
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2500);
+                  }}
+                  className="py-2.5 bg-gray-800 hover:bg-gray-700 text-white font-bold text-xs rounded-xl"
+                >
+                  {copied ? '✅ Link Copied!' : '📋 लिंक कॉपी करें'}
+                </button>
+              </div>
+            </div>
+
+            {/* Live Referrals Tracking: Who Joined From Your Link */}
+            <div className="bg-black/40 border border-gray-800 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="text-white">🔔 किसने आपके लिंक से स्टार्ट किया ({referralProgram?.totalReferred || 0})</span>
+                <span className="text-emerald-400">{referralProgram?.totalRewarded || 0} इनाम मिले</span>
+              </div>
+              {(!referralProgram?.referrals || referralProgram.referrals.length === 0) ? (
+                <p className="text-[11px] text-gray-400">
+                  अभी तक किसी दोस्त ने आपके लिंक से जॉइन नहीं किया है। ऊपर बटन दबाकर शेयर करें — जॉइन करते ही नाम यहाँ दिख जाएगा!
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {referralProgram.referrals.map((r) => (
+                    <div key={r.id} className="p-2 rounded-xl bg-[#11131c] border border-gray-800 flex items-center justify-between gap-2 text-[11px]">
+                      <div>
+                        <span className="font-bold text-white">{r.refereeName}</span>{' '}
+                        <span className="text-gray-500 font-mono">({r.refereePhoneMasked})</span>
+                        <div className="text-[10px] text-gray-400">
+                          Joined: {r.joinedAt ? new Date(r.joinedAt).toLocaleDateString('hi-IN') : ''}
+                        </div>
+                      </div>
+                      {r.status === 'BOTH_REWARDED' ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-500/40 font-bold text-[10px]">
+                          ✅ कूपन मिला: {r.rewardCouponCode}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-500/40 font-bold text-[10px]">
+                          ⏳ जॉइन किया (विजिट बाकी)
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

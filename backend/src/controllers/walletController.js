@@ -72,12 +72,30 @@ exports.getWalletSummary = async (req, res) => {
       date: tx.createdAt ? new Date(tx.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
     }));
 
+    const resolvedReferralCode = user.referralCode || `DC-${String(user._id).slice(-6).toUpperCase()}`;
+    const referredUsers = typeof User.find === 'function'
+      ? await User.find({ referredBy: resolvedReferralCode })
+          .select('fullName businessName createdAt isPremium')
+          .sort({ createdAt: -1 })
+          .limit(20)
+          .lean()
+          .catch(() => [])
+      : [];
+
     return res.status(200).json({
       success: true,
       walletBalance: user.walletBalance || 0,
       aiCredits: user.aiCredits ?? 0,
       freeAiTokens: user.freeAiTokens ?? 0,
-      referralCode: user.referralCode || `DC-${String(user._id).slice(-6).toUpperCase()}`,
+      referralCode: resolvedReferralCode,
+      referralShareUrl: `${process.env.FRONTEND_URL || 'https://dealcloseai.in'}/register?ref=${resolvedReferralCode}`,
+      referredUsersCount: referredUsers.length,
+      referredUsers: referredUsers.map((ru) => ({
+        id: String(ru._id),
+        name: ru.businessName || ru.fullName || 'Partner Store',
+        joinedAt: ru.createdAt,
+        isPremium: Boolean(ru.isPremium)
+      })),
       isPremium: Boolean(user.isPremium),
       activePlan: user.activePlan || 'free',
       planExpiresAt: user.planExpiresAt || null,

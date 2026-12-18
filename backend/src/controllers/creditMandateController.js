@@ -4,7 +4,9 @@ const UdharBill = require('../models/UdharBillModel');
 const CreditPayment = require('../models/CreditPaymentModel');
 const Coupon = require('../models/CouponModel');
 const User = require('../models/userModel');
+const ReferralRecord = require('../models/ReferralRecordModel');
 const creditService = require('../services/creditMandateService');
+const referralService = require('../services/referralService');
 
 // @desc    Get all credit parties with summary stats for the merchant
 // @route   GET /api/credit-mandate/parties
@@ -1313,10 +1315,38 @@ exports.redeemCoupon = async (req, res) => {
     coupon.redeemedAt = new Date();
     await coupon.save();
 
+    // Double-Sided Referral Hook: When Friend redeems Welcome Coupon, auto-reward Referrer with SAME incentive!
+    let referrerReward = null;
+    if (coupon.referralMeta?.couponRole === 'FRIEND_WELCOME' || coupon.referralMeta?.referralId) {
+      const refRec = coupon.referralMeta?.referralId
+        ? await ReferralRecord.findById(coupon.referralMeta.referralId)
+        : await ReferralRecord.findOne({ userId, welcomeCouponCode: coupon.code });
+
+      if (refRec && refRec.status !== 'BOTH_REWARDED') {
+        const unlocked = await referralService.unlockReferrerRewardCoupon({
+          merchantId: userId,
+          referralRecord: refRec
+        });
+        if (!unlocked.alreadyRewarded && unlocked.rewardCoupon) {
+          referrerReward = {
+            code: unlocked.rewardCoupon.code,
+            referrerName: refRec.referrerName,
+            referrerPhone: refRec.referrerPhone,
+            rewardLabel: unlocked.rewardLabel,
+            sentViaApi: unlocked.sentViaApi,
+            waLink: unlocked.waLink
+          };
+        }
+      }
+    }
+
     res.status(200).json({
       success: true,
       coupon,
-      message: `🎉 कूपन "${coupon.code}" सफलतापूर्वक रिडीम कर लिया गया! ग्राहक: ${coupon.assignedPartyName || 'ग्राहक'}`
+      referrerReward,
+      message: referrerReward
+        ? `🎉 कूपन "${coupon.code}" रिडीम हुआ और रेफरर ${referrerReward.referrerName} को भी सेम ${referrerReward.rewardLabel} कूपन (${referrerReward.code}) मिल गया!`
+        : `🎉 कूपन "${coupon.code}" सफलतापूर्वक रिडीम कर लिया गया! ग्राहक: ${coupon.assignedPartyName || 'ग्राहक'}`
     });
   } catch (error) {
     console.error("Error in redeemCoupon:", error);
@@ -1345,20 +1375,53 @@ exports.getPublicCustomerPass = async (req, res) => {
 
     let merchant = null;
     if (party?.userId && mongoose.Types.ObjectId.isValid(party.userId)) {
-      merchant = await User.findById(party.userId).select('name fullName businessName brandKit phone email').lean();
+      merchant = await User.findById(party.userId).select('name fullName businessName brandKit phone loyaltyReferralConfig').lean();
     } else if (merchantId && mongoose.Types.ObjectId.isValid(merchantId)) {
-      merchant = await User.findById(merchantId).select('name fullName businessName brandKit phone email').lean();
+      merchant = await User.findById(merchantId).select('name fullName businessName brandKit phone loyaltyReferralConfig').lean();
     }
 
     const shopName = merchant?.brandKit?.businessName || merchant?.businessName || merchant?.fullName || merchant?.name || 'पार्टनर स्टोर';
     const shopPhone = merchant?.brandKit?.phone || merchant?.phone || '';
     const shopAddress = merchant?.brandKit?.address || '';
+    const resolvedMerchantId = merchant?._id ? String(merchant._id) : (merchantId || '');
 
-    // Active coupons
-    const coupons = await Coupon.find({
-      customerPhone: cleanPhone,
-      status: 'ACTIVE'
-    }).sort({ createdAt: -1 }).lean();
+    // Active coupons & Double-Sided Referral history for this customer
+    const [coupons, myReferrals] = await Promise.all([
+      Coupon.find({ customerPhone: cleanPhone, status: 'ACTIVE' }).sort({ createdAt: -1 }).lean(),
+      resolvedMerchantId && mongoose.Types.ObjectId.isValid(resolvedMerchantId)
+        ? ReferralRecord.find({ userId: resolvedMerchantId, referrerPhone: cleanPhone }).sort({ createdAt: -1 }).lean()
+        : Promise.resolve([])
+    ]);
+
+    const refCfg = merchant?.loyaltyReferralConfig || {};
+    const frontendOrigin = process.env.FRONTEND_URL || 'https://dealcloseai.in';
+    const myReferralCode = referralService.getCustomerReferralCode(cleanPhone);
+    const myReferralLink = resolvedMerchantId
+      ? `${frontendOrigin}/register-loyalty/${resolvedMerchantId}?ref=${cleanPhone}`
+      : `${frontendOrigin}/register-loyalty?ref=${cleanPhone}`;
+
+    const referralProgram = {
+      enabled: refCfg.enabled !== false,
+      discountType: refCfg.discountType || 'FLAT_AMOUNT',
+      discountValue: Number(refCfg.discountValue || 100),
+      rewardTrigger: refCfg.rewardTrigger || 'ON_FIRST_REDEEM',
+      headline: refCfg.headline || 'Dost ko Layein — Dono Ko Same Reward Milega!',
+      myReferralCode,
+      myReferralLink,
+      totalReferred: myReferrals.length,
+      totalRewarded: myReferrals.filter((r) => r.status === 'BOTH_REWARDED').length,
+      referrals: myReferrals.map((r) => ({
+        id: String(r._id),
+        refereeName: r.refereeName,
+        refereePhoneMasked: r.refereePhone ? `XXXXXX${r.refereePhone.slice(-4)}` : '',
+        status: r.status,
+        rewardValue: r.rewardValue,
+        rewardType: r.rewardType,
+        rewardCouponCode: r.referrerRewardCouponCode || '',
+        joinedAt: r.joinedAt,
+        rewardedAt: r.rewardedAt
+      }))
+    };
 
     const customerData = party ? {
       name: party.name,
@@ -1395,7 +1458,8 @@ exports.getPublicCustomerPass = async (req, res) => {
         phone: shopPhone,
         address: shopAddress
       },
-      coupons: coupons || []
+      coupons: coupons || [],
+      referralProgram
     });
   } catch (error) {
     console.error("Error in getPublicCustomerPass:", error);
@@ -1408,6 +1472,7 @@ exports.getPublicCustomerPass = async (req, res) => {
 exports.publicRegisterWalkin = async (req, res) => {
   try {
     const { merchantId, name, phone, city } = req.body;
+    const rawReferredBy = req.body?.referredBy || req.body?.ref || req.query?.ref || '';
 
     if (!phone) {
       return res.status(400).json({ success: false, message: 'मोबाइल नंबर अनिवार्य है।' });
@@ -1429,7 +1494,9 @@ exports.publicRegisterWalkin = async (req, res) => {
       return res.status(400).json({ success: false, message: 'स्टोर आईडी अमान्य है।' });
     }
 
-    const merchant = await User.findById(targetUserId).select('name fullName businessName brandKit phone').lean();
+    const merchant = await User.findById(targetUserId)
+      .select('name fullName businessName brandKit phone whatsappConfig loyaltyReferralConfig')
+      .lean();
     const shopName = merchant?.brandKit?.businessName || merchant?.businessName || merchant?.fullName || 'पार्टनर स्टोर';
 
     let party = await CreditParty.findOne({ userId: targetUserId, phone: cleanPhone });
@@ -1444,7 +1511,8 @@ exports.publicRegisterWalkin = async (req, res) => {
         loyaltyTargetVisits: 5,
         completedVisitsCount: 0,
         rewardDescription: '1 मुफ़्त विशेष उपहार',
-        registeredVia: 'COUNTER_QR',
+        registeredVia: rawReferredBy ? 'REFERRAL_LINK' : 'COUNTER_QR',
+        referralCode: referralService.getCustomerReferralCode(cleanPhone),
         passSentOnWhatsApp: false
       });
       await party.save();
@@ -1455,12 +1523,28 @@ exports.publicRegisterWalkin = async (req, res) => {
       if (city?.trim() && !party.city) {
         party.city = city.trim();
       }
+      if (!party.referralCode) {
+        party.referralCode = referralService.getCustomerReferralCode(cleanPhone);
+      }
       await party.save();
     }
 
+    // Process Double-Sided Referral if customer joined via a Friend's Link / Code
+    let referralSummary = null;
+    if (rawReferredBy) {
+      referralSummary = await referralService.processCustomerReferralOnWalkin({
+        merchant,
+        refereeParty: party,
+        rawRefInput: rawReferredBy
+      });
+    }
+
     // Prepare WhatsApp link so customer can bookmark/open their digital pass
-    const passUrl = `${process.env.FRONTEND_URL || 'https://dealclose.in'}/pass/${cleanPhone}?merchantId=${targetUserId}`;
-    const welcomeMsg = `नमस्ते ${party.name} ji! 🌟\n\n*${shopName}* के लॉयल्टी क्लब में आपका स्वागत है!\n\n💳 आपका डिजिटल लॉयल्टी पास तैयार है:\n👉 ${passUrl}\n\n📌 हर बार स्टोर पर खरीदारी के समय काउंटर पर अपना यह पास QR दिखाएं और हर 5वीं विजिट पर पाएं खास इनाम! 🎁\n\nधन्यवाद!\n*${shopName}*`;
+    const passUrl = `${process.env.FRONTEND_URL || 'https://dealcloseai.in'}/pass/${cleanPhone}?merchantId=${targetUserId}`;
+    const couponLine = referralSummary?.welcomeCoupon?.code
+      ? `\n🎟️ आपका रेफरल वेलकम कूपन (${referralSummary.rewardLabel}): *${referralSummary.welcomeCoupon.code}*`
+      : '';
+    const welcomeMsg = `नमस्ते ${party.name} ji! 🌟\n\n*${shopName}* के लॉयल्टी क्लब में आपका स्वागत है!\n\n💳 आपका डिजिटल लॉयल्टी पास तैयार है:\n👉 ${passUrl}${couponLine}\n\n📌 हर बार स्टोर पर खरीदारी के समय काउंटर पर अपना यह पास QR दिखाएं और दोस्तों को शेयर करके दोनों इनाम पाएं! 🎁\n\nधन्यवाद!\n*${shopName}*`;
     const waLink = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(welcomeMsg)}`;
 
     res.status(200).json({
@@ -1469,7 +1553,10 @@ exports.publicRegisterWalkin = async (req, res) => {
       party,
       passUrl,
       waLink,
-      message: isNew ? '🎉 लॉयल्टी क्लब में सफल पंजीकरण!' : '✨ आपका लॉयल्टी पास तैयार है!'
+      referralSummary,
+      message: referralSummary?.welcomeCoupon?.code
+        ? `🎉 रेफरल सफल! आपका वेलकम कूपन ${referralSummary.welcomeCoupon.code} (${referralSummary.rewardLabel}) तैयार है!`
+        : (isNew ? '🎉 लॉयल्टी क्लब में सफल पंजीकरण!' : '✨ आपका लॉयल्टी पास तैयार है!')
     });
   } catch (error) {
     console.error("Error in publicRegisterWalkin:", error);
@@ -1593,6 +1680,90 @@ exports.markPassSent = async (req, res) => {
     });
   } catch (error) {
     console.error("Error in markPassSent:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Merchant's Double-Sided Referral Hub (Config + Referrals + Ready-to-Share Customer Links)
+// @route   GET /api/credit-mandate/referrals
+exports.getReferralsDashboard = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const frontendOrigin = process.env.FRONTEND_URL || 'https://dealcloseai.in';
+
+    const [merchant, referrals, parties] = await Promise.all([
+      User.findById(userId).select('businessName brandKit loyaltyReferralConfig').lean(),
+      ReferralRecord.find({ userId }).sort({ createdAt: -1 }).limit(100).lean(),
+      CreditParty.find({ userId }).select('name phone city completedVisitsCount referralCode').sort({ updatedAt: -1 }).limit(50).lean()
+    ]);
+
+    const config = merchant?.loyaltyReferralConfig || {
+      enabled: true,
+      discountType: 'FLAT_AMOUNT',
+      discountValue: 100,
+      rewardTrigger: 'ON_FIRST_REDEEM',
+      headline: 'Dost ko Layein — Dono Ko Same Reward Milega!'
+    };
+    const shopName = merchant?.brandKit?.businessName || merchant?.businessName || 'Our Store';
+    const rewardLabel = config.discountType === 'PERCENTAGE' ? `${config.discountValue || 10}% OFF` : `₹${config.discountValue || 100} OFF`;
+
+    const shareableCustomers = (parties || []).map((p) => {
+      const refCode = p.referralCode || referralService.getCustomerReferralCode(p.phone);
+      const personalRefUrl = `${frontendOrigin}/register-loyalty/${userId}?ref=${p.phone}`;
+      const inviteWaText = `नमस्ते *${p.name}* जी! 🙏\n\n*${shopName}* का *"Refer & Both Earn"* ऑफर शुरू हो गया है! 🎁\nअपना यह लिंक अपने दोस्तों को भेजें:\n👉 ${personalRefUrl}\n\nआपके दोस्त को पहली विजिट पर मिलेगा *${rewardLabel}* और जब वो आएं तो आपको भी मिलेगा सेम *${rewardLabel}*!`;
+      return {
+        id: String(p._id),
+        name: p.name,
+        phone: p.phone,
+        referralCode: refCode,
+        referralLink: personalRefUrl,
+        passLink: `${frontendOrigin}/pass/${p.phone}?merchantId=${userId}`,
+        whatsappInviteUrl: `https://wa.me/91${p.phone}?text=${encodeURIComponent(inviteWaText)}`
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      shopName,
+      rewardLabel,
+      config,
+      publicWalkinBaseUrl: `${frontendOrigin}/register-loyalty/${userId}`,
+      stats: {
+        totalReferrals: referrals.length,
+        bothRewarded: referrals.filter((r) => r.status === 'BOTH_REWARDED').length,
+        pendingRedeem: referrals.filter((r) => r.status === 'JOINED').length
+      },
+      referrals: referrals.map((r) => ({
+        ...r,
+        referrerPassLink: `${frontendOrigin}/pass/${r.referrerPhone}?merchantId=${userId}`
+      })),
+      shareableCustomers
+    });
+  } catch (error) {
+    console.error('Get Referrals Dashboard Error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Save Merchant's Double-Sided Referral Config
+// @route   PUT /api/credit-mandate/referrals/config
+exports.updateReferralConfig = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { enabled = true, discountType = 'FLAT_AMOUNT', discountValue = 100, rewardTrigger = 'ON_FIRST_REDEEM', headline = '' } = req.body || {};
+
+    const nextConfig = {
+      enabled: Boolean(enabled),
+      discountType: discountType === 'PERCENTAGE' ? 'PERCENTAGE' : 'FLAT_AMOUNT',
+      discountValue: Math.max(1, Number(discountValue) || 100),
+      rewardTrigger: rewardTrigger === 'INSTANT_ON_JOIN' ? 'INSTANT_ON_JOIN' : 'ON_FIRST_REDEEM',
+      headline: String(headline || 'Dost ko Layein — Dono Ko Same Reward Milega!').trim()
+    };
+
+    await User.updateOne({ _id: userId }, { $set: { loyaltyReferralConfig: nextConfig } });
+    res.status(200).json({ success: true, config: nextConfig, message: 'Referral ऑफर सेटिंग्स सेव हो गईं!' });
+  } catch (error) {
+    console.error('Update Referral Config Error:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };

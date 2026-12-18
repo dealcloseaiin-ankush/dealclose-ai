@@ -1376,7 +1376,7 @@ exports.metaAdsSelectAccount = async (req, res) => {
 // @route   POST /api/users/register
 exports.register = async (req, res) => {
   try {
-    const { fullName, password, businessName, businessDescription, phone, categories } = req.body;
+    const { fullName, password, businessName, businessDescription, phone, categories, referredBy } = req.body;
     const email = normalizeEmail(req.body.email);
     
     if (!email || !password) {
@@ -1390,6 +1390,7 @@ exports.register = async (req, res) => {
 
     const cleanPhone = (phone || '').replace(/[^0-9+]/g, '');
     const categoryList = Array.isArray(categories) ? categories : (categories ? [categories] : ['retail_fashion']);
+    const cleanReferredBy = String(referredBy || '').trim().toUpperCase();
 
     const user = await User.create({
       fullName: fullName || 'New User',
@@ -1399,6 +1400,7 @@ exports.register = async (req, res) => {
       businessDescription: businessDescription || categoryList.join(', '),
       ownerPhone: cleanPhone,
       productCategories: categoryList,
+      ...(cleanReferredBy ? { referredBy: cleanReferredBy, freeAiTokens: 50500 } : {}),
       brandKit: {
         businessName: businessName || `${fullName || 'My'} Store`,
         phone: cleanPhone,
@@ -1406,6 +1408,26 @@ exports.register = async (req, res) => {
         category: categoryList[0] || 'retail_fashion'
       }
     });
+
+    if (user && cleanReferredBy && typeof User.find === 'function') {
+      const refSuffix = cleanReferredBy.startsWith('DC-') ? cleanReferredBy.slice(3).toLowerCase() : '';
+      const referrerQuery = refSuffix
+        ? { $or: [{ referralCode: cleanReferredBy }] }
+        : { referralCode: cleanReferredBy };
+      const allOwners = await User.find(referrerQuery).select('_id').limit(1).lean().catch(() => []);
+      let referrerId = allOwners?.[0]?._id;
+      if (!referrerId && refSuffix.length === 6) {
+        const recentOwners = await User.find({ role: { $ne: 'staff' } }).select('_id').limit(200).lean().catch(() => []);
+        const match = (recentOwners || []).find((o) => String(o._id).slice(-6).toLowerCase() === refSuffix);
+        referrerId = match?._id;
+      }
+      if (referrerId && String(referrerId) !== String(user._id) && typeof User.updateOne === 'function') {
+        await User.updateOne(
+          { _id: referrerId },
+          { $inc: { freeAiTokens: 500 }, $set: { discountAvailable: true } }
+        ).catch(() => {});
+      }
+    }
 
     // 🔥 MAGIC ONBOARDING: Auto-create a default flow based on their business description & categories
     if (user) {

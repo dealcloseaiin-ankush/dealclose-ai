@@ -10,11 +10,13 @@ export default function CustomerRegisterLoyalty() {
   const { merchantId: paramMerchantId } = useParams();
   const [searchParams] = useSearchParams();
   const merchantId = paramMerchantId || searchParams.get('merchantId') || '';
+  const refFromUrl = searchParams.get('ref') || '';
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
+  const [referredBy, setReferredBy] = useState(refFromUrl);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successResult, setSuccessResult] = useState(null);
@@ -40,7 +42,8 @@ export default function CustomerRegisterLoyalty() {
         merchantId,
         name: name.trim(),
         phone: cleanPhone,
-        city: city.trim()
+        city: city.trim(),
+        referredBy: referredBy.trim()
       });
 
       if (res.success) {
@@ -72,9 +75,15 @@ export default function CustomerRegisterLoyalty() {
             🌟 वीआईपी लॉयल्टी क्लब में शामिल हों
           </span>
           <h1 className="text-2xl font-black text-white tracking-tight">अपना डिजिटल पास पाएं</h1>
-          <p className="text-xs text-gray-400 max-w-xs mx-auto">
-            हर विजिट पर स्टैम्प पाएं और 5वीं विजिट पर विशेष उपहार या डिस्काउंट अनलॉक करें!
-          </p>
+          {referredBy ? (
+            <div className="p-2.5 rounded-2xl bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200 font-bold max-w-sm mx-auto">
+              🎁 दोस्त का स्पेशल इनवाइट! जॉइन करने पर आपको वेलकम डिस्काउंट कूपन मिलेगा (और आपके दोस्त को भी सेम इनाम!)
+            </div>
+          ) : (
+            <p className="text-xs text-gray-400 max-w-xs mx-auto">
+              हर विजिट पर स्टैम्प पाएं और 5वीं विजिट पर विशेष उपहार या डिस्काउंट अनलॉक करें!
+            </p>
+          )}
         </div>
 
         {/* Registration Card or Success Card */}
@@ -87,6 +96,24 @@ export default function CustomerRegisterLoyalty() {
             <p className="text-xs text-gray-300">
               {successResult.message || 'आपका डिजिटल लॉयल्टी पास सक्रिय कर दिया गया है।'}
             </p>
+
+            {successResult.referralSummary?.welcomeCoupon?.code && (
+              <div className="p-3 rounded-2xl bg-amber-950/50 border border-amber-500/40 space-y-1">
+                <div className="text-[11px] font-bold text-amber-300">🎟️ आपका स्पेशल वेलकम कूपन ({successResult.referralSummary.rewardLabel}):</div>
+                <div className="text-lg font-mono font-black text-white">{successResult.referralSummary.welcomeCoupon.code}</div>
+              </div>
+            )}
+
+            {successResult.referralSummary?.notifyReferrerWaLink && !successResult.referralSummary?.referrerNotifiedViaApi && (
+              <a
+                href={successResult.referralSummary.notifyReferrerWaLink}
+                target="_blank"
+                rel="noreferrer"
+                className="block text-xs font-bold text-amber-300 hover:underline"
+              >
+                🔔 दोस्त ({successResult.referralSummary.referrerName}) को WhatsApp पर बताएं कि आपने जॉइन कर लिया!
+              </a>
+            )}
 
             <div className="pt-2">
               <button
@@ -175,6 +202,20 @@ export default function CustomerRegisterLoyalty() {
                     className="w-full bg-[#1b1b26] border border-gray-700 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-gray-500 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              {/* Optional Referral Code / Friend Phone */}
+              <div>
+                <label className="text-xs font-semibold text-gray-300 block mb-1">
+                  दोस्त का रेफरल कोड या मोबाइल नंबर (Optional — दोनों को इनाम)
+                </label>
+                <input
+                  type="text"
+                  placeholder="उदा. REF-543210 या 98765XXXXX"
+                  value={referredBy}
+                  onChange={(e) => setReferredBy(e.target.value)}
+                  className="w-full bg-[#1b1b26] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-amber-200 placeholder-gray-500 focus:border-amber-500 focus:outline-none font-mono"
+                />
               </div>
 
               {/* Submit Button */}

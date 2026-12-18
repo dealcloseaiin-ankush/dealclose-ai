@@ -409,6 +409,13 @@ const userSchema = new Schema({
     lastAtRiskNudgeAt: { type: Date, default: null },
     digestCount: { type: Number, default: 0 }
   },
+  loyaltyReferralConfig: {
+    enabled: { type: Boolean, default: true },
+    discountType: { type: String, enum: ['FLAT_AMOUNT', 'PERCENTAGE'], default: 'FLAT_AMOUNT' },
+    discountValue: { type: Number, default: 100 },
+    rewardTrigger: { type: String, enum: ['ON_FIRST_REDEEM', 'INSTANT_ON_JOIN'], default: 'ON_FIRST_REDEEM' },
+    headline: { type: String, default: 'Dost ko Layein — Dono Ko Same Reward Milega!' }
+  },
 });
 
 userSchema.pre('save', async function () {

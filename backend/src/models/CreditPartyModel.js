@@ -152,8 +152,18 @@ const creditPartySchema = new mongoose.Schema({
   },
   registeredVia: {
     type: String,
-    enum: ['MANUAL', 'COUNTER_QR', 'BILLING'],
+    enum: ['MANUAL', 'COUNTER_QR', 'BILLING', 'REFERRAL_LINK'],
     default: 'MANUAL'
+  },
+  referredByPhone: {
+    type: String,
+    default: '',
+    trim: true
+  },
+  referralCode: {
+    type: String,
+    default: '',
+    trim: true
   },
 
   // 💳 UPI AutoPay / Recurring Mandate Linkage

@@ -24,6 +24,8 @@ export default function Wallet() {
   const [razorpayReady, setRazorpayReady] = useState(true);
   const [customAmount, setCustomAmount] = useState('100');
   const [referralCode, setReferralCode] = useState('DC-REF99');
+  const [referralShareUrl, setReferralShareUrl] = useState('');
+  const [referredUsers, setReferredUsers] = useState([]);
 
   useEffect(() => {
     fetchWalletData();
@@ -41,6 +43,8 @@ export default function Wallet() {
       setRazorpayKeyId(data.razorpayKeyId || '');
       setRazorpayReady(data.razorpayReady !== false);
       if (data.referralCode) setReferralCode(data.referralCode);
+      if (data.referralShareUrl) setReferralShareUrl(data.referralShareUrl);
+      if (Array.isArray(data.referredUsers)) setReferredUsers(data.referredUsers);
     } catch (error) {
       console.error('Failed to fetch wallet data', error);
       toast.error(error?.response?.data?.message || 'Wallet details load nahi ho paaye');
@@ -267,23 +271,75 @@ export default function Wallet() {
         </div>
 
         {/* Refer & Earn Card */}
-        <div className="bg-gradient-to-br from-[#1a1525] to-[#111] border border-purple-500/30 rounded-3xl p-6 md:p-8 relative overflow-hidden">
-          <h3 className="text-xl font-bold text-white mb-2">🎁 Refer &amp; Get 20% Off</h3>
-          <p className="text-sm text-gray-400 mb-6">
-            Share your unique code. When a friend signs up and upgrades, you BOTH get a 20% discount on your next billing or 500 extra AI tokens!
-          </p>
-
-          <div className="bg-black/50 border border-gray-800 rounded-xl p-4 flex justify-between items-center mb-4">
-            <span className="text-xl font-mono text-purple-400 font-bold tracking-wider">{referralCode}</span>
-            <button
-              type="button"
-              onClick={copyReferral}
-              className="bg-gray-800 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer"
-            >
-              Copy
-            </button>
+        <div className="bg-gradient-to-br from-[#1a1525] to-[#111] border border-purple-500/30 rounded-3xl p-6 md:p-8 relative overflow-hidden space-y-4">
+          <div>
+            <h3 className="text-xl font-bold text-white mb-1">🎁 Refer &amp; Both Earn (+500 Free AI Tokens)</h3>
+            <p className="text-xs text-gray-400">
+              अपना रेफरल लिंक दूसरे बिज़नेस मालिकों को भेजें — जॉइन करते ही आपको और उन्हें <strong>दोनों को +500 Bonus AI Tokens</strong> मिलेंगे और नीचे लाइव दिखेगा किसने जॉइन किया!
+            </p>
           </div>
-          <p className="text-xs text-green-400 font-semibold">✨ Invite business owners to earn bonus credits!</p>
+
+          <div className="bg-black/50 border border-gray-800 rounded-xl p-3 space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="text-lg font-mono text-purple-400 font-bold tracking-wider">{referralCode}</span>
+              <button
+                type="button"
+                onClick={copyReferral}
+                className="bg-gray-800 hover:bg-gray-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                Copy Code
+              </button>
+            </div>
+            <div className="text-[11px] font-mono text-gray-400 break-all bg-black/60 p-2 rounded-lg border border-gray-800">
+              {referralShareUrl || `https://dealcloseai.in/register?ref=${referralCode}`}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = referralShareUrl || `https://dealcloseai.in/register?ref=${referralCode}`;
+                  const msg = `Namaste! Main DealClose AI use kar raha hoon WhatsApp, Instagram Auto-DM aur AI Calling ke liye. Mere referral link se join karein — aapko +500 Extra AI Tokens milenge:\n👉 ${url}`;
+                  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+                }}
+                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg cursor-pointer"
+              >
+                📲 Share Link on WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = referralShareUrl || `https://dealcloseai.in/register?ref=${referralCode}`;
+                  await navigator.clipboard?.writeText(url);
+                  toast.success('Referral Link copied!');
+                }}
+                className="px-3 py-2 bg-purple-600/30 border border-purple-500/40 text-purple-200 font-bold text-xs rounded-lg cursor-pointer"
+              >
+                Copy Link
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-black/40 border border-gray-800 rounded-xl p-3 space-y-1.5">
+            <div className="text-xs font-bold text-emerald-400">
+              👥 Businesses Joined Using Your Link ({referredUsers.length})
+            </div>
+            {referredUsers.length === 0 ? (
+              <p className="text-[11px] text-gray-500">
+                Abhi tak kisi ne aapke link se register nahi kiya hai. Upar WhatsApp par share karein!
+              </p>
+            ) : (
+              <div className="space-y-1 max-h-32 overflow-y-auto">
+                {referredUsers.map((ru) => (
+                  <div key={ru.id} className="flex items-center justify-between text-[11px] bg-black/50 px-2.5 py-1.5 rounded-lg border border-gray-800">
+                    <span className="font-bold text-white">{ru.name}</span>
+                    <span className="text-emerald-300 font-mono text-[10px]">
+                      {new Date(ru.joinedAt).toLocaleDateString('en-IN')} • ✅ Joined
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

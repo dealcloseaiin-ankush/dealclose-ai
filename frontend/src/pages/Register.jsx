@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import Button from '../components/Button';
 import { Sparkles, Check, Phone, Building2, User, Mail, Lock } from 'lucide-react';
@@ -25,11 +25,13 @@ const BUSINESS_CATEGORIES = [
 ];
 
 export default function Register() {
+  const [searchParams] = useSearchParams();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
+  const [referredBy, setReferredBy] = useState(() => searchParams.get('ref') || '');
   const [selectedCategories, setSelectedCategories] = useState(['ecommerce_d2c', 'retail_fashion']);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -57,7 +59,8 @@ export default function Register() {
         phone,
         password,
         businessName: businessName || `${fullName}'s Store`,
-        categories: selectedCategories
+        categories: selectedCategories,
+        ...(referredBy.trim() ? { referredBy: referredBy.trim().toUpperCase() } : {})
       });
       navigate('/onboarding?step=2');
     } catch (err) {
@@ -216,6 +219,12 @@ export default function Register() {
               })}
             </div>
           </div>
+
+          {referredBy && (
+            <div className="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
+              🎁 Referral Invite Active (<span className="font-mono">{referredBy}</span>) — Dono ko +500 Bonus AI Tokens milenge!
+            </div>
+          )}
 
           {error && (
             <div className="p-2.5 rounded-xl bg-red-950/60 border border-red-800 text-red-300 text-xs">

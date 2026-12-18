@@ -17,6 +17,10 @@ export const loyaltyOffersApi = {
   // Public Pass & Walk-in
   getPublicCustomerPass: (phone, merchantId) => creditMandateApi.getPublicCustomerPass(phone, merchantId),
   publicRegisterWalkin: (data) => creditMandateApi.publicRegisterWalkin(data),
+
+  // Referrals (Double-Sided)
+  getReferrals: () => creditMandateApi.getReferrals(),
+  updateReferralConfig: (data) => creditMandateApi.updateReferralConfig(data),
 };
 
 export default loyaltyOffersApi;
