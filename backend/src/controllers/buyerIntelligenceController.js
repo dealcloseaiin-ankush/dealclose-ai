@@ -1,4 +1,5 @@
 const buyerIntelligenceService = require('../services/buyerIntelligenceService');
+const winningPostAdvisorService = require('../services/winningPostAdvisorService');
 
 // @desc    System 2: Buyer 360 Intent Radar & Auto-Segmentation
 // @route   GET /api/intelligence/buyer-radar
@@ -48,5 +49,22 @@ exports.triggerBuyerAction = async (req, res) => {
   } catch (error) {
     console.error('Trigger Buyer Action Error:', error);
     res.status(500).json({ success: false, message: error.message || 'Failed to trigger offer' });
+  }
+};
+
+// @desc    Closed-Loop Winning Post Advisor & Next-Week AI Content / Meta Ads Suggestions
+// @route   GET /api/intelligence/winning-posts
+exports.getWinningPostAdvisor = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+
+    const workspaceId = req.query?.workspaceId || 'main';
+    const includeAi = req.query?.ai !== '0';
+    const data = await winningPostAdvisorService.analyzeWinningPostsAndAdvise(userId, workspaceId, { includeAi });
+    res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    console.error('Winning Post Advisor Error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Failed to analyze winning posts' });
   }
 };

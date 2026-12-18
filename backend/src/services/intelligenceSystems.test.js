@@ -7,6 +7,8 @@ const SocialPost = require('../models/SocialPostModel');
 const CreditParty = require('../models/CreditPartyModel');
 const UdharBill = require('../models/UdharBillModel');
 const Coupon = require('../models/CouponModel');
+const Post = require('../models/postModel');
+const PostAnalysis = require('../models/PostAnalysisModel');
 const whatsappService = require('./whatsappService');
 
 jest.mock('../models/userModel');
@@ -18,10 +20,13 @@ jest.mock('../models/SocialPostModel');
 jest.mock('../models/CreditPartyModel');
 jest.mock('../models/UdharBillModel');
 jest.mock('../models/CouponModel');
+jest.mock('../models/postModel');
+jest.mock('../models/PostAnalysisModel');
 jest.mock('./whatsappService');
 
 const intelligenceRadarService = require('./intelligenceRadarService');
 const buyerIntelligenceService = require('./buyerIntelligenceService');
+const winningPostAdvisorService = require('./winningPostAdvisorService');
 
 describe('System 1 & System 2 Smart Behavior Intelligence', () => {
   beforeEach(() => {
@@ -172,5 +177,75 @@ describe('System 1 & System 2 Smart Behavior Intelligence', () => {
     expect(actionRes.coupon.code).toBe('DC99999');
     expect(actionRes.sentViaApi).toBe(true);
     expect(whatsappService.sendTextMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('System 2B: attributes Hot Leads and Converted Bills to Winning IG Reels & generates next-week ideas', async () => {
+    User.findById.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue({
+        _id: 'merchant1',
+        businessName: 'Ganesh Traders',
+        city: 'Sarangarh',
+        category: 'Hardware',
+        productCategories: ['Cement Bag', 'TMT Sariya']
+      })
+    });
+    Post.find.mockReturnValue({
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([
+        {
+          _id: 'p_win',
+          caption: 'UltraTech Cement today special rate!',
+          mediaUrls: [{ type: 'video', url: 'https://cdn/reel.mp4' }],
+          platformPostIds: { instagram: 'ig_media_1' },
+          analytics: { likes: 40, comments: 5, saves: 8 },
+          createdAt: new Date()
+        },
+        {
+          _id: 'p_low',
+          caption: 'Good morning banner',
+          mediaUrls: [{ type: 'image', url: 'https://cdn/img.jpg' }],
+          platformPostIds: { instagram: 'ig_media_2' },
+          analytics: { likes: 5, comments: 0, saves: 0 },
+          createdAt: new Date()
+        }
+      ])
+    });
+    SocialPost.find.mockReturnValue({
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([])
+    });
+    PostAnalysis.find.mockReturnValue({
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([])
+    });
+    Message.find.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([
+        { customerPhone: 'IG_1001', channel: 'instagram_comment', direction: 'incoming', tags: ['ig_comment', 'post_ig_media_1'] },
+        { customerPhone: 'IG_1001', channel: 'instagram_dm', direction: 'outgoing', tags: ['ig_private_reply', 'post_ig_media_1'] }
+      ])
+    });
+    Lead.find.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue([
+        { phoneNumber: 'IG_1001', status: 'converted', dealValue: 4500, source: 'instagram' }
+      ])
+    });
+    CreditParty.find.mockReturnValue({ select: jest.fn().mockReturnThis(), lean: jest.fn().mockResolvedValue([]) });
+    UdharBill.aggregate.mockResolvedValue([]);
+
+    const res = await winningPostAdvisorService.analyzeWinningPostsAndAdvise('merchant1', 'main', { includeAi: false });
+    expect(res.topWinningPosts[0].instagramPostId).toBe('ig_media_1');
+    expect(res.topWinningPosts[0].dmsTriggered).toBe(1);
+    expect(res.topWinningPosts[0].convertedBills).toBe(1);
+    expect(res.topWinningPosts[0].attributedRevenue).toBe(4500);
+    expect(res.nextWeekPosts.length).toBe(3);
+    expect(res.nextWeekMetaAds.length).toBe(2);
   });
 });

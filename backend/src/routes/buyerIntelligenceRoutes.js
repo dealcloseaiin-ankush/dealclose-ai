@@ -5,6 +5,7 @@ const buyerIntelligenceController = require('../controllers/buyerIntelligenceCon
 
 router.use(protect);
 router.get('/buyer-radar', buyerIntelligenceController.getBuyerRadar);
+router.get('/winning-posts', buyerIntelligenceController.getWinningPostAdvisor);
 router.post('/trigger-action', buyerIntelligenceController.triggerBuyerAction);
 
 module.exports = router;

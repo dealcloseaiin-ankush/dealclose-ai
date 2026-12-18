@@ -33,6 +33,7 @@ import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
 import AiContentPostingHub from '../components/AiContentPostingHub';
 import AiCopilotChatPanel from '../components/AiCopilotChatPanel';
 import BuyerRadarPanel from '../components/intelligence/BuyerRadarPanel';
+import WinningPostAdvisorPanel from '../components/intelligence/WinningPostAdvisorPanel';
 import { triggerApkDownloadOrInstall, getInstalledAppInfo, DEFAULT_APK_URL, PROXY_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import { normalizeSocialUrl, resolveMapsDirectionsUrl } from '../utils/socialLinks';
@@ -4826,6 +4827,16 @@ export default function MobileDashboard() {
               >
                 <ExternalLink size={11} /> Full Composer
               </RouterLink>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('menu');
+                  setMenuSubScreen('buyer_radar');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 hover:text-white flex items-center gap-1 shrink-0"
+              >
+                <Star size={11} /> Winning Post AI
+              </button>
             </div>
 
             {/* 4-Pill Sub-Tabs (AI Studio + Classic Pre-Built + Custom + Live/Batch) */}
@@ -5608,7 +5619,7 @@ export default function MobileDashboard() {
 
             {/* SUB-SCREEN 2: CONTACTS & CRM */}
             {menuSubScreen === 'buyer_radar' && (
-              <div className="space-y-3 pb-16">
+              <div className="space-y-4 pb-16">
                 <button
                   type="button"
                   onClick={() => setMenuSubScreen('contacts_crm')}
@@ -5617,6 +5628,7 @@ export default function MobileDashboard() {
                   <ArrowLeft size={14} /> <span>Back to Contacts &amp; CRM</span>
                 </button>
                 <BuyerRadarPanel workspaceId={activeWorkspaceId} compact />
+                <WinningPostAdvisorPanel workspaceId={activeWorkspaceId} compact />
               </div>
             )}
 

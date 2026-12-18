@@ -10,6 +10,7 @@ import {
   ShieldCheck, Crown, ArrowUpRight
 } from 'lucide-react';
 import BuyerRadarPanel from '../components/intelligence/BuyerRadarPanel';
+import WinningPostAdvisorPanel from '../components/intelligence/WinningPostAdvisorPanel';
 
 export default function TrackingAnalytics() {
   const [data, setData] = useState(null);
@@ -69,6 +70,8 @@ export default function TrackingAnalytics() {
           SECTION 0: SYSTEM 2 — BUYER 360° INTENT RADAR & AUTO-WINBACK
       ───────────────────────────────────────────────────────────── */}
       <BuyerRadarPanel workspaceId="main" />
+
+      <WinningPostAdvisorPanel workspaceId="main" />
 
       {/* ─────────────────────────────────────────────────────────────
           SECTION 1: SMART BIO LINK / LINKTREE HUB ANALYTICS
