@@ -733,3 +733,63 @@ exports.getGbpOverviewHud = async (req, res) => {
     res.status(500).json({ success: false, message: error.message || 'Failed to load GBP overview HUD.' });
   }
 };
+
+// @route   GET /api/gbp/phase2-insights
+exports.getGbpPhase2Insights = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.query.workspaceId || 'main';
+    const user = await User.findById(userId).lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
+    const cityPart = String(ctx.address || '').split(',')[0].trim() || user.city || '';
+    const catPart = String(ctx.category || 'Hardware Store').split(/[,&/]+/)[0].trim();
+    const compQuery = (req.query.query || `${catPart} ${cityPart}`).trim() || ctx.businessName;
+
+    const competitorPlaces = compQuery
+      ? await googlePlacesService.searchGoogleBusiness(compQuery).catch(() => [])
+      : [];
+
+    const data = googleBusinessService.buildPhase2CompetitorsAndRank({
+      ctx,
+      competitorPlaces,
+      keywords: ctx.seoKeywords
+    });
+
+    res.json({ success: true, queryUsed: compQuery, data });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to load Phase 2 competitor insights.' });
+  }
+};
+
+// @route   POST /api/gbp/citations
+exports.saveGbpCitations = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { workspaceId = 'main', citations = [] } = req.body;
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const cleanCitations = (Array.isArray(citations) ? citations : [])
+      .filter((c) => c?.key)
+      .map((c) => ({
+        key: String(c.key),
+        name: String(c.name || c.key),
+        listed: Boolean(c.listed),
+        napMatched: Boolean(c.napMatched),
+        profileUrl: String(c.profileUrl || '').trim()
+      }));
+
+    if (isMain) {
+      await User.updateOne({ _id: userId }, { $set: { 'digitalCardConfig.citations': cleanCitations } });
+    } else {
+      await User.updateOne(
+        { _id: userId, 'workspaces._id': clean },
+        { $set: { 'workspaces.$.digitalCardConfig.citations': cleanCitations } }
+      );
+    }
+
+    res.json({ success: true, citations: cleanCitations, message: 'Business Directory Citations save ho gayi! ✅' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to save citations.' });
+  }
+};

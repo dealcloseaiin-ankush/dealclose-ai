@@ -60,6 +60,9 @@ export default function GoogleBusinessProfile() {
   const [auditData, setAuditData] = useState(null);
   const [hudData, setHudData] = useState(null);
   const [loadingHud, setLoadingHud] = useState(false);
+  const [phase2Data, setPhase2Data] = useState(null);
+  const [loadingPhase2, setLoadingPhase2] = useState(false);
+  const [savingCitations, setSavingCitations] = useState(false);
   const [applyingAuditFix, setApplyingAuditFix] = useState(false);
   const [auditDraft, setAuditDraft] = useState({
     description: '',
@@ -148,6 +151,36 @@ export default function GoogleBusinessProfile() {
     }
   };
 
+  const loadPhase2Insights = async (wsId = activeWorkspaceId || 'main') => {
+    setLoadingPhase2(true);
+    try {
+      const res = await api.get('/gbp/phase2-insights', { params: { workspaceId: wsId || 'main' } });
+      if (res.data?.success && res.data?.data) {
+        setPhase2Data(res.data.data);
+      }
+    } catch (err) {
+      toast.error('Competitors & Rank insights load karne me error aaya.');
+    } finally {
+      setLoadingPhase2(false);
+    }
+  };
+
+  const handleSaveCitations = async (updatedList) => {
+    setSavingCitations(true);
+    try {
+      await api.post('/gbp/citations', {
+        workspaceId: activeWorkspaceId || 'main',
+        citations: updatedList
+      });
+      setPhase2Data((prev) => (prev ? { ...prev, citations: updatedList } : prev));
+      toast.success('Directory Citations saved! ✅');
+    } catch (_) {
+      toast.error('Citations save nahi ho paayi.');
+    } finally {
+      setSavingCitations(false);
+    }
+  };
+
   // Handle Google OAuth redirect callback (?code=...&state=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -187,6 +220,7 @@ export default function GoogleBusinessProfile() {
     loadGbpStatus(activeWorkspaceId || 'main');
     loadOverviewHud(activeWorkspaceId || 'main');
     setAuditData(null);
+    setPhase2Data(null);
     setReviewsList([]);
     setLiveLocalPosts([]);
     setGbpWarning(null);
@@ -928,7 +962,8 @@ export default function GoogleBusinessProfile() {
             { id: 'overview', label: '📍 Setup, Places & QR' },
             { id: 'audit', label: '🩺 AI Profile Audit & Auto-Fill' },
             { id: 'reviews', label: '⭐ Reviews & AI Reply' },
-            { id: 'posts', label: '📢 Google Posts & IG Cross-Post' }
+            { id: 'posts', label: '📢 Google Posts & IG Cross-Post' },
+            { id: 'rank_phase2', label: '🏆 Competitors, Map Rank & Citations' }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -938,6 +973,7 @@ export default function GoogleBusinessProfile() {
                 if (tab.id === 'audit' && !auditData) handleRunAiAudit();
                 if (tab.id === 'reviews' && gbpStatus.connected) handleLoadReviews();
                 if (tab.id === 'posts' && gbpStatus.connected) handleLoadLocalPosts();
+                if (tab.id === 'rank_phase2' && !phase2Data) loadPhase2Insights(activeWorkspaceId || 'main');
               }}
               className={`px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition-all ${
                 activeTab === tab.id
@@ -1984,6 +2020,173 @@ export default function GoogleBusinessProfile() {
                       <p className="line-clamp-2">{lp.summary}</p>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5 (PHASE 2): COMPETITORS BENCHMARK, MAP TOP-3 RANK ESTIMATOR & CITATIONS */}
+        {activeTab === 'rank_phase2' && (
+          <div className="space-y-4">
+            <div className="bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-black text-white">🏆 Local Competitors, Map Top-3 Rank &amp; Citations Tracker</h2>
+                  <p className="text-[11px] text-gray-400">
+                    Dekhein aapki city ke top shops se aap kitne reviews piche hain, kin keywords par Top-3 me aane ke chance hain, aur kis directory par naam listed hai.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadPhase2Insights(activeWorkspaceId || 'main')}
+                  disabled={loadingPhase2}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-black text-xs flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={loadingPhase2 ? 'animate-spin' : ''} />
+                  {loadingPhase2 ? 'Scanning Maps...' : 'Refresh Competitors & Rank'}
+                </button>
+              </div>
+
+              {phase2Data ? (
+                <div className="space-y-5">
+                  {/* Benchmark Banner */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center text-xs">
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3">
+                      <div className="text-lg font-black text-amber-300">{phase2Data.selfBenchmark?.rating || 0}★</div>
+                      <div className="text-[10px] text-gray-400">Your Google Rating</div>
+                    </div>
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3">
+                      <div className="text-lg font-black text-white">{phase2Data.selfBenchmark?.reviewCount || 0}</div>
+                      <div className="text-[10px] text-gray-400">Your Reviews</div>
+                    </div>
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3">
+                      <div className="text-lg font-black text-rose-300">{phase2Data.selfBenchmark?.reviewsNeededForTopSpot || 0}+</div>
+                      <div className="text-[10px] text-gray-400">Reviews Needed for #1 Spot</div>
+                    </div>
+                    <div className="bg-black/60 border border-gray-800 rounded-xl p-3">
+                      <div className="text-lg font-black text-emerald-400">{phase2Data.citationsScorePct || 0}%</div>
+                      <div className="text-[10px] text-gray-400">Citations Match Score</div>
+                    </div>
+                  </div>
+
+                  {/* Top Local Competitors */}
+                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
+                    {phase2Data.competitors?.length > 0 ? (
+                      <div className="space-y-2">
+                        {phase2Data.competitors.map((comp) => (
+                          <div key={comp.placeId || comp.name} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">#{comp.rank} {comp.name}</div>
+                              <div className="text-[10px] text-gray-400 truncate">{comp.address}</div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-bold">
+                                {comp.rating || '-'}★ ({comp.reviewCount} reviews)
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-lg font-bold ${
+                                comp.reviewsDiff > 0 ? 'bg-rose-950/60 text-rose-300' : 'bg-emerald-950/60 text-emerald-300'
+                              }`}>
+                                {comp.reviewsDiff > 0 ? `-${comp.reviewsDiff} behind` : `+${Math.abs(comp.reviewsDiff)} ahead`}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-gray-400">Abhi competitors load nahi hue — shop city aur Google Places key check karke Refresh dabayein.</div>
+                    )}
+                  </div>
+
+                  {/* Map Top-3 Rank Estimator */}
+                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-black text-blue-300">📍 City/Area Map Top-3 Rank Estimator (Keyword Visibility)</div>
+                      <p className="text-[10px] text-gray-400">Batata hai ki jab customer aapke shehar me yeh keywords search karta hai toh aap Top-3 Google Map Pack me aa rahe hain ya aur reviews/keywords chahiye.</p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {(phase2Data.keywordRankEstimates || []).map((item) => (
+                        <div key={item.keyword} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-3 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-white truncate">"{item.keyword}"</span>
+                            <span className="text-[10px] font-black text-amber-300 shrink-0">{item.estimatedScore}%</span>
+                          </div>
+                          <div className="text-[10px] font-bold text-emerald-300">{item.tier}</div>
+                          <div className="text-[10px] text-gray-400">{item.actionTip}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Multi-Directory Citations Checklist */}
+                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-black text-purple-300">📚 Multi-Directory Citations Checklist (Justdial, IndiaMART, Sulekha)</div>
+                        <p className="text-[10px] text-gray-400">Jab Google Maps ke alawa Justdial, IndiaMART, Sulekha par bhi aapka same Naam, Address aur Phone (NAP) hota hai, toh Google trust badhakar ranking upar karta hai.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveCitations(phase2Data.citations || [])}
+                        disabled={savingCitations}
+                        className="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-[11px] font-bold disabled:opacity-50"
+                      >
+                        {savingCitations ? 'Saving...' : 'Save Citations ✅'}
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {(phase2Data.citations || []).map((cit, idx) => (
+                        <div key={cit.key} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-white">{cit.name}</span>
+                            {cit.searchUrl && (
+                              <a
+                                href={cit.searchUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[10px] text-blue-400 underline flex items-center gap-0.5"
+                              >
+                                Check/List <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 text-[11px]">
+                            <label className="inline-flex items-center gap-1 cursor-pointer text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(cit.listed)}
+                                onChange={(e) => {
+                                  const next = [...phase2Data.citations];
+                                  next[idx] = { ...cit, listed: e.target.checked };
+                                  setPhase2Data({ ...phase2Data, citations: next });
+                                }}
+                                className="accent-emerald-500"
+                              />
+                              <span>Listed</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1 cursor-pointer text-gray-300">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(cit.napMatched)}
+                                onChange={(e) => {
+                                  const next = [...phase2Data.citations];
+                                  next[idx] = { ...cit, napMatched: e.target.checked };
+                                  setPhase2Data({ ...phase2Data, citations: next });
+                                }}
+                                className="accent-purple-500"
+                              />
+                              <span>Phone/Address Same</span>
+                            </label>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-8 text-xs text-gray-400">
+                  {loadingPhase2 ? 'Scanning local competitors & Map Top-3 signals...' : 'Click "Refresh Competitors & Rank" to scan your city!'}
                 </div>
               )}
             </div>

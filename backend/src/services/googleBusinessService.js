@@ -453,6 +453,7 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
   const seoKeywords = Array.isArray(card.seoKeywords) ? card.seoKeywords : [];
   const suggestedServices = Array.isArray(card.suggestedServices) ? card.suggestedServices : [];
   const gbpFaqs = Array.isArray(card.gbpFaqs) ? card.gbpFaqs : [];
+  const citations = Array.isArray(card.citations) ? card.citations : [];
   const cleanPhoneDigits = String(phone || '').replace(/\D/g, '');
   const whatsappLink = cleanPhoneDigits.length >= 10
     ? `https://wa.me/${cleanPhoneDigits.length === 10 ? `91${cleanPhoneDigits}` : cleanPhoneDigits}`
@@ -482,6 +483,7 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
     seoKeywords,
     suggestedServices,
     gbpFaqs,
+    citations,
     whatsappLink
   };
 };
@@ -1113,6 +1115,149 @@ exports.buildRankCommandSummary = ({
       gbpReviewsPostsActive: Boolean(apiStatus.gbpReviewsPostsActive),
       warnings: Array.isArray(apiStatus.warnings) ? apiStatus.warnings : []
     }
+  };
+};
+
+const DEFAULT_INDIAN_DIRECTORIES = [
+  { key: 'google_maps', name: 'Google Maps / GBP', searchBase: 'https://www.google.com/maps/search/' },
+  { key: 'justdial', name: 'Justdial', searchBase: 'https://www.justdial.com/' },
+  { key: 'indiamart', name: 'IndiaMART', searchBase: 'https://dir.indiamart.com/search.mp?ss=' },
+  { key: 'sulekha', name: 'Sulekha Business', searchBase: 'https://www.sulekha.com/' },
+  { key: 'tradeindia', name: 'TradeIndia', searchBase: 'https://www.tradeindia.com/search.html?keyword=' },
+  { key: 'facebook_page', name: 'Facebook Business Page', searchBase: 'https://www.facebook.com/' },
+  { key: 'dealclose_card', name: 'DealClose Digital Card (Live)', autoVerified: true }
+];
+
+exports.buildPhase2CompetitorsAndRank = ({
+  ctx = {},
+  competitorPlaces = [],
+  keywords = []
+}) => {
+  const cleanSelfName = String(ctx.businessName || '').trim().toLowerCase();
+  const selfPlaceId = String(ctx.googlePlaceId || '').trim();
+  const selfRating = Number(ctx.googleRating || 0);
+  const selfReviews = Number(ctx.googleReviewCount || 0);
+  const selfDesc = String(ctx.description || '').toLowerCase();
+  const selfCity = String(ctx.address || '').split(',')[0].trim();
+
+  const competitors = (Array.isArray(competitorPlaces) ? competitorPlaces : [])
+    .filter((p) => {
+      if (!p?.name) return false;
+      if (selfPlaceId && p.placeId && String(p.placeId) === selfPlaceId) return false;
+      if (cleanSelfName && String(p.name).trim().toLowerCase() === cleanSelfName) return false;
+      return true;
+    })
+    .slice(0, 5)
+    .map((p, idx) => {
+      const compReviews = Number(p.userRatingCount || 0);
+      const compRating = Number(p.rating || 0);
+      return {
+        rank: idx + 1,
+        placeId: p.placeId || '',
+        name: p.name,
+        address: p.address || '',
+        rating: compRating,
+        reviewCount: compReviews,
+        photoCount: Number(p.photoCount || 0),
+        website: p.website || '',
+        phoneNumber: p.phoneNumber || '',
+        mapsUrl: p.googleMapsUri || '',
+        reviewsDiff: compReviews - selfReviews,
+        ratingDiff: Number((compRating - selfRating).toFixed(1))
+      };
+    });
+
+  const topCompetitorReviews = competitors.reduce((mx, c) => Math.max(mx, c.reviewCount), 0);
+  const avgTop3Reviews = competitors.length > 0
+    ? Math.round(competitors.slice(0, 3).reduce((s, c) => s + c.reviewCount, 0) / Math.min(3, competitors.length))
+    : 10;
+
+  const kwSource = Array.isArray(keywords) && keywords.length > 0
+    ? keywords
+    : (Array.isArray(ctx.seoKeywords) ? ctx.seoKeywords : []);
+
+  const targetKeywords = (kwSource.length > 0
+    ? kwSource
+    : [
+        [String(ctx.category || 'Hardware Store').split(/[,&]+/)[0].trim(), selfCity].filter(Boolean).join(' '),
+        `${ctx.businessName || 'Shop'} ${selfCity}`.trim(),
+        `${String(ctx.category || 'Supplier').split(/[,&]+/)[0].trim()} near me`
+      ].filter(Boolean)
+  ).slice(0, 6);
+
+  const keywordRankEstimates = targetKeywords.map((kw) => {
+    const cleanKw = String(kw || '').trim();
+    const tokens = cleanKw.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
+    const matchesInProfile = tokens.filter(
+      (t) => selfDesc.includes(t) || String(ctx.category || '').toLowerCase().includes(t) || cleanSelfName.includes(t)
+    ).length;
+    const relevancePct = tokens.length > 0 ? Math.round((matchesInProfile / tokens.length) * 100) : 50;
+
+    let score = 0;
+    if (selfRating >= 4.2) score += 30;
+    else if (selfRating >= 3.5) score += 18;
+    else if (selfRating > 0) score += 8;
+
+    if (selfReviews >= Math.max(10, avgTop3Reviews)) score += 35;
+    else if (selfReviews >= Math.max(5, Math.floor(avgTop3Reviews / 2))) score += 20;
+    else if (selfReviews > 0) score += 8;
+
+    score += Math.round((relevancePct / 100) * 25);
+    if (ctx.googlePlaceId) score += 10;
+
+    const tier = score >= 75
+      ? 'Top-3 Maps Pack Likely 🟢'
+      : score >= 45
+        ? 'Page-1 / Top-5 Contender 🟡'
+        : 'Needs Reviews & SEO Boost 🔴';
+
+    const actionTip = selfReviews < Math.max(10, avgTop3Reviews)
+      ? `Top-3 ke liye kam se kam ${Math.max(1, Math.max(10, avgTop3Reviews) - selfReviews)} aur Google reviews + weekly posts lagayein.`
+      : relevancePct < 70
+        ? `Yeh keyword apni Description aur Weekly Google Post me zaroor likhein.`
+        : 'Strong match! Weekly photo aur post dalte rahein.';
+
+    return {
+      keyword: cleanKw,
+      estimatedScore: Math.min(100, score),
+      relevancePct,
+      tier,
+      actionTip
+    };
+  });
+
+  const savedMap = new Map((Array.isArray(ctx.citations) ? ctx.citations : []).map((c) => [c.key, c]));
+  const citations = DEFAULT_INDIAN_DIRECTORIES.map((dir) => {
+    const saved = savedMap.get(dir.key);
+    const autoDone = dir.autoVerified
+      || (dir.key === 'google_maps' && Boolean(ctx.googlePlaceId))
+      || Boolean(saved?.listed && saved?.napMatched);
+    return {
+      key: dir.key,
+      name: dir.name,
+      listed: Boolean(saved?.listed ?? autoDone),
+      napMatched: Boolean(saved?.napMatched ?? autoDone),
+      profileUrl: saved?.profileUrl || (dir.key === 'dealclose_card' ? (ctx.website || '') : ''),
+      searchUrl: dir.searchBase
+        ? `${dir.searchBase}${encodeURIComponent([ctx.businessName, selfCity].filter(Boolean).join(' '))}`
+        : (ctx.website || '')
+    };
+  });
+
+  const completedCitations = citations.filter((c) => c.listed && c.napMatched).length;
+
+  return {
+    selfBenchmark: {
+      businessName: ctx.businessName,
+      rating: selfRating,
+      reviewCount: selfReviews,
+      topCompetitorReviews,
+      reviewsNeededForTopSpot: Math.max(0, topCompetitorReviews - selfReviews + 2)
+    },
+    competitors,
+    keywordRankEstimates,
+    citations,
+    citationsScorePct: Math.round((completedCitations / citations.length) * 100)
   };
 };
 

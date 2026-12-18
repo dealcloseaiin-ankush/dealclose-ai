@@ -189,3 +189,34 @@ describe('googleBusinessService Phase 1 Rank Command HUD', () => {
     expect(hud.smartTasks.aiAutoTasks.some((t) => t.key === 'post_recency')).toBe(true);
   });
 });
+
+describe('googleBusinessService Phase 2 Competitors, Map Rank & Citations', () => {
+  it('benchmarks local competitors, computes Top-3 rank likelihood, and builds directory citations tracker', () => {
+    const res = googleBusinessService.buildPhase2CompetitorsAndRank({
+      ctx: {
+        businessName: 'Ganesh Traders',
+        category: 'Hardware Store',
+        address: 'Sarangarh, Chhattisgarh',
+        description: 'Hardware store and Asian Paints dealer in Sarangarh',
+        googlePlaceId: 'ChIJ_self',
+        googleRating: 2.3,
+        googleReviewCount: 3,
+        seoKeywords: ['hardware near me', 'Asian Paints dealer sarangarh']
+      },
+      competitorPlaces: [
+        { placeId: 'ChIJ_self', name: 'Ganesh Traders', rating: 2.3, userRatingCount: 3 },
+        { placeId: 'ChIJ_c1', name: 'Mittal Hardware Sarangarh', rating: 4.4, userRatingCount: 28, address: 'Sarangarh' },
+        { placeId: 'ChIJ_c2', name: 'Mahesh Hardware', rating: 4.1, userRatingCount: 15, address: 'Sarangarh' }
+      ]
+    });
+
+    expect(res.competitors).toHaveLength(2);
+    expect(res.competitors[0].name).toBe('Mittal Hardware Sarangarh');
+    expect(res.competitors[0].reviewsDiff).toBe(25);
+    expect(res.selfBenchmark.reviewsNeededForTopSpot).toBe(27);
+    expect(res.keywordRankEstimates).toHaveLength(2);
+    expect(res.keywordRankEstimates[1].relevancePct).toBeGreaterThanOrEqual(50);
+    expect(res.citations.length).toBeGreaterThanOrEqual(6);
+    expect(res.citations.find((c) => c.key === 'google_maps').listed).toBe(true);
+  });
+});

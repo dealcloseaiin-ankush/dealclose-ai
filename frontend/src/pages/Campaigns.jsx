@@ -81,6 +81,8 @@ export default function Campaigns() {
   const [country, setCountry] = useState('India');
   const [stateLoc, setStateLoc] = useState('');
   const [city, setCity] = useState('');
+  const [radiusKm, setRadiusKm] = useState(10); // Default 10 km hyper-local radius when city/area entered
+  const [localOnly, setLocalOnly] = useState(true);
   const [ageMin, setAgeMin] = useState('18');
   const [ageMax, setAgeMax] = useState('65');
   const [gender, setGender] = useState('All');
@@ -133,13 +135,15 @@ export default function Campaigns() {
         headline: data.adDraft.headline,
         primaryText: data.adDraft.primaryText,
         description: data.adDraft.description,
-        audience: `${(data.adDraft.locations || ['India']).join(', ')} | Age ${data.adDraft.ageMin || 18}-${data.adDraft.ageMax || 55} | ${data.adDraft.gender || 'All'} | ${(data.adDraft.interests || []).join(', ')}`,
+        audience: `${(data.adDraft.locations || ['India']).join(', ')}${data.adDraft.radiusKm ? ` (${data.adDraft.radiusKm} km radius)` : ''} | Age ${data.adDraft.ageMin || 18}-${data.adDraft.ageMax || 55} | ${data.adDraft.gender || 'All'} | ${(data.adDraft.interests || []).join(', ')}`,
         budget: `₹${data.adDraft.dailyBudgetInr || 500}/day`,
         hashtags: data.adDraft.hashtags || [],
         aiExplanation: data.adDraft.aiExplanation || '',
         refinementQuestions: data.adDraft.refinementQuestions || [],
       });
       if (data.adDraft.locations?.length) setCity(data.adDraft.locations.join(', '));
+      if (data.adDraft.radiusKm) setRadiusKm(Number(data.adDraft.radiusKm));
+      if (typeof data.adDraft.localOnly === 'boolean') setLocalOnly(data.adDraft.localOnly);
       if (data.adDraft.ageMin) setAgeMin(String(data.adDraft.ageMin));
       if (data.adDraft.ageMax) setAgeMax(String(data.adDraft.ageMax));
       if (data.adDraft.gender) setGender(data.adDraft.gender);
@@ -193,7 +197,8 @@ export default function Campaigns() {
 
   // 🚀 LAUNCH PREPARED AD DIRECTLY TO META ADS MANAGER
   const handlePublishAd = async () => {
-    const draftToSend = adDraft || (generatedAd ? {
+    const cityLocations = city ? city.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const baseDraft = adDraft || (generatedAd ? {
       campaignName: generatedAd.headline,
       headline: generatedAd.headline,
       primaryText: generatedAd.primaryText,
@@ -203,12 +208,17 @@ export default function Campaigns() {
       ageMin: Number(ageMin) || 18,
       ageMax: Number(ageMax) || 55,
       gender,
-      locations: city ? city.split(',').map(s => s.trim()).filter(Boolean) : [country || 'India'],
       interests: interests ? interests.split(',').map(s => s.trim()).filter(Boolean) : [],
       mediaUrl: selectedPost?.mediaUrl || '',
     } : null);
 
-    if (!draftToSend) return;
+    if (!baseDraft) return;
+    const draftToSend = {
+      ...baseDraft,
+      locations: cityLocations.length > 0 ? cityLocations : (baseDraft.locations || [country || 'India']),
+      radiusKm: localOnly && (cityLocations.length > 0 || (baseDraft.locations || []).some(l => !/^india$/i.test(l))) ? Number(radiusKm) || 10 : null,
+      localOnly: Boolean(localOnly && (cityLocations.length > 0 || (baseDraft.locations || []).some(l => !/^india$/i.test(l))))
+    };
     setIsPublishingAd(true);
     const toastId = toast.loading("Meta Ads Manager par Campaign, AdSet & Creative submit ho raha hai...");
     try {
@@ -585,6 +595,54 @@ export default function Campaigns() {
                 className="w-full bg-[#0a0a0a] border border-gray-700 rounded-xl p-4 text-white focus:border-blue-500 outline-none mb-4"
                 required
               ></textarea>
+
+              {/* 📍 Hyper-Local City / 5-10 km Radius Lock (Works in both Auto & Manual) */}
+              <div className="bg-[#0a0a0a] border border-emerald-500/30 rounded-xl p-3.5 mb-5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                    📍 Hyper-Local Area &amp; Radius Lock (Dukaan ke Aas-Paas Hi Ad Dikhayein)
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={localOnly}
+                      onChange={(e) => setLocalOnly(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    <span>Strict Local Only (All-India mat bhejo)</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="City / Town / Area (e.g. Sarangarh, Raigarh)"
+                    className="w-full bg-[#111] border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:border-emerald-500 outline-none"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    {[5, 10, 15, 25].map((km) => (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => { setRadiusKm(km); setLocalOnly(true); }}
+                        className={`flex-1 py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                          localOnly && Number(radiusKm) === km
+                            ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
+                            : 'bg-[#111] border-gray-700 text-gray-400 hover:border-gray-500'
+                        }`}
+                      >
+                        {km} km
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[10px] text-gray-400">
+                  {localOnly && city.trim()
+                    ? `🔒 Strict Circle Active: Ad sirf "${city.trim()}" ke ${radiusKm} km ghere (custom pin) me hi chalega — bahar nahi jayega!`
+                    : 'City/Town likhein aur 5 km ya 10 km chunein taaki sirf aapke local area ke customers ko ad dikhe.'}
+                </p>
+              </div>
               
               {/* Campaign Mode Switch (Auto vs Manual) */}
               <div className="flex gap-4 mb-6">

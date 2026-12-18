@@ -105,7 +105,7 @@ function isAcousticEcho(transcript, recentAiUtterances) {
 
 // AI Calling Models
 const MODELS = {
-  GEMINI_PRIMARY: 'gemini-1.5-flash',
+  GEMINI_PRIMARY: 'gemini-2.5-flash',
   GEMINI_FALLBACK: 'gemini-2.0-flash',
   OPENAI_MINI: 'gpt-4o-mini',
 };

@@ -287,8 +287,110 @@ exports.sendFacebookMessengerReply = async (pageAccessToken, pageId, recipientId
   }
 };
 
-// 8. Search Meta Geo Locations for Targeting
-exports.searchGeoLocations = async (accessToken, locationNames = []) => {
+// 8. Geocode City/Shop Area & Search Meta Geo Locations (Supports Strict 5-10 km Hyper-Local Radius)
+exports.geocodeLocalArea = async (queryText = '') => {
+  const cleanQ = String(queryText || '').trim();
+  if (!cleanQ) return null;
+
+  const placesKey = process.env.GOOGLE_PLACES_API_KEY || process.env.GEMINI_API_KEY;
+  if (placesKey && !placesKey.includes('dummy')) {
+    try {
+      const resp = await axios.post(
+        'https://places.googleapis.com/v1/places:searchText',
+        { textQuery: `${cleanQ}, India` },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': placesKey,
+            'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.location'
+          },
+          timeout: 5000
+        }
+      );
+      const top = resp.data?.places?.[0];
+      if (top?.location?.latitude && top?.location?.longitude) {
+        return {
+          latitude: Number(top.location.latitude),
+          longitude: Number(top.location.longitude),
+          addressString: top.formattedAddress || cleanQ,
+          source: 'google_places'
+        };
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const nomRes = await axios.get('https://nominatim.openstreetmap.org/search', {
+      params: { q: `${cleanQ}, India`, format: 'json', limit: 1 },
+      headers: { 'User-Agent': 'DealCloseAI-AdsGeo/1.0' },
+      timeout: 5000
+    });
+    const first = Array.isArray(nomRes.data) ? nomRes.data[0] : null;
+    if (first?.lat && first?.lon) {
+      return {
+        latitude: Number(first.lat),
+        longitude: Number(first.lon),
+        addressString: first.display_name || cleanQ,
+        source: 'nominatim'
+      };
+    }
+  } catch (_) {}
+
+  return null;
+};
+
+exports.searchGeoLocations = async (
+  accessToken,
+  locationNames = [],
+  { radiusKm = null, localOnly = false, latitude = null, longitude = null } = {}
+) => {
+  const parsedRadius = Number(radiusKm);
+  const hasRadiusPin = Number.isFinite(parsedRadius) && parsedRadius > 0;
+  const clampedRadius = hasRadiusPin ? Math.max(1, Math.min(80, Math.round(parsedRadius))) : 10;
+
+  const parsedLat = (latitude !== null && latitude !== undefined && latitude !== '') ? Number(latitude) : NaN;
+  const parsedLng = (longitude !== null && longitude !== undefined && longitude !== '') ? Number(longitude) : NaN;
+  const hasExplicitCoords = Number.isFinite(parsedLat) && Number.isFinite(parsedLng) && (parsedLat !== 0 || parsedLng !== 0);
+
+  // Explicit coordinates OR tight hyper-local radius (<= 16 km -> must use custom_locations pin drop, because Meta city targeting minimum is ~17 km)
+  if ((hasRadiusPin && clampedRadius <= 16) || hasExplicitCoords) {
+    const customLocations = [];
+    if (hasExplicitCoords) {
+      customLocations.push({
+        latitude: parsedLat,
+        longitude: parsedLng,
+        radius: clampedRadius,
+        distance_unit: 'kilometer',
+        ...(locationNames?.[0] ? { address_string: String(locationNames[0]).trim() } : {})
+      });
+    } else {
+      for (const rawQuery of (locationNames || []).slice(0, 4)) {
+        const q = String(rawQuery || '').trim();
+        if (!q || /^india$/i.test(q)) continue;
+        const geo = await exports.geocodeLocalArea(q);
+        if (geo) {
+          customLocations.push({
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            radius: clampedRadius,
+            distance_unit: 'kilometer',
+            address_string: geo.addressString
+          });
+        }
+      }
+    }
+
+    if (customLocations.length > 0) {
+      return {
+        custom_locations: customLocations,
+        location_types: ['home', 'recent']
+      };
+    }
+    if (localOnly || hasRadiusPin) {
+      throw new Error(`Hyper-local ${clampedRadius} km targeting ke liye "${locationNames.join(', ') || 'location'}" ke coordinates nahi mile. Kripya sahi City + Pin / Shop Address daalein taaki ad poore India me na faile.`);
+    }
+  }
+
   const geoLocations = {};
   const cities = [];
   const countries = [];
@@ -296,6 +398,7 @@ exports.searchGeoLocations = async (accessToken, locationNames = []) => {
   for (const rawQuery of (locationNames || []).slice(0, 6)) {
     const q = String(rawQuery || '').trim();
     if (!q) continue;
+    if (localOnly && /^india$/i.test(q)) continue;
     try {
       const { data } = await axios.get(`${GRAPH_BASE}/search`, {
         params: {
@@ -310,8 +413,9 @@ exports.searchGeoLocations = async (accessToken, locationNames = []) => {
       const match = data?.data?.[0];
       if (!match) continue;
       if (match.type === 'city') {
-        cities.push({ key: match.key, radius: 25, distance_unit: 'kilometer' });
-      } else if (match.type === 'country') {
+        const cityRadius = hasRadiusPin ? Math.max(17, Math.min(80, clampedRadius)) : 17;
+        cities.push({ key: match.key, radius: cityRadius, distance_unit: 'kilometer' });
+      } else if (match.type === 'country' && !localOnly) {
         countries.push(match.country_code || match.key);
       } else if (match.type === 'region') {
         geoLocations.regions = geoLocations.regions || [];
@@ -322,9 +426,16 @@ exports.searchGeoLocations = async (accessToken, locationNames = []) => {
     }
   }
 
-  if (cities.length > 0) geoLocations.cities = cities;
+  if (cities.length > 0) {
+    geoLocations.cities = cities;
+    geoLocations.location_types = ['home', 'recent'];
+  }
   if (countries.length > 0) geoLocations.countries = [...new Set(countries)];
+
   if (!geoLocations.cities && !geoLocations.regions && !geoLocations.countries) {
+    if (localOnly) {
+      throw new Error(`Strict Local Mode: "${locationNames.join(', ')}" city Meta par match nahi hui — exact City + State naam likhein ya 5/10 km Radius Pin chunein.`);
+    }
     geoLocations.countries = ['IN'];
   }
   return geoLocations;
@@ -401,6 +512,10 @@ exports.launchFullMetaAdCampaign = async ({
   ageMax = 55,
   gender = 'All',
   locations = [],
+  radiusKm = null,
+  localOnly = false,
+  latitude = null,
+  longitude = null,
   interests = [],
   customAudienceIds = [],
 }) => {
@@ -435,7 +550,12 @@ exports.launchFullMetaAdCampaign = async ({
     if (!metaCampaignId) throw new Error('Meta did not return a Campaign ID.');
 
     // Step 2: Resolve Targeting & Create Ad Set
-    const geoLocations = await exports.searchGeoLocations(accessToken, locations);
+    const geoLocations = await exports.searchGeoLocations(accessToken, locations, {
+      radiusKm,
+      localOnly,
+      latitude,
+      longitude
+    });
     const resolvedInterests = await exports.searchInterests(accessToken, interests);
 
     const targeting = {

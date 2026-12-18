@@ -2,6 +2,8 @@ const Call = require('../models/callModel');
 const Lead = require('../models/leadModel');
 const callService = require('../services/callService');
 const User = require('../models/userModel');
+const GatewayDevice = require('../models/gatewayDeviceModel');
+const CallingContact = require('../models/callingContactModel');
 const twilio = require('twilio');
 
 // @desc    Get call history
@@ -399,11 +401,82 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
 
     let successCount = 0;
     const businessName = user?.businessName || user?.fullName || 'DealClose AI Partner';
+    const hasCustomTwilio = Boolean(
+      user?.twilioConfig?.accountSid &&
+      user?.twilioConfig?.authToken &&
+      user?.twilioConfig?.phoneNumber &&
+      process.env.BASE_URL
+    );
+    const activeGateway = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
+    const dispatchMode = hasCustomTwilio
+      ? 'twilio_live'
+      : activeGateway
+        ? 'sim_gateway_live'
+        : 'simulation_no_carrier';
+    const twilioClient = hasCustomTwilio
+      ? twilio(user.twilioConfig.accountSid, user.twilioConfig.authToken)
+      : null;
+    let firstGatewayDialed = false;
 
     for (const lead of leads) {
       try {
         const custName = lead.name ? lead.name.split(' (')[0] : 'Customer';
-        let simulatedSummary = `AI Voice Bot (${script.audioAgent || customAgent}) connected with ${custName}. Script: [${script.title}]. Customer showed positive interest and agreed to follow-up.`;
+        const callGoal = customPitch || script.pitch || `${script.title} for ${businessName}`;
+        let callSid = null;
+        let providerUsed = 'ai_voice_agent';
+        let statusUsed = 'completed';
+
+        if (dispatchMode === 'twilio_live' && twilioClient && lead.phoneNumber) {
+          const tCall = await twilioClient.calls.create({
+            url: `${process.env.BASE_URL}/api/webhooks/twilio/voice?leadId=${lead._id}`,
+            to: lead.phoneNumber,
+            from: user.twilioConfig.phoneNumber
+          });
+          callSid = tCall.sid;
+          providerUsed = 'twilio_custom';
+          statusUsed = tCall.status || 'queued';
+        } else if (dispatchMode === 'sim_gateway_live' && activeGateway && lead.phoneNumber) {
+          const cleanTen = String(lead.phoneNumber).replace(/\D/g, '').slice(-10);
+          const contactId = `CRM_${lead._id}`;
+          await CallingContact.findOneAndUpdate(
+            { userId, contact_id: contactId },
+            {
+              $set: {
+                userId,
+                contact_id: contactId,
+                name: custName,
+                phone: String(lead.phoneNumber).trim(),
+                phone_normalized: cleanTen,
+                notes: callGoal,
+                auto_call_enabled: true,
+                status: 'queued'
+              }
+            },
+            { upsert: true, new: true }
+          );
+
+          if (!firstGatewayDialed && (!activeGateway.currentCall?.status || ['idle', 'ended'].includes(activeGateway.currentCall.status))) {
+            callSid = `CALL_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            activeGateway.currentCall = {
+              callId: callSid,
+              contactId,
+              phoneNumber: String(lead.phoneNumber).trim(),
+              roleId: scriptType || 'general',
+              customGoal: callGoal,
+              simSlot: 1,
+              startedAt: new Date(),
+              status: 'dialing'
+            };
+            await activeGateway.save();
+            firstGatewayDialed = true;
+          }
+          providerUsed = 'android_sim_gateway';
+          statusUsed = firstGatewayDialed ? 'dialing' : 'queued';
+        }
+
+        let summaryText = dispatchMode === 'simulation_no_carrier'
+          ? `CRM Queue Logged (No active SIM Gateway or Twilio connected yet) for ${custName}. Script: [${script.title}].`
+          : `Live AI Call dispatched via ${dispatchMode === 'twilio_live' ? 'Twilio' : activeGateway?.deviceName || 'Home SIM Gateway'} to ${custName}. Script: [${script.title}].`;
 
         if (scriptType === 'payment_reminder' || lead.dueAmount > 0) {
           const commitDays = lead.commitmentDays || 7;
@@ -413,34 +486,34 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
           else if (overdue >= 30) delayText = '1 mahina (1 month)';
           else if (overdue >= 14) delayText = `${Math.floor(overdue / 7)} hafte (${Math.floor(overdue / 7)} weeks)`;
 
-          simulatedSummary = `AI Voice Bot (${script.audioAgent || customAgent}) connected with ${custName} regarding pending Bill #${lead.invoiceNumber || 'N/A'} of ₹${Number(lead.dueAmount || 0).toLocaleString('en-IN')}. Reminded of ${commitDays}-day commitment agreed on ${lead.invoiceDate || 'bill date'}. Commitment exceeded by ${delayText}. Party acknowledged and promised settlement.`;
+          summaryText = `${dispatchMode === 'simulation_no_carrier' ? 'CRM Queue Logged' : 'Live AI Call'} (${script.audioAgent || customAgent}) for ${custName} regarding pending Bill #${lead.invoiceNumber || 'N/A'} of ₹${Number(lead.dueAmount || 0).toLocaleString('en-IN')} (${delayText} past ${commitDays}-day commitment).`;
         }
 
         lead.callAttempts = (lead.callAttempts || 0) + 1;
         lead.lastCallDate = new Date();
-        lead.lastCallOutcome = 'connected_interested';
+        lead.lastCallOutcome = dispatchMode === 'simulation_no_carrier' ? 'queued_no_carrier' : 'dialing_initiated';
         lead.lastCallerType = 'ai';
         lead.lastCallerName = `🤖 ${script.audioAgent || customAgent}`;
-        lead.lastCallSummary = simulatedSummary;
-        lead.callingBucket = 'scheduled_followup';
+        lead.lastCallSummary = summaryText;
+        lead.callingBucket = dispatchMode === 'simulation_no_carrier' ? 'today_queue' : 'scheduled_followup';
 
         lead.timeline.push({
-          eventType: 'AI Voice Call Completed',
-          description: `🤖 AI Call Made (${script.title}): ${simulatedSummary}`,
+          eventType: dispatchMode === 'simulation_no_carrier' ? 'AI Campaign Queued (Offline)' : 'Live AI Voice Call Dispatched',
+          description: `🤖 ${summaryText}`,
           timestamp: new Date()
         });
 
         await lead.save();
 
-        // Also record in Call history
         await Call.create({
           userId,
           workspaceId: lead.lastSelectedWorkspaceId || workspaceId || 'main',
+          sid: callSid || undefined,
           to: lead.phoneNumber,
-          status: 'completed',
+          status: statusUsed,
           leadId: lead._id,
-          provider: 'ai_voice_agent',
-          duration: Math.floor(Math.random() * 40) + 35 // 35s - 75s avg duration
+          provider: providerUsed,
+          duration: 0
         });
 
         successCount++;
@@ -451,7 +524,10 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
 
     res.json({
       success: true,
-      message: `AI Voice Calling Campaign launched! Called ${successCount} selected leads.`,
+      dispatchMode,
+      message: dispatchMode === 'simulation_no_carrier'
+        ? `No active Home SIM Gateway phone or Twilio configured — queued ${successCount} leads in Today's Calling Queue (connect Home SIM Phone in SIM Calling to dial live).`
+        : `Live AI Voice Campaign dispatched (${dispatchMode === 'twilio_live' ? 'Twilio' : activeGateway?.deviceName}) for ${successCount} leads!`,
       calledCount: successCount,
       script: script.title
     });

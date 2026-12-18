@@ -144,7 +144,7 @@ exports.aiPrepareAd = async (req, res) => {
 
     const businessName = workspace?.name || user?.businessName || 'My Business';
     const businessDesc = workspace?.businessDescription || user?.businessDescription || '';
-    const cityHint = user?.city || user?.brandKit?.address || '';
+    const cityHint = workspace?.address || user?.digitalCardConfig?.address || user?.city || user?.brandKit?.address || '';
     const websiteHint = workspace?.website || user?.websiteUrl || user?.brandKit?.website || '';
     const phoneHint = workspace?.phone || user?.phone || user?.brandKit?.phone || '';
 
@@ -162,10 +162,11 @@ Business Context:
 - Current Ad Draft JSON: ${JSON.stringify(currentDraft || {})}
 
 Instructions:
-1. If user just selected a post or gave an initial instruction, immediately analyze it and pre-fill ALL ad fields (headline, primaryText, hashtags, suggested ageMin/ageMax, gender, locations, interests, objective, callToAction, dailyBudgetInr).
-2. In your conversational "reply" (2-4 crisp Hinglish lines), confirm what you prepared AND ask 1-2 quick clarifying questions if important targeting info (like target city/area, exact daily budget in ₹, or offer/WhatsApp number) wasn't confirmed yet.
-3. Whenever the user answers or updates anything (e.g. "Jaipur aur Kota ke 25-45 age ke log, budget 500 rakho"), update the "adDraft" accordingly and mark readyToSubmit = true once core fields (headline, primaryText, locations, dailyBudgetInr) are solid.
-4. Respond ONLY with valid JSON (no markdown backticks) matching this exact structure:
+1. If user just selected a post or gave an initial instruction, immediately analyze it and pre-fill ALL ad fields (headline, primaryText, hashtags, suggested ageMin/ageMax, gender, locations, radiusKm, localOnly, interests, objective, callToAction, dailyBudgetInr).
+2. HYPER-LOCAL SHOP TARGETING RULE: If this is a local shop/showroom/clinic/service business OR user asks for a nearby/5-10 km/city-only ad, set "localOnly": true, "locations": ["${cityHint ? cityHint.split(',')[0].trim() : 'Target City'}"], and "radiusKm": 5 or 10 (never default to all of India when user wants local buyers!).
+3. In your conversational "reply" (2-4 crisp Hinglish lines), confirm what you prepared AND ask 1-2 quick clarifying questions if important targeting info (like exact 5 km / 10 km circle, target city/area, exact daily budget in ₹, or offer/WhatsApp number) wasn't confirmed yet.
+4. Whenever the user answers or updates anything (e.g. "Sarangarh ke 5 km me 25-45 age ke log, budget 500 rakho"), update the "adDraft" accordingly and mark readyToSubmit = true once core fields (headline, primaryText, locations, dailyBudgetInr) are solid.
+5. Respond ONLY with valid JSON (no markdown backticks) matching this exact structure:
 {
   "reply": "Short helpful Hinglish response to user",
   "adDraft": {
@@ -180,12 +181,14 @@ Instructions:
     "ageMin": 21,
     "ageMax": 50,
     "gender": "All",
-    "locations": ["India"],
+    "locations": ["${cityHint ? cityHint.split(',')[0].trim() : 'India'}"],
+    "radiusKm": 10,
+    "localOnly": ${Boolean(cityHint)},
     "interests": ["Business", "Shopping"],
     "dailyBudgetInr": 500,
     "mediaUrl": "${selectedPost?.mediaUrl || currentDraft?.mediaUrl || ''}",
     "aiExplanation": "1-2 line reason why this age, area, and hashtag mix will lower CPL and improve ROI",
-    "refinementQuestions": ["Target only my city?", "Add WhatsApp CTA button?", "Set ₹500/day budget"],
+    "refinementQuestions": ["Target only 5 km around my shop?", "Target 10 km around my city?", "Set ₹500/day budget"],
     "readyToSubmit": true
   }
 }`;
@@ -232,6 +235,10 @@ Instructions:
       hashtags: Array.isArray(adDraft.hashtags) ? adDraft.hashtags : [],
       targeting: {
         locations: Array.isArray(adDraft.locations) ? adDraft.locations : ['India'],
+        radiusKm: adDraft.radiusKm ? Number(adDraft.radiusKm) : null,
+        localOnly: Boolean(adDraft.localOnly),
+        latitude: adDraft.latitude ? Number(adDraft.latitude) : null,
+        longitude: adDraft.longitude ? Number(adDraft.longitude) : null,
         ageMin: Number(adDraft.ageMin) || 18,
         ageMax: Number(adDraft.ageMax) || 55,
         gender: adDraft.gender || 'All',
@@ -241,7 +248,7 @@ Instructions:
         headline: adDraft.headline,
         primaryText: adDraft.primaryText,
         description: adDraft.description,
-        audience: `${(adDraft.locations || ['India']).join(', ')} | Age ${adDraft.ageMin || 18}-${adDraft.ageMax || 55} | ${adDraft.gender || 'All'} | ${(adDraft.interests || []).join(', ')}`,
+        audience: `${(adDraft.locations || ['India']).join(', ')}${adDraft.radiusKm ? ` (${adDraft.radiusKm} km radius)` : ''} | Age ${adDraft.ageMin || 18}-${adDraft.ageMax || 55} | ${adDraft.gender || 'All'} | ${(adDraft.interests || []).join(', ')}`,
         budget: `₹${adDraft.dailyBudgetInr || 500}/day`,
         dailyBudgetInr: Number(adDraft.dailyBudgetInr) || 500,
         objective: adDraft.objective || 'OUTCOME_LEADS',
@@ -252,6 +259,10 @@ Instructions:
         ageMax: Number(adDraft.ageMax) || 55,
         gender: adDraft.gender || 'All',
         locations: Array.isArray(adDraft.locations) ? adDraft.locations : ['India'],
+        radiusKm: adDraft.radiusKm ? Number(adDraft.radiusKm) : null,
+        localOnly: Boolean(adDraft.localOnly),
+        latitude: adDraft.latitude ? Number(adDraft.latitude) : null,
+        longitude: adDraft.longitude ? Number(adDraft.longitude) : null,
         interests: Array.isArray(adDraft.interests) ? adDraft.interests : [],
         aiExplanation: adDraft.aiExplanation || '',
         refinementQuestions: Array.isArray(adDraft.refinementQuestions) ? adDraft.refinementQuestions : [],
@@ -329,6 +340,10 @@ exports.launchAdCampaign = async (req, res) => {
       ageMax: adDraft.ageMax || 55,
       gender: adDraft.gender || 'All',
       locations: Array.isArray(adDraft.locations) ? adDraft.locations : ['India'],
+      radiusKm: adDraft.radiusKm ? Number(adDraft.radiusKm) : null,
+      localOnly: Boolean(adDraft.localOnly || (adDraft.radiusKm && Number(adDraft.radiusKm) <= 25)),
+      latitude: adDraft.latitude ? Number(adDraft.latitude) : null,
+      longitude: adDraft.longitude ? Number(adDraft.longitude) : null,
       interests: Array.isArray(adDraft.interests) ? adDraft.interests : [],
       customAudienceIds,
     });
