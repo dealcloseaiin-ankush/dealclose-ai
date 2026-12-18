@@ -403,6 +403,12 @@ const userSchema = new Schema({
       totalClicks: 0
     })
   },
+  lastActiveAt: { type: Date, default: null },
+  growthRadarMeta: {
+    lastWeeklyDigestAt: { type: Date, default: null },
+    lastAtRiskNudgeAt: { type: Date, default: null },
+    digestCount: { type: Number, default: 0 }
+  },
 });
 
 userSchema.pre('save', async function () {

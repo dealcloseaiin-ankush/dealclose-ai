@@ -113,6 +113,16 @@ export default function Onboarding() {
   }, []);
 
   useEffect(() => {
+    if (localStorage.getItem('token')) {
+      api.post('/tracking/app-event', {
+        event: `onboarding_step_${step}`,
+        pageUrl: '/onboarding',
+        metadata: { step }
+      }).catch(() => {});
+    }
+  }, [step]);
+
+  useEffect(() => {
     if (user) {
       setOwnerName((prev) => prev || user.fullName || '');
       setBusinessName((prev) => prev || user.businessName || '');

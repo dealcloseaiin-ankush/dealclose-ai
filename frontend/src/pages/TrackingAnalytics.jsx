@@ -9,6 +9,7 @@ import {
   Link2, Eye, MousePointerClick, Sparkles, ExternalLink, 
   ShieldCheck, Crown, ArrowUpRight
 } from 'lucide-react';
+import BuyerRadarPanel from '../components/intelligence/BuyerRadarPanel';
 
 export default function TrackingAnalytics() {
   const [data, setData] = useState(null);
@@ -64,6 +65,11 @@ export default function TrackingAnalytics() {
   return (
     <div className="p-6 md:p-10 bg-[#050505] min-h-screen text-gray-200 space-y-10">
       
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION 0: SYSTEM 2 — BUYER 360° INTENT RADAR & AUTO-WINBACK
+      ───────────────────────────────────────────────────────────── */}
+      <BuyerRadarPanel workspaceId="main" />
+
       {/* ─────────────────────────────────────────────────────────────
           SECTION 1: SMART BIO LINK / LINKTREE HUB ANALYTICS
       ───────────────────────────────────────────────────────────── */}

@@ -42,6 +42,33 @@ exports.recordEvent = async (req, res) => {
   }
 };
 
+// @desc    Record authenticated app / onboarding funnel telemetry event (System 1)
+// @route   POST /api/tracking/app-event
+exports.recordAppEvent = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const { event, pageUrl, metadata } = req.body;
+    if (!userId || !event) {
+      return res.status(400).json({ success: false, message: 'event is required' });
+    }
+
+    await Promise.all([
+      TrackingActivity.create({
+        userId,
+        event: String(event).slice(0, 80),
+        pageUrl: String(pageUrl || '').slice(0, 200),
+        metadata: metadata && typeof metadata === 'object' ? metadata : {}
+      }),
+      User.updateOne({ _id: userId }, { $set: { lastActiveAt: new Date() } })
+    ]);
+
+    res.status(200).json({ success: true });
+  } catch (error) {
+    console.error('App Telemetry Event Error:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to log event' });
+  }
+};
+
 // @desc    Record a Bio Link / Digital Card Hub Page View
 // @route   POST /api/tracking/view-card
 exports.recordCardView = async (req, res) => {

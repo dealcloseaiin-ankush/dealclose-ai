@@ -12,26 +12,88 @@ export default function SuperAdmin() {
   const [dailyFinancials, setDailyFinancials] = useState([]);
   const [userGrowth, setUserGrowth] = useState([]);
   const [planBreakdown, setPlanBreakdown] = useState(null);
+  const [growthRadar, setGrowthRadar] = useState(null);
+  const [healthFilter, setHealthFilter] = useState('all'); // 'all' | 'at_risk' | 'needs_guidance' | 'power_user'
+  const [actionBusyId, setActionBusyId] = useState('');
+  const [batchDigestBusy, setBatchDigestBusy] = useState(false);
+  const [radarBanner, setRadarBanner] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const loadAdminAndRadar = async () => {
+    try {
+      const [statsRes, radarRes] = await Promise.all([
+        api.get('/admin/stats'),
+        api.get('/admin/growth-radar').catch(() => ({ data: null }))
+      ]);
+      setStats(statsRes.data.stats);
+      setUsers(statsRes.data.users);
+      setDailyFinancials(statsRes.data.dailyFinancials || []);
+      setUserGrowth(statsRes.data.userGrowth || []);
+      setPlanBreakdown(statsRes.data.planBreakdown || null);
+      if (radarRes.data?.success) setGrowthRadar(radarRes.data);
+    } catch (error) {
+      console.error("Not authorized or failed to fetch admin data", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchAdminData = async () => {
-      try {
-        const res = await api.get('/admin/stats');
-        setStats(res.data.stats);
-        setUsers(res.data.users);
-        setDailyFinancials(res.data.dailyFinancials || []);
-        setUserGrowth(res.data.userGrowth || []);
-        setPlanBreakdown(res.data.planBreakdown || null);
-      } catch (error) {
-        console.error("Not authorized or failed to fetch admin data", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchAdminData();
+    loadAdminAndRadar();
   }, []);
+
+  const handleNudgeMerchant = async (merchant) => {
+    setActionBusyId(`nudge_${merchant.userId}`);
+    try {
+      const res = await api.post('/admin/nudge-merchant', { targetUserId: merchant.userId });
+      setRadarBanner({
+        title: `Onboarding Nudge (${merchant.businessName})`,
+        messageText: res.data?.messageText,
+        waMeUrl: res.data?.waMeUrl,
+        sentViaApi: res.data?.sentViaApi
+      });
+      if (!res.data?.sentViaApi && res.data?.waMeUrl) {
+        window.open(res.data.waMeUrl, '_blank', 'noopener,noreferrer');
+      }
+      loadAdminAndRadar();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to send nudge');
+    } finally {
+      setActionBusyId('');
+    }
+  };
+
+  const handleSendWeeklyDigest = async (merchant = null) => {
+    if (merchant) {
+      setActionBusyId(`digest_${merchant.userId}`);
+    } else {
+      if (!window.confirm('Send Weekly AI ROI WhatsApp Digest to all eligible businesses?')) return;
+      setBatchDigestBusy(true);
+    }
+    try {
+      const res = await api.post('/admin/weekly-digest', merchant ? { targetUserId: merchant.userId } : {});
+      if (merchant) {
+        setRadarBanner({
+          title: `Weekly ROI Digest (${merchant.businessName})`,
+          messageText: res.data?.messageText,
+          waMeUrl: res.data?.waMeUrl,
+          sentViaApi: res.data?.sentViaApi
+        });
+        if (!res.data?.sentViaApi && res.data?.waMeUrl) {
+          window.open(res.data.waMeUrl, '_blank', 'noopener,noreferrer');
+        }
+      } else {
+        alert(res.data?.message || 'Batch digest completed!');
+      }
+      loadAdminAndRadar();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Digest dispatch failed');
+    } finally {
+      setActionBusyId('');
+      setBatchDigestBusy(false);
+    }
+  };
 
   if (loading) return <div className="p-10 text-white text-center font-bold">Verifying Super Admin Credentials...</div>;
   if (!stats) return <div className="p-10 text-red-500 text-center font-bold text-2xl">Access Denied: You are not authorized for Master Super Admin.</div>;
@@ -219,6 +281,157 @@ export default function SuperAdmin() {
         </div>
 
       </div>
+
+      {/* SYSTEM 1: FOUNDER GROWTH & MERCHANT HEALTH RADAR */}
+      {growthRadar && (
+        <div className="bg-gray-950 border border-emerald-500/30 rounded-3xl p-6 space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-black text-white flex items-center gap-2">
+                🎯 System 1: Founder Growth &amp; Merchant Health Radar
+              </h2>
+              <p className="text-xs text-gray-400">
+                Onboarding Drop-Off Funnel, Churn Risk Alerts (0–100 Health Score) aur Weekly ROI WhatsApp Digest.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={batchDigestBusy}
+              onClick={() => handleSendWeeklyDigest(null)}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black text-xs hover:opacity-95 cursor-pointer disabled:opacity-50"
+            >
+              {batchDigestBusy ? 'Dispatching Digests...' : '📊 Send Weekly ROI Digest to All'}
+            </button>
+          </div>
+
+          {/* Merchant Health Segments */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            {[
+              { id: 'all', label: 'All Merchants', count: growthRadar.summary?.totalMerchants || 0, cls: 'border-gray-700 text-white' },
+              { id: 'at_risk', label: '🚨 At-Risk / Churn Alert', count: growthRadar.summary?.atRisk || 0, cls: 'border-rose-500/40 text-rose-300 bg-rose-950/20' },
+              { id: 'needs_guidance', label: '🧭 Needs Guidance', count: growthRadar.summary?.needsGuidance || 0, cls: 'border-amber-500/40 text-amber-300 bg-amber-950/20' },
+              { id: 'power_user', label: '⚡ Power Users (70+)', count: growthRadar.summary?.powerUsers || 0, cls: 'border-emerald-500/40 text-emerald-300 bg-emerald-950/20' }
+            ].map((seg) => (
+              <button
+                key={seg.id}
+                type="button"
+                onClick={() => setHealthFilter(seg.id)}
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${seg.cls} ${healthFilter === seg.id ? 'ring-2 ring-white/30' : 'opacity-85 hover:opacity-100'}`}
+              >
+                <div className="text-[11px] font-bold">{seg.label}</div>
+                <div className="text-2xl font-black font-mono mt-1">{seg.count}</div>
+              </button>
+            ))}
+          </div>
+
+          {/* 6-Stage Onboarding Drop-Off Funnel */}
+          <div className="bg-black/50 border border-gray-800 rounded-2xl p-4 space-y-2.5">
+            <div className="text-xs font-bold text-gray-300">📉 6-Stage Onboarding Drop-Off Funnel</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {(growthRadar.funnelStages || []).map((st) => (
+                <div key={st.key} className="bg-gray-900/80 border border-gray-800 rounded-xl p-2.5 space-y-1.5">
+                  <div className="text-[10px] font-bold text-gray-300 truncate">{st.label}</div>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-base font-black text-white font-mono">{st.count}</span>
+                    <span className="text-[10px] font-bold text-emerald-400">{st.pct}%</span>
+                  </div>
+                  <div className="h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                    <div className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400" style={{ width: `${st.pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Message Preview / Fallback Banner */}
+          {radarBanner && (
+            <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/40 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-emerald-300">{radarBanner.title} {radarBanner.sentViaApi ? '✅ Sent via WhatsApp API' : '💬 Ready on WhatsApp'}</span>
+                {radarBanner.waMeUrl && (
+                  <a href={radarBanner.waMeUrl} target="_blank" rel="noreferrer" className="px-3 py-1 rounded-lg bg-emerald-500 text-black font-black text-[11px]">
+                    Open WhatsApp →
+                  </a>
+                )}
+              </div>
+              <pre className="whitespace-pre-wrap font-sans text-[11px] text-gray-200 bg-black/50 p-3 rounded-xl border border-gray-800">{radarBanner.messageText}</pre>
+            </div>
+          )}
+
+          {/* Merchant Health & Churn Action Table */}
+          <div className="overflow-x-auto bg-black/40 border border-gray-800 rounded-2xl">
+            <table className="w-full text-left text-xs">
+              <thead className="text-gray-400 bg-black/70 border-b border-gray-800 uppercase text-[10px]">
+                <tr>
+                  <th className="p-3">Business &amp; Category</th>
+                  <th className="p-3">Health</th>
+                  <th className="p-3">7d Activity</th>
+                  <th className="p-3">Drop-Off / Risk Reasons</th>
+                  <th className="p-3 text-right">1-Tap Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-900">
+                {(growthRadar.merchants || [])
+                  .filter((m) => healthFilter === 'all' || m.segment === healthFilter)
+                  .slice(0, 30)
+                  .map((m) => (
+                    <tr key={m.userId} className="hover:bg-gray-900/40">
+                      <td className="p-3">
+                        <div className="font-bold text-white">{m.businessName}</div>
+                        <div className="text-[10px] text-gray-400">{m.fullName} • {m.phone || 'No phone'} • {m.category}</div>
+                      </td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded-full font-mono font-black text-[11px] border ${
+                          m.healthScore >= 70
+                            ? 'bg-emerald-950 text-emerald-300 border-emerald-500/40'
+                            : m.healthScore >= 40
+                            ? 'bg-amber-950 text-amber-300 border-amber-500/40'
+                            : 'bg-rose-950 text-rose-300 border-rose-500/40'
+                        }`}>
+                          {m.healthScore}/100
+                        </span>
+                      </td>
+                      <td className="p-3 text-[11px] text-gray-300 font-mono">
+                        {m.metrics7d?.leads || 0}L / {m.metrics7d?.messages || 0}M • {m.inactiveDays}d idle
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-wrap gap-1">
+                          {(m.riskReasons || []).length === 0 ? (
+                            <span className="text-[10px] text-emerald-400 font-bold">All Healthy ✓</span>
+                          ) : (
+                            m.riskReasons.slice(0, 3).map((r) => (
+                              <span key={r} className="text-[10px] px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/30 text-rose-200">
+                                {r}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </td>
+                      <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={actionBusyId === `nudge_${m.userId}`}
+                          onClick={() => handleNudgeMerchant(m)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 text-rose-200 hover:text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          🚨 Nudge
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionBusyId === `digest_${m.userId}`}
+                          onClick={() => handleSendWeeklyDigest(m)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-200 hover:text-black text-[10px] font-bold cursor-pointer"
+                        >
+                          📊 ROI Digest
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Master Registered Users Database */}
       <div className="bg-gray-950 border border-gray-800 rounded-3xl overflow-hidden shadow-2xl">

@@ -32,6 +32,7 @@ import AppVersionCard from '../components/AppVersionCard';
 import BusinessTypeTilePicker from '../components/BusinessTypeTilePicker';
 import AiContentPostingHub from '../components/AiContentPostingHub';
 import AiCopilotChatPanel from '../components/AiCopilotChatPanel';
+import BuyerRadarPanel from '../components/intelligence/BuyerRadarPanel';
 import { triggerApkDownloadOrInstall, getInstalledAppInfo, DEFAULT_APK_URL, PROXY_APK_URL } from '../utils/appVersion';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import { normalizeSocialUrl, resolveMapsDirectionsUrl } from '../utils/socialLinks';
@@ -3305,6 +3306,7 @@ export default function MobileDashboard() {
                 activeTab === 'catalog' ? 'Product Catalog' :
                 activeTab === 'posts' ? 'Social Post Scheduler' : 
                 (menuSubScreen === 'contacts_crm' ? 'Contacts & CRM' :
+                 menuSubScreen === 'buyer_radar' ? '🎯 Buyer Intent Radar' :
                  menuSubScreen === 'stage_funnel' ? 'Funnel & Stage Sequences' :
                  menuSubScreen === 'ai_assistant' ? 'AI Smart Assistant' :
                  menuSubScreen === 'auto_reply' ? 'WhatsApp Auto-Replies' :
@@ -5605,6 +5607,19 @@ export default function MobileDashboard() {
             )}
 
             {/* SUB-SCREEN 2: CONTACTS & CRM */}
+            {menuSubScreen === 'buyer_radar' && (
+              <div className="space-y-3 pb-16">
+                <button
+                  type="button"
+                  onClick={() => setMenuSubScreen('contacts_crm')}
+                  className="flex items-center gap-1.5 text-xs text-gray-300 bg-[#14141c] border border-gray-800 px-3 py-1.5 rounded-xl"
+                >
+                  <ArrowLeft size={14} /> <span>Back to Contacts &amp; CRM</span>
+                </button>
+                <BuyerRadarPanel workspaceId={activeWorkspaceId} compact />
+              </div>
+            )}
+
             {menuSubScreen === 'contacts_crm' && (() => {
               const allGroupTags = [...new Set(
                 (contacts || []).flatMap((c) => Array.isArray(c.tags) ? c.tags : []).filter((t) => t && !/^post_|^ig_comment|^public_comment/i.test(t))
@@ -5618,7 +5633,14 @@ export default function MobileDashboard() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-gray-400">Saved Contacts ({visibleContacts.length})</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setMenuSubScreen('buyer_radar')}
+                      className="px-2.5 py-1.5 bg-rose-950/70 border border-rose-500/40 text-rose-200 font-bold text-[10px] rounded-xl flex items-center gap-1"
+                    >
+                      <Flame size={11} /> Intent Radar
+                    </button>
                     <RouterLink
                       to="/influencer-crm"
                       className="px-2.5 py-1.5 bg-amber-950/60 border border-amber-500/40 text-amber-300 font-bold text-[10px] rounded-xl flex items-center gap-1"

@@ -48,6 +48,7 @@ const scaniqRoutes = require('./routes/scaniqRoutes');
 const creditMandateRoutes = require('./routes/creditMandateRoutes');
 const gatewayRoutes = require('./routes/gatewayRoutes'); // 📱 Android SIM Gateway & Role Calling Brain // 🛡️ MSME Credit Mandate & Udhar Protection
 const googleBusinessRoutes = require('./routes/googleBusinessRoutes');
+const buyerIntelligenceRoutes = require('./routes/buyerIntelligenceRoutes');
 
 // Initialize Background Workers Safely
 if (process.env.DISABLE_REDIS_WORKER !== 'true') {
@@ -142,6 +143,7 @@ app.use('/api/scaniq', scaniqRoutes);
 app.use('/api/credit-mandate', creditMandateRoutes);
 app.use('/api/gateway', gatewayRoutes); // 📱 Android SIM Gateway & Role Calling Brain // 🛡️ MSME Credit Limit & Daily Udhar Protection
 app.use('/api/gbp', googleBusinessRoutes);
+app.use('/api/intelligence', buyerIntelligenceRoutes);
 
 // FAKE META DATA DELETION CALLBACK (To bypass Meta Dashboard Bug)
 app.post('/api/webhooks/data-deletion', (req, res) => {
