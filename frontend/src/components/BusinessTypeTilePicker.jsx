@@ -1,33 +1,94 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Plus, Upload, X, Check, Loader2, Package } from 'lucide-react';
+import { Plus, Upload, X, Check, Loader2, Package, Sparkles } from 'lucide-react';
 import api from '../services/api';
-import { BUSINESS_TYPE_TILES, findMatchingBusinessTile } from '../utils/businessPresets';
+import {
+  BUSINESS_TYPE_TILES,
+  findMatchingBusinessTile,
+  findMatchingBusinessTiles,
+  getSuggestedProductsForCategories,
+  parseCategoryList
+} from '../utils/businessPresets';
 
 export default function BusinessTypeTilePicker({
   selectedCategory = '',
+  selectedCategories = null,
   customCategory = '',
   onCategoryChange,
+  onCategoriesChange,
   onCustomCategoryChange,
   products = [],
   onProductsChange,
+  extraDetails = '',
+  onExtraDetailsChange,
   allowProductPhotos = true,
+  multiSelect = true,
   compact = false
 }) {
   const [newProdName, setNewProdName] = useState('');
   const [newProdPrice, setNewProdPrice] = useState('');
   const [uploadingIdx, setUploadingIdx] = useState(-1);
+  const [showOtherInput, setShowOtherInput] = useState(false);
 
-  const matchedTile = findMatchingBusinessTile(selectedCategory);
-  const isOther = selectedCategory === 'Other' || (!matchedTile && Boolean(selectedCategory) && selectedCategory !== '');
+  const rawCategoryTokens = useMemo(
+    () => parseCategoryList(Array.isArray(selectedCategories) ? selectedCategories : selectedCategory),
+    [selectedCategories, selectedCategory]
+  );
+
+  const matchedTiles = useMemo(() => findMatchingBusinessTiles(rawCategoryTokens), [rawCategoryTokens]);
+  const selectedTileIds = useMemo(() => new Set(matchedTiles.map((t) => t.id)), [matchedTiles]);
+  const selectedTileLabels = useMemo(() => matchedTiles.map((t) => t.label), [matchedTiles]);
+
+  // Any token that didn't match a preset tile is treated as custom typed category
+  const derivedCustomText = useMemo(() => {
+    const customTokens = rawCategoryTokens.filter((token) => !findMatchingBusinessTile(token));
+    return customCategory || customTokens.join(', ');
+  }, [rawCategoryTokens, customCategory]);
+
+  const isOther = showOtherInput || selectedCategory === 'Other' || Boolean(derivedCustomText);
+
+  const emitCategoryUpdate = (nextLabels, nextCustom = '') => {
+    const customList = String(nextCustom || '')
+      .split(/[,|•\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && s.toLowerCase() !== 'other');
+    const allCombined = [...new Set([...nextLabels, ...customList])];
+    const joined = allCombined.join(' • ');
+    onCategoriesChange?.(allCombined);
+    onCategoryChange?.(joined || (showOtherInput ? 'Other' : ''));
+  };
 
   const handleTileClick = (tile) => {
-    onCategoryChange?.(tile.label);
-    if (onCustomCategoryChange) onCustomCategoryChange('');
+    if (!multiSelect) {
+      const nextLabels = [tile.label];
+      emitCategoryUpdate(nextLabels, '');
+      onCustomCategoryChange?.('');
+      setShowOtherInput(false);
+      return;
+    }
+
+    const exists = selectedTileIds.has(tile.id);
+    const nextLabels = exists
+      ? selectedTileLabels.filter((lbl) => lbl !== tile.label)
+      : [...selectedTileLabels, tile.label];
+
+    emitCategoryUpdate(nextLabels, derivedCustomText);
   };
 
   const handleOtherClick = () => {
-    onCategoryChange?.('Other');
+    const nextShow = !isOther;
+    setShowOtherInput(nextShow);
+    if (!nextShow) {
+      onCustomCategoryChange?.('');
+      emitCategoryUpdate(selectedTileLabels, '');
+    } else if (selectedTileLabels.length === 0 && !selectedCategory) {
+      onCategoryChange?.('Other');
+    }
+  };
+
+  const handleCustomTextChange = (val) => {
+    onCustomCategoryChange?.(val);
+    emitCategoryUpdate(selectedTileLabels, val);
   };
 
   const normalizedProducts = Array.isArray(products)
@@ -98,22 +159,30 @@ export default function BusinessTypeTilePicker({
     }
   };
 
-  const activeSuggestions = matchedTile?.suggestedProducts || [
-    'Flagship Product',
-    'Best Seller Service',
-    'Combo Offer Pack',
-    'Premium Package'
-  ];
+  const activeSuggestions = useMemo(
+    () => getSuggestedProductsForCategories([...selectedTileLabels, derivedCustomText]),
+    [selectedTileLabels, derivedCustomText]
+  );
+
+  const selectedCount = selectedTileLabels.length + (derivedCustomText ? 1 : 0);
 
   return (
     <div className="space-y-4">
       <div>
-        <label className="block text-xs font-bold text-gray-300 uppercase tracking-wider mb-2">
-          1. Aapka Business Kis Type Ka Hai? (Tap karke chunein)
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <label className="block text-xs font-bold text-gray-200 uppercase tracking-wider">
+            1. Aapka Business Kis Type Ka Hai? {multiSelect && <span className="text-emerald-400 normal-case font-semibold">(1 ya zyada chunein)</span>}
+          </label>
+          {selectedCount > 0 && (
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
+              ✅ {selectedCount} Selected
+            </span>
+          )}
+        </div>
+
         <div className={`grid ${compact ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'} gap-2`}>
           {BUSINESS_TYPE_TILES.map((tile) => {
-            const active = matchedTile?.id === tile.id && selectedCategory !== 'Other';
+            const active = selectedTileIds.has(tile.id);
             return (
               <button
                 key={tile.id}
@@ -121,13 +190,17 @@ export default function BusinessTypeTilePicker({
                 onClick={() => handleTileClick(tile)}
                 className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                   active
-                    ? 'bg-emerald-500/20 border-emerald-400 text-white shadow-md shadow-emerald-950/50'
+                    ? 'bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border-emerald-400 text-white shadow-md shadow-emerald-950/50 ring-1 ring-emerald-400/30'
                     : 'bg-[#0b0d14] border-gray-800 hover:border-gray-600 text-gray-300'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-lg leading-none">{tile.icon}</span>
-                  {active && <Check size={13} className="text-emerald-400 shrink-0" />}
+                  <div className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 ${
+                    active ? 'bg-emerald-500 border-emerald-400 text-black' : 'border-gray-700 bg-black/50'
+                  }`}>
+                    {active && <Check size={11} strokeWidth={3} />}
+                  </div>
                 </div>
                 <div className="text-[11px] font-bold leading-tight mt-1.5 line-clamp-2">{tile.label}</div>
                 <div className="text-[9px] text-gray-400 mt-0.5 truncate">{tile.hint}</div>
@@ -140,43 +213,58 @@ export default function BusinessTypeTilePicker({
             onClick={handleOtherClick}
             className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
               isOther
-                ? 'bg-purple-500/20 border-purple-400 text-white shadow-md'
+                ? 'bg-purple-500/20 border-purple-400 text-white shadow-md ring-1 ring-purple-400/30'
                 : 'bg-[#0b0d14] border-dashed border-gray-700 hover:border-gray-500 text-gray-300'
             }`}
           >
-            <div className="text-lg leading-none">➕</div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-lg leading-none">➕</span>
+              {isOther && (
+                <div className="w-4 h-4 rounded-md bg-purple-500 text-white flex items-center justify-center shrink-0">
+                  <Check size={11} strokeWidth={3} />
+                </div>
+              )}
+            </div>
             <div className="text-[11px] font-bold mt-1.5">Other (Khud Likhein)</div>
-            <div className="text-[9px] text-gray-400 mt-0.5">Custom business type</div>
+            <div className="text-[9px] text-gray-400 mt-0.5">Custom category add karein</div>
           </button>
         </div>
 
         {isOther && (
-          <input
-            type="text"
-            value={selectedCategory === 'Other' ? customCategory : selectedCategory}
-            onChange={(e) => {
-              if (onCustomCategoryChange && selectedCategory === 'Other') {
-                onCustomCategoryChange(e.target.value);
-              } else {
-                onCategoryChange?.(e.target.value);
-              }
-            }}
-            placeholder="Apna business type likhein (jaise Jewellery Shop, Gym, Pest Control)..."
-            className="mt-2.5 w-full bg-[#090b10] border border-purple-500/50 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-purple-400"
-          />
+          <div className="mt-2.5 space-y-1">
+            <label className="text-[11px] font-bold text-purple-300 block">
+              ✍️ Apna Custom Business Type Likhein (comma se zyada bhi likh sakte hain):
+            </label>
+            <input
+              type="text"
+              value={derivedCustomText}
+              onChange={(e) => handleCustomTextChange(e.target.value)}
+              placeholder="Jaise: Borewell Drilling, Pest Control, Plywood & Laminates, Solar Pump..."
+              className="w-full bg-[#090b10] border border-purple-500/50 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-purple-400"
+            />
+          </div>
         )}
       </div>
 
-      {/* Top-Selling Products Picker (1-Tap Tick + Custom + Real Product Photo Upload) */}
+      {/* Top-Selling Products Picker (Dynamic across ALL selected categories + Custom + Photo + Detailed Text) */}
       {onProductsChange && (
         <div className="bg-[#0b0d14] border border-gray-800 rounded-2xl p-3.5 space-y-3">
-          <div>
-            <label className="block text-xs font-bold text-amber-300 uppercase tracking-wider">
-              2. Top-Selling Products / Services (Tick karein ya add karein)
-            </label>
-            <p className="text-[10px] text-gray-400 mt-0.5">
-              Inhi products aur unki photos ke hisaab se AI khud Instagram posts, reels &amp; auto-replies banayega!
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label className="block text-xs font-bold text-amber-300 uppercase tracking-wider">
+                2. Top-Selling Products / Services ({activeSuggestions.length} Industry Suggestions)
+              </label>
+              <p className="text-[10px] text-gray-400 mt-0.5">
+                {selectedTileLabels.length > 0
+                  ? `${selectedTileLabels.join(' + ')} ke hisaab se best sellers — tick karein ya khud add karein!`
+                  : 'Inhi products aur unki photos ke hisaab se AI khud Instagram posts, reels & auto-replies banayega!'}
+              </p>
+            </div>
+            {normalizedProducts.length > 0 && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                {normalizedProducts.length}/20 Added
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -283,6 +371,25 @@ export default function BusinessTypeTilePicker({
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {onExtraDetailsChange && (
+            <div className="pt-2 border-t border-gray-800/80 space-y-1.5">
+              <label className="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
+                <Sparkles size={12} />
+                <span>Other / Detailed Products, Brands &amp; Specialities (Khud Detail Likhein):</span>
+              </label>
+              <textarea
+                rows={compact ? 2 : 3}
+                value={extraDetails}
+                onChange={(e) => onExtraDetailsChange(e.target.value)}
+                placeholder="Jaise: Asian Paints Royale, Birla White Putty, Texmo Water Pumps, 24hr Home Delivery, Wholesale contractor rates available..."
+                className="w-full bg-[#06070b] border border-cyan-500/30 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none resize-y"
+              />
+              <p className="text-[10px] text-gray-500">
+                Yahan jitna detail likhenge, AI aapke Digital Card, WhatsApp Auto-Reply aur Social Posts utne hi accurate banayega.
+              </p>
             </div>
           )}
         </div>

@@ -1453,7 +1453,13 @@ exports.quickOnboard = async (req, res) => {
       openingHours,
       mapsUrl,
       googleReviewLink,
+      googlePlaceId,
+      googleRating,
+      userRatingCount,
       businessCategory,
+      categories,
+      detailedOfferings,
+      businessDescription,
       logoUrl,
       topProducts,
       email: rawEmail
@@ -1499,10 +1505,14 @@ exports.quickOnboard = async (req, res) => {
     }).lean();
 
     const welcomeCreditInr = existingPhoneUser ? 0 : Number(process.env.WELCOME_FREE_WALLET_INR || 10);
-    const categoryText = String(businessCategory || 'Retail & Local Store').trim();
+    const categoryArray = Array.isArray(categories)
+      ? categories.map((c) => String(c || '').trim()).filter(Boolean)
+      : [];
+    const categoryText = String(businessCategory || categoryArray.join(' • ') || 'Retail & Local Store').trim();
     const cleanCity = String(city || '').trim();
     const cleanArea = String(area || '').trim();
     const cleanAddress = String(address || [cleanArea, cleanCity].filter(Boolean).join(', ')).trim();
+    const cleanExtraDetails = String(detailedOfferings || businessDescription || '').trim();
     const normalizedProducts = (Array.isArray(topProducts) ? topProducts : [])
       .map((item) => {
         if (typeof item === 'string') {
@@ -1520,7 +1530,12 @@ exports.quickOnboard = async (req, res) => {
       })
       .filter(Boolean)
       .slice(0, 20);
-    const descWithDetails = [categoryText, cleanArea && cleanCity ? `${cleanArea}, ${cleanCity}` : (cleanCity || cleanArea), normalizedProducts.length ? `Top Products: ${normalizedProducts.map(p => p.name).join(', ')}` : ''].filter(Boolean).join(' • ');
+    const descWithDetails = [
+      cleanExtraDetails,
+      categoryText,
+      cleanArea && cleanCity ? `${cleanArea}, ${cleanCity}` : (cleanCity || cleanArea),
+      normalizedProducts.length ? `Top Products: ${normalizedProducts.map(p => p.name).join(', ')}` : ''
+    ].filter(Boolean).join(' • ');
 
     const user = await User.create({
       fullName: cleanOwner,
@@ -1535,7 +1550,7 @@ exports.quickOnboard = async (req, res) => {
       city: cleanCity,
       area: cleanArea,
       pincode: String(pincode || '').trim(),
-      productCategories: [categoryText, ...normalizedProducts.map((p) => p.name)].slice(0, 20),
+      productCategories: [...new Set([...categoryArray, categoryText, ...normalizedProducts.map((p) => p.name)])].filter(Boolean).slice(0, 25),
       walletBalance: welcomeCreditInr,
       aiCredits: existingPhoneUser ? 25 : 100,
       freeAiTokens: existingPhoneUser ? 10000 : 50000,
@@ -1566,6 +1581,11 @@ exports.quickOnboard = async (req, res) => {
         openingHours: String(openingHours || '10:00 AM - 9:00 PM (Mon - Sun)').trim(),
         mapsUrl: String(mapsUrl || '').trim(),
         googleReview: String(googleReviewLink || '').trim(),
+        googleBusiness: String(googleReviewLink || '').trim(),
+        googlePlaceId: String(googlePlaceId || '').trim(),
+        googleRating: Number(googleRating || 0),
+        userRatingCount: Number(userRatingCount || 0),
+        googleReviewCount: Number(userRatingCount || 0),
         whatsapp: cleanPhone,
         themeColor: 'emerald',
         products: normalizedProducts,
@@ -1843,8 +1863,34 @@ exports.updateProfile = async (req, res) => {
       else updateData['digitalCardConfig.mapsUrl'] = req.body.mapsUrl;
     }
     if (req.body.googleReviewLink !== undefined) {
-      if (updateData.digitalCardConfig) updateData.digitalCardConfig.googleReview = req.body.googleReviewLink;
-      else updateData['digitalCardConfig.googleReview'] = req.body.googleReviewLink;
+      if (updateData.digitalCardConfig) {
+        updateData.digitalCardConfig.googleReview = req.body.googleReviewLink;
+        updateData.digitalCardConfig.googleBusiness = req.body.googleReviewLink;
+      } else {
+        updateData['digitalCardConfig.googleReview'] = req.body.googleReviewLink;
+        updateData['digitalCardConfig.googleBusiness'] = req.body.googleReviewLink;
+      }
+    }
+    if (req.body.googlePlaceId !== undefined) {
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.googlePlaceId = req.body.googlePlaceId;
+      else updateData['digitalCardConfig.googlePlaceId'] = req.body.googlePlaceId;
+    }
+    if (req.body.googleRating !== undefined) {
+      if (updateData.digitalCardConfig) updateData.digitalCardConfig.googleRating = Number(req.body.googleRating || 0);
+      else updateData['digitalCardConfig.googleRating'] = Number(req.body.googleRating || 0);
+    }
+    if (req.body.userRatingCount !== undefined) {
+      const cnt = Number(req.body.userRatingCount || 0);
+      if (updateData.digitalCardConfig) {
+        updateData.digitalCardConfig.userRatingCount = cnt;
+        updateData.digitalCardConfig.googleReviewCount = cnt;
+      } else {
+        updateData['digitalCardConfig.userRatingCount'] = cnt;
+        updateData['digitalCardConfig.googleReviewCount'] = cnt;
+      }
+    }
+    if (Array.isArray(req.body.productCategories)) {
+      updateData.productCategories = req.body.productCategories.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 25);
     }
     if (Array.isArray(req.body.topProducts)) {
       const normalizedTop = req.body.topProducts

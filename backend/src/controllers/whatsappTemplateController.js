@@ -1,5 +1,10 @@
 const User = require('../models/userModel');
+const Lead = require('../models/leadModel');
+const Contact = require('../models/contactModel');
+const Message = require('../models/messageModel');
 const metaTemplateService = require('../services/metaTemplateService');
+
+const escapeRegex = (s = '') => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Prevent accidental double-click duplicate broadcast runs within 15 seconds
 const activeBroadcastLocks = new Map();
@@ -117,12 +122,70 @@ exports.getIndustryTemplates = async (req, res) => {
     }
 };
 
-// @desc    Send Approved Meta WhatsApp Template Broadcast to Filtered CRM Leads
+// @desc    Get distinct Customer Broadcast Groups (tags) from Leads & Contacts
+// @route   GET /api/whatsapp/templates/groups
+exports.getBroadcastGroups = async (req, res) => {
+    try {
+        const userId = req.user?._id || req.user?.id;
+        if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
+
+        const { workspaceId } = req.query;
+        const leadQuery = { userId, status: { $ne: 'deleted' } };
+        if (workspaceId && workspaceId !== 'main') {
+            leadQuery.lastSelectedWorkspaceId = workspaceId;
+        }
+
+        const [leads, contacts] = await Promise.all([
+            Lead.find(leadQuery).select('tags phoneNumber phone').lean(),
+            Contact.find({ userId }).select('tags phone phoneNumber').lean()
+        ]);
+
+        const groupMap = new Map();
+        const addRecordTags = (rec) => {
+            const rawPhone = String(rec?.phoneNumber || rec?.phone || '').replace(/\D/g, '').slice(-10);
+            const recTags = Array.isArray(rec?.tags) ? rec.tags : [];
+            recTags.forEach((rawTag) => {
+                const tag = String(rawTag || '').trim();
+                if (!tag || /^post_|^ig_comment|^public_comment/i.test(tag)) return;
+                const key = tag.toLowerCase();
+                if (!groupMap.has(key)) {
+                    groupMap.set(key, { name: tag, phones: new Set(), totalCount: 0 });
+                }
+                const entry = groupMap.get(key);
+                if (rawPhone) entry.phones.add(rawPhone);
+                entry.totalCount += 1;
+            });
+        };
+
+        (leads || []).forEach(addRecordTags);
+        (contacts || []).forEach(addRecordTags);
+
+        const groups = Array.from(groupMap.values())
+            .map((g) => ({ name: g.name, count: g.phones.size || g.totalCount }))
+            .sort((a, b) => b.count - a.count);
+
+        res.json({ success: true, groups });
+    } catch (error) {
+        console.error('Get Broadcast Groups Error:', error);
+        res.status(500).json({ success: false, message: 'Failed to load customer broadcast groups.' });
+    }
+};
+
+// @desc    Send Approved Meta WhatsApp Template Broadcast to Filtered CRM Leads & Groups
 // @route   POST /api/whatsapp/templates/broadcast
 exports.sendTemplateBroadcast = async (req, res) => {
     const userId = req.user?._id || req.user?.id;
-    const { templateName, languageCode = 'en_US', targetFilter = 'all', customVariables = {}, workspaceId = 'main', headerMediaUrl = null } = req.body;
-    const lockKey = `${userId}_${workspaceId}_${templateName}`;
+    const {
+        templateName,
+        languageCode = 'en_US',
+        targetFilter = 'all',
+        groupTag = '',
+        groupTags = [],
+        customVariables = {},
+        workspaceId = 'main',
+        headerMediaUrl = null
+    } = req.body;
+    const lockKey = `${userId}_${workspaceId}_${templateName}_${groupTag || 'all'}`;
 
     try {
         if (!templateName) {
@@ -165,16 +228,39 @@ exports.sendTemplateBroadcast = async (req, res) => {
         const Lead = require('../models/leadModel');
         const Message = require('../models/messageModel');
 
-        // 🎯 1. Target Filter Logic
-        let leadQuery = { userId };
-        if (workspaceId && workspaceId !== 'main') leadQuery.workspaceId = workspaceId;
+        // 🎯 1. Target Filter + Custom Broadcast Group Tag Logic
+        let leadQuery = { userId, status: { $ne: 'deleted' } };
+        if (workspaceId && workspaceId !== 'main') leadQuery.lastSelectedWorkspaceId = workspaceId;
 
         if (targetFilter === 'new') leadQuery.status = 'new';
         else if (targetFilter === 'interested' || targetFilter === 'warm') leadQuery.status = { $in: ['interested', 'contacted', 'warm'] };
-        else if (targetFilter === 'hot') leadQuery.status = { $in: ['proposal_sent', 'hot', 'site_visit_scheduled'] };
+        else if (targetFilter === 'hot') leadQuery.status = { $in: ['proposal_sent', 'hot', 'site_visit_scheduled', 'negotiating'] };
         else if (targetFilter === 'converted') leadQuery.status = { $in: ['converted', 'won', 'closed'] };
 
-        const targetLeads = await Lead.find(leadQuery).limit(500);
+        const requestedTags = [
+            ...(groupTag && groupTag !== 'all' ? [String(groupTag).trim()] : []),
+            ...(Array.isArray(groupTags) ? groupTags.map((t) => String(t || '').trim()) : [])
+        ].filter(Boolean);
+
+        if (requestedTags.length > 0) {
+            const tagRegexes = requestedTags.map((t) => new RegExp(`^${escapeRegex(t)}$`, 'i'));
+            leadQuery.tags = { $in: tagRegexes };
+        }
+
+        const matchedLeads = await Lead.find(leadQuery).limit(500);
+        let targetLeads = [...matchedLeads];
+
+        // Also include manually tagged Contacts when filtering by a Custom Broadcast Group (or 'all')
+        if (targetLeads.length < 500) {
+            const contactQuery = { userId };
+            if (requestedTags.length > 0) {
+                contactQuery.tags = { $in: requestedTags.map((t) => new RegExp(`^${escapeRegex(t)}$`, 'i')) };
+            } else if (targetFilter && targetFilter !== 'all') {
+                contactQuery.crmStage = targetFilter;
+            }
+            const matchedContacts = await Contact.find(contactQuery).limit(500 - targetLeads.length);
+            targetLeads = [...targetLeads, ...matchedContacts];
+        }
 
         if (!targetLeads || targetLeads.length === 0) {
             activeBroadcastLocks.delete(lockKey);
@@ -188,7 +274,8 @@ exports.sendTemplateBroadcast = async (req, res) => {
 
         // 🎯 2. Dispatch Bulk Messages with Exact Variable Count Matching
         for (const lead of targetLeads) {
-            const normalizedPhone = String(lead.phoneNumber || '').replace(/\D/g, '').slice(-10);
+            const rawRecipientPhone = lead.phoneNumber || lead.phone || '';
+            const normalizedPhone = String(rawRecipientPhone).replace(/\D/g, '').slice(-10);
             if (!normalizedPhone || normalizedPhone.length < 10 || seenPhones.has(normalizedPhone)) {
                 continue;
             }
@@ -210,7 +297,7 @@ exports.sendTemplateBroadcast = async (req, res) => {
                 const sendRes = await metaTemplateService.sendTemplateMessage(
                     waConfig.phoneNumberId,
                     waConfig.accessToken,
-                    lead.phoneNumber,
+                    rawRecipientPhone,
                     templateName,
                     resolvedLanguage,
                     params,
@@ -223,7 +310,7 @@ exports.sendTemplateBroadcast = async (req, res) => {
                 await Message.create({
                     userId,
                     workspaceId,
-                    customerPhone: lead.phoneNumber,
+                    customerPhone: rawRecipientPhone,
                     channel: 'whatsapp',
                     messageText: `[Broadcast Template: ${templateName}] -> Sent to ${customerName}`,
                     direction: 'outgoing',

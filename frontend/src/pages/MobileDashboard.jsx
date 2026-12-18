@@ -857,6 +857,8 @@ export default function MobileDashboard() {
   const [aiTemplatePrompt, setAiTemplatePrompt] = useState('');
   const [isGeneratingAiTemplate, setIsGeneratingAiTemplate] = useState(false);
   const [isBroadcastingTemplate, setIsBroadcastingTemplate] = useState('');
+  const [broadcastGroupFilter, setBroadcastGroupFilter] = useState('all');
+  const [crmGroupFilter, setCrmGroupFilter] = useState('all');
   const [isSubmittingTemplate, setIsSubmittingTemplate] = useState(false);
 
   // 5. Post Batch Scheduler (Dynamic on-demand generation)
@@ -1201,7 +1203,8 @@ export default function MobileDashboard() {
             phone: ph,
             city: l.city || l.location || 'India',
             stage: l.status || l.stage || 'New Lead',
-            source: l.source || 'whatsapp'
+            source: l.source || 'whatsapp',
+            tags: Array.isArray(l.tags) ? l.tags : []
           };
         }
       });
@@ -1215,7 +1218,8 @@ export default function MobileDashboard() {
             phone: ph,
             city: c.city || 'India',
             stage: c.stage || 'New Lead',
-            source: c.source || 'whatsapp'
+            source: c.source || 'whatsapp',
+            tags: Array.isArray(c.tags) ? c.tags : []
           };
         }
       });
@@ -5601,10 +5605,19 @@ export default function MobileDashboard() {
             )}
 
             {/* SUB-SCREEN 2: CONTACTS & CRM */}
-            {menuSubScreen === 'contacts_crm' && (
+            {menuSubScreen === 'contacts_crm' && (() => {
+              const allGroupTags = [...new Set(
+                (contacts || []).flatMap((c) => Array.isArray(c.tags) ? c.tags : []).filter((t) => t && !/^post_|^ig_comment|^public_comment/i.test(t))
+              )];
+              const visibleContacts = (contacts || []).filter((c) => {
+                const matchStage = crmFilter === 'All' || resolveContactStage(c) === crmFilter;
+                const matchGroup = crmGroupFilter === 'all' || (Array.isArray(c.tags) && c.tags.includes(crmGroupFilter));
+                return matchStage && matchGroup;
+              });
+              return (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-gray-400">Saved Contacts ({(contacts || []).length})</span>
+                  <span className="text-xs font-bold text-gray-400">Saved Contacts ({visibleContacts.length})</span>
                   <div className="flex items-center gap-1.5">
                     <RouterLink
                       to="/influencer-crm"
@@ -5635,23 +5648,52 @@ export default function MobileDashboard() {
                   ))}
                 </div>
 
+                {allGroupTags.length > 0 && (
+                  <div className="flex gap-1.5 overflow-x-auto pb-1 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setCrmGroupFilter('all')}
+                      className={`px-2.5 py-1 rounded-full shrink-0 border ${crmGroupFilter === 'all' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'bg-gray-900 border-gray-800 text-gray-400'}`}
+                    >
+                      All Groups
+                    </button>
+                    {allGroupTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setCrmGroupFilter(tag)}
+                        className={`px-2.5 py-1 rounded-full shrink-0 border ${crmGroupFilter === tag ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200' : 'bg-gray-900 border-gray-800 text-gray-400'}`}
+                      >
+                        🏷️ {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-2">
-                  {(contacts || []).filter(c => crmFilter === 'All' || resolveContactStage(c) === crmFilter).length === 0 ? (
+                  {visibleContacts.length === 0 ? (
                     <div className="p-8 text-center bg-[#0e0e14] border border-gray-800/80 rounded-2xl text-xs text-gray-400">
-                      No contacts in this stage yet for {(profileData?.businessName || 'DealClose AI')}.
+                      No contacts in this stage/group yet for {(profileData?.businessName || 'DealClose AI')}.
                     </div>
                   ) : (
-                    (contacts || []).filter(c => crmFilter === 'All' || resolveContactStage(c) === crmFilter).map(c => (
-                      <div key={c.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl flex items-center justify-between">
-                        <div>
-                          <div className="font-bold text-xs text-white">{c.name}</div>
-                          <div className="text-[10px] text-gray-400">{c.phone} • {c.city}</div>
-                          <span className="text-[9px] text-purple-300 font-mono bg-purple-950/60 px-1.5 rounded mt-0.5 inline-block">
-                            {c.stage}
-                          </span>
+                    visibleContacts.map(c => (
+                      <div key={c.id} className="bg-[#0e0e14] border border-gray-800 p-3 rounded-2xl flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs text-white truncate">{c.name}</div>
+                          <div className="text-[10px] text-gray-400 truncate">{c.phone} • {c.city}</div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            <span className="text-[9px] text-purple-300 font-mono bg-purple-950/60 px-1.5 rounded inline-block">
+                              {c.stage}
+                            </span>
+                            {(c.tags || []).slice(0, 3).map((t, ti) => (
+                              <span key={ti} className="text-[9px] text-cyan-200 bg-cyan-950/60 border border-cyan-500/30 px-1.5 rounded">
+                                🏷️ {t}
+                              </span>
+                            ))}
+                          </div>
                         </div>
                         
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 shrink-0">
                           <a href={`tel:${c.phone}`} className="p-2 bg-gray-900 border border-gray-800 rounded-xl text-emerald-400 hover:text-white" title="Call">
                             <Phone size={13} />
                           </a>
@@ -5659,8 +5701,28 @@ export default function MobileDashboard() {
                             <MessageSquare size={13} />
                           </a>
                           <button
+                            type="button"
+                            onClick={async () => {
+                              const current = Array.isArray(c.tags) ? c.tags.join(', ') : '';
+                              const val = window.prompt(`Broadcast Group Tags for ${c.name} (comma se alag likhein, jaise: Thekedar, VIP):`, current);
+                              if (val === null) return;
+                              const nextTags = val.split(',').map((s) => s.trim()).filter(Boolean);
+                              try {
+                                await api.put(`/crm/contacts/${c.id}/stage`, { tags: nextTags });
+                                setContacts((prev) => (prev || []).map((item) => item.id === c.id ? { ...item, tags: nextTags } : item));
+                                toast.success('Customer Group saved ✅');
+                              } catch (err) {
+                                toast.error(err.response?.data?.message || 'Group save fail');
+                              }
+                            }}
+                            className="px-2 py-1.5 bg-cyan-950/70 border border-cyan-500/40 text-cyan-200 rounded-xl text-[10px] font-bold"
+                            title="Assign Broadcast Group"
+                          >
+                            🏷️ Group
+                          </button>
+                          <button
                             onClick={() => setSelectedContactForTransfer(c)}
-                            className="px-2.5 py-1.5 bg-purple-950/80 border border-purple-500/40 text-purple-300 hover:text-white rounded-xl text-[10px] font-bold flex items-center gap-1"
+                            className="px-2 py-1.5 bg-purple-950/80 border border-purple-500/40 text-purple-300 hover:text-white rounded-xl text-[10px] font-bold flex items-center gap-1"
                             title="Transfer Lead to Another CRM Card"
                           >
                             <ArrowRightLeft size={12} />
@@ -5672,7 +5734,8 @@ export default function MobileDashboard() {
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* SUB-SCREEN 3: GOOGLE SEO & BLOG PUBLISHER */}
             {menuSubScreen === 'blog_seo' && (
@@ -7521,6 +7584,9 @@ export default function MobileDashboard() {
 
             {/* SUB-SCREEN 9: META WHATSAPP TEMPLATES & INTERACTIVE WHATSAPP PREVIEW */}
             {menuSubScreen === 'meta_templates' && (() => {
+              const mobileGroupTags = [...new Set(
+                (contacts || []).flatMap((c) => Array.isArray(c.tags) ? c.tags : []).filter((t) => t && !/^post_|^ig_comment|^public_comment/i.test(t))
+              )];
               const filteredTemplates = metaTemplates.filter((tpl) => {
                 if (templateStatusFilter === 'ALL') return true;
                 return String(tpl.status || '').toUpperCase() === templateStatusFilter;
@@ -7556,26 +7622,38 @@ export default function MobileDashboard() {
                   </div>
                 </div>
 
-                {/* Status Filter Pills */}
-                <div className="flex items-center gap-1.5 text-[10px] font-bold">
-                  {[
-                    { id: 'ALL', label: `All (${metaTemplates.length})` },
-                    { id: 'APPROVED', label: '✅ Approved' },
-                    { id: 'PENDING', label: '⏳ Pending' }
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setTemplateStatusFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-full border transition-all ${
-                        templateStatusFilter === tab.id
-                          ? 'bg-blue-500/20 border-blue-400 text-blue-200'
-                          : 'bg-[#0e0e14] border-gray-800 text-gray-400 hover:text-white'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                {/* Status Filter Pills + Broadcast Target Group Selector */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                    {[
+                      { id: 'ALL', label: `All (${metaTemplates.length})` },
+                      { id: 'APPROVED', label: '✅ Approved' },
+                      { id: 'PENDING', label: '⏳ Pending' }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTemplateStatusFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded-full border transition-all ${
+                          templateStatusFilter === tab.id
+                            ? 'bg-blue-500/20 border-blue-400 text-blue-200'
+                            : 'bg-[#0e0e14] border-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={broadcastGroupFilter}
+                    onChange={(e) => setBroadcastGroupFilter(e.target.value)}
+                    className="bg-[#0e0e14] border border-cyan-500/40 text-cyan-200 text-[10px] font-bold px-2.5 py-1 rounded-xl outline-none"
+                  >
+                    <option value="all">📢 Group: All Leads</option>
+                    {mobileGroupTags.map((tg) => (
+                      <option key={tg} value={tg}>🏷️ Group: {tg}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="space-y-3">
@@ -7633,13 +7711,15 @@ export default function MobileDashboard() {
                               if (tpl.status && tpl.status !== 'APPROVED') {
                                 return toast.error(`Template "${tpl.name}" abhi ${tpl.status} hai. Meta approval ke baad bhejein.`);
                               }
-                              if (!window.confirm(`Kya aap "${tpl.name}" template sabhi CRM leads ko WhatsApp Broadcast karna chahte hain?`)) return;
+                              const groupLabel = broadcastGroupFilter === 'all' ? 'sabhi CRM leads' : `Group "${broadcastGroupFilter}"`;
+                              if (!window.confirm(`Kya aap "${tpl.name}" template ${groupLabel} ko WhatsApp Broadcast karna chahte hain?`)) return;
                               setIsBroadcastingTemplate(tpl.name);
                               try {
                                 const res = await api.post('/whatsapp/templates/broadcast', {
                                   templateName: tpl.name,
                                   languageCode: tpl.language || 'en_US',
                                   targetFilter: 'all',
+                                  groupTag: broadcastGroupFilter === 'all' ? '' : broadcastGroupFilter,
                                   workspaceId: activeWorkspaceId
                                 });
                                 toast.success(res.data?.message || `Broadcast sent for ${tpl.name}!`);

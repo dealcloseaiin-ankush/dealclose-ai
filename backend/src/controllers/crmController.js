@@ -218,7 +218,7 @@ exports.updateStage = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
     const { id } = req.params;
-    const { newStage, reason, dealValue, notes } = req.body;
+    const { newStage, reason, dealValue, notes, tags } = req.body;
     const targetStage = newStage || req.body.stage || req.body.status;
 
     let record = null;
@@ -277,6 +277,12 @@ exports.updateStage = async (req, res) => {
     }
 
     if (dealValue !== undefined) record.dealValue = dealValue;
+    if (tags !== undefined) {
+      const normalizedTags = (Array.isArray(tags) ? tags : String(tags || '').split(','))
+        .map((t) => String(t || '').trim())
+        .filter(Boolean);
+      record.tags = [...new Set(normalizedTags)].slice(0, 20);
+    }
     if (notes !== undefined && notes.trim() !== '') {
       const humanLog = `[Human: ${req.user?.fullName || 'Staff'}] Added Note: ${notes}`;
       

@@ -52,7 +52,7 @@ export default function Login() {
         await login(data.token, data.user);
         window.history.replaceState({}, document.title, '/login');
         if (data.isNewUser) {
-          navigate('/onboarding?step=2');
+          navigate('/onboarding?step=1');
         } else {
           navigate(getPostLoginDestination(data.redirect));
         }

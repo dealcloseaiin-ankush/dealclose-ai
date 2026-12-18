@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 
 export default function ContactDrawer({ contact, isOpen, onClose }) {
   const [formData, setFormData] = useState(null);
+  const [newTagInput, setNewTagInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -12,15 +13,28 @@ export default function ContactDrawer({ contact, isOpen, onClose }) {
       setFormData({
         crmStage: contact.crmStage || contact.status || 'new',
         dealValue: contact.dealValue || 0,
-        notes: contact.notes || ''
+        notes: contact.notes || '',
+        tags: Array.isArray(contact.tags) ? contact.tags : []
       });
     }
   }, [contact, isOpen]);
 
-  if (!isOpen || !contact) return null;
+  if (!isOpen || !contact || !formData) return null;
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleAddTag = (tagVal) => {
+    const clean = String(tagVal || '').trim();
+    if (!clean) return;
+    if ((formData.tags || []).some((t) => t.toLowerCase() === clean.toLowerCase())) return;
+    setFormData((prev) => ({ ...prev, tags: [...(prev.tags || []), clean] }));
+    setNewTagInput('');
+  };
+
+  const handleRemoveTag = (tagToRemove) => {
+    setFormData((prev) => ({ ...prev, tags: (prev.tags || []).filter((t) => t !== tagToRemove) }));
   };
 
   const handleSave = async () => {
@@ -29,9 +43,10 @@ export default function ContactDrawer({ contact, isOpen, onClose }) {
       await api.put(`/crm/contacts/${contact._id}/stage`, {
         newStage: formData.crmStage,
         dealValue: Number(formData.dealValue),
-        notes: formData.notes
+        notes: formData.notes,
+        tags: formData.tags || []
       });
-      toast.success('Lead updated successfully! Refresh to see changes.');
+      toast.success('Lead & Customer Group tags saved!');
     } catch (error) {
       console.error(error);
       toast.error('Failed to update lead');
@@ -113,14 +128,56 @@ export default function ContactDrawer({ contact, isOpen, onClose }) {
             </div>
           </div>
 
-          {/* Tags */}
+          {/* Broadcast Groups & Tags */}
           <div>
-            <h3 className="text-sm font-bold text-gray-400 mb-3 flex items-center gap-2"><Tag size={16}/> Tags</h3>
-            <div className="flex flex-wrap gap-2">
-              {(contact.tags || ['New Lead', 'Website']).map((tag, i) => (
-                <span key={i} className="bg-gray-800 text-gray-300 text-xs px-3 py-1.5 rounded-full border border-gray-700">{tag}</span>
+            <h3 className="text-sm font-bold text-gray-400 mb-2 flex items-center gap-2">
+              <Tag size={16}/> Customer Broadcast Groups &amp; Tags
+            </h3>
+            <p className="text-[11px] text-gray-500 mb-2.5">Group assign karein (jaise Thekedar, Plumber, VIP) aur Click Save Changes karein.</p>
+            <div className="flex flex-wrap gap-2 mb-3">
+              {(formData.tags || []).map((tag, i) => (
+                <span key={i} className="bg-emerald-950/60 text-emerald-300 text-xs px-3 py-1 rounded-full border border-emerald-500/40 flex items-center gap-1.5 font-semibold">
+                  <span>{tag}</span>
+                  <button type="button" onClick={() => handleRemoveTag(tag)} className="text-emerald-400 hover:text-rose-400 font-bold">×</button>
+                </span>
               ))}
-              <button className="bg-gray-900 text-gray-500 text-xs px-3 py-1.5 rounded-full border border-dashed border-gray-700 hover:text-white transition-colors">+ Add Tag</button>
+              {(!formData.tags || formData.tags.length === 0) && (
+                <span className="text-xs text-gray-500 italic">No group tags yet</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {['VIP', 'Thekedar', 'Plumber', 'Wholesale', 'Retailer'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => handleAddTag(preset)}
+                  className="text-[11px] px-2.5 py-1 rounded-full bg-gray-900 border border-gray-700 hover:border-emerald-500 text-gray-300 hover:text-white transition-colors"
+                >
+                  + {preset}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newTagInput}
+                onChange={(e) => setNewTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddTag(newTagInput);
+                  }
+                }}
+                placeholder="Custom group name (e.g. Painter, Builder)..."
+                className="flex-1 bg-[#0a0a0a] border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddTag(newTagInput)}
+                className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-xs font-bold text-white rounded-lg"
+              >
+                + Add
+              </button>
             </div>
           </div>
 

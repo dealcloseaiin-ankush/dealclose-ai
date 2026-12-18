@@ -10,6 +10,9 @@ export default function WhatsAppTemplates() {
   const [activeWorkspace, setActiveWorkspace] = useState('main');
 
   const [templates, setTemplates] = useState([]);
+  const [broadcastGroups, setBroadcastGroups] = useState([]);
+  const [selectedBroadcastGroup, setSelectedBroadcastGroup] = useState('all');
+  const [broadcastingTpl, setBroadcastingTpl] = useState('');
   const [loading, setLoading] = useState(true);
   const [isBuilding, setIsBuilding] = useState(false);
   
@@ -58,8 +61,12 @@ export default function WhatsAppTemplates() {
       const u = profileRes?.data?.user || profileRes?.data;
       if (u) setWorkspaces([{ _id: 'main', name: u.businessName || 'Main Business' }, ...(u.workspaces || [])]);
 
-      const { data } = await api.get('/whatsapp/templates', { params: { workspaceId: activeWorkspace } });
-      setTemplates(Array.isArray(data) ? data : []);
+      const [tplRes, grpRes] = await Promise.all([
+        api.get('/whatsapp/templates', { params: { workspaceId: activeWorkspace } }),
+        api.get('/whatsapp/templates/groups', { params: { workspaceId: activeWorkspace } }).catch(() => ({ data: { groups: [] } }))
+      ]);
+      setTemplates(Array.isArray(tplRes.data) ? tplRes.data : []);
+      setBroadcastGroups(Array.isArray(grpRes.data?.groups) ? grpRes.data.groups : []);
     } catch (error) {
       console.error("Failed to fetch templates", error);
     } finally {
@@ -477,32 +484,50 @@ export default function WhatsAppTemplates() {
         </div>
       </div>
 
-      {/* 🚀 NEW: Status Filter Buttons */}
-      <div className="flex flex-wrap items-center gap-3 mb-6 border-b border-gray-800 pb-4">
-        {['ALL', 'APPROVED', 'PENDING', 'REJECTED'].map(status => {
-          const count = statusCounts[status] || 0;
-          const isActive = filterStatus === status;
-          let activeClasses = '';
-          if (isActive) {
-            if (status === 'APPROVED') activeClasses = 'bg-green-500/10 text-green-400 border-green-500/30';
-            else if (status === 'PENDING') activeClasses = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30';
-            else if (status === 'REJECTED') activeClasses = 'bg-red-500/10 text-red-400 border-red-500/30';
-            else activeClasses = 'bg-blue-500/10 text-blue-400 border-blue-500/30';
-          }
+      {/* 🚀 NEW: Status Filter Buttons + Custom Customer Broadcast Group Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 border-b border-gray-800 pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {['ALL', 'APPROVED', 'PENDING', 'REJECTED'].map(status => {
+            const count = statusCounts[status] || 0;
+            const isActive = filterStatus === status;
+            let activeClasses = '';
+            if (isActive) {
+              if (status === 'APPROVED') activeClasses = 'bg-green-500/10 text-green-400 border-green-500/30';
+              else if (status === 'PENDING') activeClasses = 'bg-yellow-500/10 text-yellow-400 border-yellow-500/30';
+              else if (status === 'REJECTED') activeClasses = 'bg-red-500/10 text-red-400 border-red-500/30';
+              else activeClasses = 'bg-blue-500/10 text-blue-400 border-blue-500/30';
+            }
 
-          return (
-            <button 
-              key={status} 
-              onClick={() => {
-                setFilterStatus(status);
-                navigate(`?status=${status.toLowerCase()}`); // Update URL on click
-              }} 
-              className={`px-4 py-2 rounded-lg font-bold text-sm transition-all flex items-center gap-2 border ${isActive ? activeClasses : 'bg-[#111] border-gray-800 text-gray-400 hover:bg-gray-900 hover:border-gray-700'}`}>
-              <span>{status.charAt(0) + status.slice(1).toLowerCase()}</span>
-              <span className={`px-2 py-0.5 rounded-full text-xs font-black ${isActive ? 'bg-black/20' : 'bg-gray-800'}`}>{count}</span>
-            </button>
-          );
-        })}
+            return (
+              <button 
+                key={status} 
+                onClick={() => {
+                  setFilterStatus(status);
+                  navigate(`?status=${status.toLowerCase()}`); // Update URL on click
+                }} 
+                className={`px-4 py-2 rounded-lg font-bold text-sm transition-all flex items-center gap-2 border ${isActive ? activeClasses : 'bg-[#111] border-gray-800 text-gray-400 hover:bg-gray-900 hover:border-gray-700'}`}>
+                <span>{status.charAt(0) + status.slice(1).toLowerCase()}</span>
+                <span className={`px-2 py-0.5 rounded-full text-xs font-black ${isActive ? 'bg-black/20' : 'bg-gray-800'}`}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 bg-[#111] border border-gray-800 px-3 py-2 rounded-xl">
+          <span className="text-xs font-bold text-emerald-400">📢 Target Group:</span>
+          <select
+            value={selectedBroadcastGroup}
+            onChange={(e) => setSelectedBroadcastGroup(e.target.value)}
+            className="bg-transparent text-xs font-bold text-white outline-none cursor-pointer"
+          >
+            <option value="all" className="bg-[#111]">All CRM Leads &amp; Contacts</option>
+            {broadcastGroups.map((g) => (
+              <option key={g.name} value={g.name} className="bg-[#111]">
+                🏷️ Group: {g.name} ({g.count})
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Table Section */}
@@ -531,7 +556,34 @@ export default function WhatsAppTemplates() {
                       {tpl.status}
                     </span>
                   </td>
-                <td className="p-4 text-right">
+                <td className="p-4 text-right flex items-center justify-end gap-2">
+                  {tpl.status === 'APPROVED' && (
+                    <button
+                      disabled={!!broadcastingTpl}
+                      onClick={async () => {
+                        const targetLabel = selectedBroadcastGroup === 'all' ? 'ALL CRM Contacts' : `Group "${selectedBroadcastGroup}"`;
+                        if (!window.confirm(`Send Meta Template "${tpl.name}" to ${targetLabel}?`)) return;
+                        setBroadcastingTpl(tpl.name);
+                        try {
+                          const res = await api.post('/whatsapp/templates/broadcast', {
+                            templateName: tpl.name,
+                            languageCode: tpl.language || 'en_US',
+                            targetFilter: 'all',
+                            groupTag: selectedBroadcastGroup === 'all' ? '' : selectedBroadcastGroup,
+                            workspaceId: activeWorkspace
+                          });
+                          alert(res.data?.message || 'Broadcast completed!');
+                        } catch (err) {
+                          alert(err.response?.data?.message || 'Broadcast failed.');
+                        } finally {
+                          setBroadcastingTpl('');
+                        }
+                      }}
+                      className="text-emerald-300 hover:text-white text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 px-3 py-1 rounded transition-colors disabled:opacity-50"
+                    >
+                      {broadcastingTpl === tpl.name ? 'Sending...' : '📢 Broadcast'}
+                    </button>
+                  )}
                   <button onClick={() => handleDelete(tpl.name)} className="text-red-400 hover:text-red-300 text-sm font-bold bg-red-500/10 px-3 py-1 rounded transition-colors">
                     Delete
                   </button>
