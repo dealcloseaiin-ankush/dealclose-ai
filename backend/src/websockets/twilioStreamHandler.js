@@ -8,11 +8,11 @@ const WebSocket = require('ws'); // 🚀 NEW: Bulletproof Raw Connection
 // 🚀 GLOBAL CACHE: Twilio calls (mulaw) ke liye alag cache
 let cachedTwilioFallbackAudio = null;
 
-// 🌊 DEALCLOSE AI COST-EFFECTIVE CALLING MODELS CONFIGURATION
+// 🌊 DEALCLOSE AI COST-EFFECTIVE CALLING MODELS CONFIGURATION (OpenAI Priority 1)
 const MODELS = {
-  GEMINI_PRIMARY: 'gemini-1.5-flash',       // Priority 1: Primary Calling Model
-  GEMINI_FALLBACK: 'gemini-2.0-flash',      // Priority 2: Secondary Calling Model
-  OPENAI_MINI: 'gpt-4o-mini',               // Priority 3: OpenAI Calling & Function Calling Fallback
+  OPENAI_MINI: 'gpt-4o-mini',               // Priority 1: Primary Billed OpenAI Calling Model (with Function Calling)
+  GEMINI_PRIMARY: 'gemini-2.5-flash',       // Priority 2: Gemini Fallback
+  GEMINI_FALLBACK: 'gemini-2.0-flash',      // Priority 3: Secondary Gemini Fallback
 };
 
 module.exports = function (ws) {
@@ -63,23 +63,56 @@ module.exports = function (ws) {
 
       const systemPromptText = "You are a friendly DealClose AI sales agent. Keep answers extremely short. Speak in conversational Hinglish. CRITICAL RULE: Use simple words so an American AI voice can pronounce them. DO NOT use Devanagari script.";
 
-      // 🚀 MULTI-MODEL DYNAMIC CHAIN FOR TWILIO INTERACTION
-      if (genAI) {
+      // 🚀 Priority 1: OpenAI gpt-4o-mini (Supports Function Calling / Sales Tools)
+      if (openai) {
+        try {
+          console.log(`🧠 [AI] Trying primary OpenAI model: ${MODELS.OPENAI_MINI}...`);
+          const chatCompletion = await openai.chat.completions.create({
+            model: MODELS.OPENAI_MINI,
+            messages: [{ role: "system", content: systemPromptText }, ...conversationHistory],
+            tools: [
+              { type: "function", function: { name: "create_sales_order", description: "Punch an order.", parameters: { type: "object", properties: { itemName: { type: "string" }, quantity: { type: "number" }, deliveryCity: { type: "string" } }, required: ["itemName", "quantity"] } } },
+              { type: "function", function: { name: "add_call_notes", description: "Save notes.", parameters: { type: "object", properties: { noteSummary: { type: "string" } }, required: ["noteSummary"] } } }
+            ]
+          });
+
+          const responseMessage = chatCompletion.choices[0].message;
+          if (responseMessage.tool_calls) {
+            for (const toolCall of responseMessage.tool_calls) {
+              const args = JSON.parse(toolCall.function.arguments);
+              if (toolCall.function.name === "create_sales_order") {
+                console.log(`🛍️ [AI SALES TOOL] Taking Order: ${args.quantity}x ${args.itemName}`);
+                aiText = `Done! Maine aapka ${args.quantity} ${args.itemName} ka order punch kar diya hai. Kuch aur help karu?`;
+              } else if (toolCall.function.name === "add_call_notes") {
+                console.log(`📝 [AI CRM TOOL] Saving Note: ${args.noteSummary}`);
+                aiText = "Maine aapki requirement note kar li hai. Hamari team aapse jaldi connect karegi.";
+              }
+            }
+          } else {
+            aiText = responseMessage.content;
+          }
+          if (aiText && String(aiText).trim()) aiSuccess = true;
+        } catch (openaiErr) {
+          console.warn(`⚠️ [AI Voice] OpenAI ${MODELS.OPENAI_MINI} failed: ${openaiErr.message}. Trying Gemini fallback...`);
+        }
+      }
+
+      // Level 2: Fallback to Gemini if OpenAI is unavailable or failed
+      if (!aiSuccess && genAI) {
         const geminiOrder = [
-          MODELS.GEMINI_3_5_LITE,
-          MODELS.GEMINI_3_1_LITE,
-          MODELS.GEMINI_2_5_LITE,
+          MODELS.GEMINI_PRIMARY,
+          MODELS.GEMINI_FALLBACK,
         ];
 
         for (const modelName of geminiOrder) {
           if (aiSuccess) break;
           try {
-            console.log(`🧠 [AI] Trying model: ${modelName}...`);
+            console.log(`🧠 [AI] Trying Gemini fallback model: ${modelName}...`);
             const model = genAI.getGenerativeModel({ model: modelName });
             let promptStr = systemPromptText + "\n\nConversation History:\n";
             conversationHistory.forEach(msg => { promptStr += `${msg.role === 'user' ? 'Customer' : 'AI'}: ${msg.content}\n`; });
             promptStr += "AI:";
-            
+
             const result = await model.generateContent(promptStr);
             aiText = result.response.text();
             aiSuccess = true;
@@ -87,36 +120,6 @@ module.exports = function (ws) {
             console.warn(`⚠️ [AI Voice] ${modelName} busy/failed: ${geminiErr.message}. Trying next fallback...`);
           }
         }
-      }
-
-      // Level 3: Fallback to OpenAI gpt-4o-mini (Supports Function Calling / Sales Tools)
-      if (!aiSuccess && openai) {
-        console.log(`🧠 [AI] Using OpenAI model: ${MODELS.OPENAI_MINI}...`);
-        const chatCompletion = await openai.chat.completions.create({
-          model: MODELS.OPENAI_MINI,
-          messages: [{ role: "system", content: systemPromptText }, ...conversationHistory],
-          tools: [
-            { type: "function", function: { name: "create_sales_order", description: "Punch an order.", parameters: { type: "object", properties: { itemName: { type: "string" }, quantity: { type: "number" }, deliveryCity: { type: "string" } }, required: ["itemName", "quantity"] } } },
-            { type: "function", function: { name: "add_call_notes", description: "Save notes.", parameters: { type: "object", properties: { noteSummary: { type: "string" } }, required: ["noteSummary"] } } }
-          ]
-        });
-        
-        const responseMessage = chatCompletion.choices[0].message;
-        if (responseMessage.tool_calls) {
-          for (const toolCall of responseMessage.tool_calls) {
-            const args = JSON.parse(toolCall.function.arguments);
-            if (toolCall.function.name === "create_sales_order") {
-              console.log(`🛍️ [AI SALES TOOL] Taking Order: ${args.quantity}x ${args.itemName}`);
-              aiText = `Done! Maine aapka ${args.quantity} ${args.itemName} ka order punch kar diya hai. Kuch aur help karu?`;
-            } else if (toolCall.function.name === "add_call_notes") {
-              console.log(`📝 [AI CRM TOOL] Saving Note: ${args.noteSummary}`);
-              aiText = "Maine aapki requirement note kar li hai. Hamari team aapse jaldi connect karegi.";
-            }
-          }
-        } else {
-          aiText = responseMessage.content;
-        }
-        aiSuccess = true;
       }
 
       if (!aiSuccess) {
