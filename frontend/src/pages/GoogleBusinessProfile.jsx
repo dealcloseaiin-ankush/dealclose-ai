@@ -1360,7 +1360,13 @@ export default function GoogleBusinessProfile() {
                         <button
                           key={t.key}
                           type="button"
-                          onClick={() => setActiveTab(t.tab || 'audit')}
+                          onClick={() => {
+                            const targetTab = t.tab || 'audit';
+                            setActiveTab(targetTab);
+                            if (targetTab === 'audit' && !auditData) handleRunAiAudit();
+                            if (targetTab === 'posts') handleLoadLocalPosts();
+                            if (targetTab === 'reviews' && gbpStatus.connected) handleLoadReviews();
+                          }}
                           className="w-full text-left bg-black/50 hover:bg-black/80 border border-purple-500/20 rounded-lg p-2 text-[11px] flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
@@ -2449,10 +2455,15 @@ export default function GoogleBusinessProfile() {
                     <p className="text-[11px] text-gray-800 whitespace-pre-line leading-relaxed">
                       {postDraft.summary || 'Aapka likha hua ya AI-generated Google post text yahan customer ko dikhega...'}
                     </p>
-                    <div className="pt-1">
-                      <span className="inline-block px-3 py-1 rounded-full bg-blue-600 text-white text-[10px] font-bold">
-                        {postDraft.ctaType === 'ORDER' ? 'Order Online' : postDraft.ctaType === 'CALL' ? 'Call Now' : postDraft.ctaType === 'SHOP' ? 'Shop' : 'Learn More'}
-                      </span>
+                    <div className="pt-1 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => openExternalLink(postDraft.ctaUrl || digitalCardUrl)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+                      >
+                        {postDraft.ctaType === 'ORDER' ? 'Order Online' : postDraft.ctaType === 'CALL' ? 'Call Now' : postDraft.ctaType === 'SHOP' ? 'Shop' : 'Learn More'} ↗
+                      </button>
+                      <span className="text-[9px] text-gray-400">Preview Card</span>
                     </div>
                   </div>
                 </div>
@@ -2639,16 +2650,33 @@ export default function GoogleBusinessProfile() {
 
                   {/* Top Local Competitors */}
                   <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
-                    <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
+                      <span className="text-[10px] text-gray-400">Kisi bhi shop par click karke poora address &amp; details dekhein</span>
+                    </div>
                     {phase2Data.competitors?.length > 0 ? (
                       <div className="space-y-2">
                         {phase2Data.competitors.map((comp) => (
-                          <div key={comp.placeId || comp.name} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="min-w-0">
-                              <div className="font-bold text-white truncate">#{comp.rank} {comp.name}</div>
-                              <div className="text-[10px] text-gray-400 truncate">{comp.address}</div>
+                          <div
+                            key={comp.placeId || comp.name}
+                            onClick={() => setExpandModal({
+                              title: `#${comp.rank} ${comp.name}`,
+                              subtitle: `Google Rating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)`,
+                              value: `Shop Name: ${comp.name}\nAddress / City: ${comp.address || 'Not listed by Google'}\nPhone: ${comp.phoneNumber || 'N/A'}\nRating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)\nComparison vs Your Shop: ${comp.reviewsDiff > 0 ? `Inke paas aapse ${comp.reviewsDiff} zyada reviews hain` : `Aap inse ${Math.abs(comp.reviewsDiff)} reviews aage hain`}${comp.mapsUrl ? `\n\nGoogle Maps Link:\n${comp.mapsUrl}` : ''}`,
+                              editable: false
+                            })}
+                            className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-amber-500/40 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-bold text-white flex items-center gap-1.5">
+                                <span className="truncate">#{comp.rank} {comp.name}</span>
+                                <Maximize2 size={10} className="text-gray-500 shrink-0" />
+                              </div>
+                              <div className="text-[10px] text-gray-400 break-words mt-0.5">
+                                📍 {comp.address || 'City/Address Google Maps link me dekhein'}
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-[11px]">
                               <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-bold">
                                 {comp.rating || '-'}★ ({comp.reviewCount} reviews)
                               </span>
@@ -2657,6 +2685,15 @@ export default function GoogleBusinessProfile() {
                               }`}>
                                 {comp.reviewsDiff > 0 ? `-${comp.reviewsDiff} behind` : `+${Math.abs(comp.reviewsDiff)} ahead`}
                               </span>
+                              {comp.mapsUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openExternalLink(comp.mapsUrl); }}
+                                  className="px-2 py-0.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 font-bold text-[10px] flex items-center gap-1"
+                                >
+                                  Maps <ExternalLink size={10} />
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -2666,23 +2703,105 @@ export default function GoogleBusinessProfile() {
                     )}
                   </div>
 
-                  {/* Map Top-3 Rank Estimator */}
-                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                  {/* Map Top-3 Rank Estimator + Saved Keywords Checker */}
+                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-3">
                     <div>
                       <div className="text-xs font-black text-blue-300">📍 City/Area Map Top-3 Rank Estimator (Keyword Visibility)</div>
-                      <p className="text-[10px] text-gray-400">Batata hai ki jab customer aapke shehar me yeh keywords search karta hai toh aap Top-3 Google Map Pack me aa rahe hain ya aur reviews/keywords chahiye.</p>
+                      <p className="text-[10px] text-gray-400 mt-0.5">
+                        Yeh % batata hai ki jab customer aapke shehar me yeh keyword search karta hai toh aapki Profile Strength (Rating + Reviews + Description me Keyword Match) kitne % strong hai — 75%+ hone par Top-3 Map Pack me aane ke chances sabse zyada hote hain!
+                      </p>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                      {(phase2Data.keywordRankEstimates || []).map((item) => (
-                        <div key={item.keyword} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-3 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-white truncate">"{item.keyword}"</span>
-                            <span className="text-[10px] font-black text-amber-300 shrink-0">{item.estimatedScore}%</span>
+
+                    {/* Currently Saved SEO Keywords in Your Profile */}
+                    {(() => {
+                      const isMainWs = !activeWorkspaceId || activeWorkspaceId === 'main';
+                      const wsObj = !isMainWs ? (dbUser?.workspaces || []).find((w) => String(w._id) === String(activeWorkspaceId)) : null;
+                      const savedKws = (wsObj?.digitalCardConfig?.seoKeywords || dbUser?.digitalCardConfig?.seoKeywords || []).filter(Boolean);
+                      return (
+                        <div className="bg-[#0b0b12] border border-purple-500/30 rounded-xl p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-black text-purple-300">
+                              ✅ Aapke Profile Me Abhi Saved SEO Keywords ({savedKws.length})
+                            </span>
+                            <span className="text-gray-400">Add karte hi yahan turant dikhenge</span>
                           </div>
-                          <div className="text-[10px] font-bold text-emerald-300">{item.tier}</div>
-                          <div className="text-[10px] text-gray-400">{item.actionTip}</div>
+                          {savedKws.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {savedKws.map((sk, idx) => (
+                                <span key={idx} className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/40 text-purple-200 text-[10px] font-semibold">
+                                  ✓ {sk}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-[10px] text-gray-500">
+                              Abhi koi keyword explicitly saved nahi hai — neeche kisi bhi keyword par "+ Profile Me Add Karein" dabayein ya AI Audit save karein.
+                            </div>
+                          )}
                         </div>
-                      ))}
+                      );
+                    })()}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {(phase2Data.keywordRankEstimates || []).map((item) => {
+                        const isMainWs = !activeWorkspaceId || activeWorkspaceId === 'main';
+                        const wsObj = !isMainWs ? (dbUser?.workspaces || []).find((w) => String(w._id) === String(activeWorkspaceId)) : null;
+                        const savedKws = (wsObj?.digitalCardConfig?.seoKeywords || dbUser?.digitalCardConfig?.seoKeywords || []).filter(Boolean);
+                        const alreadyAdded = savedKws.some((k) => k.toLowerCase() === item.keyword.toLowerCase());
+                        return (
+                          <div
+                            key={item.keyword}
+                            onClick={() => setExpandModal({
+                              title: `Keyword: "${item.keyword}"`,
+                              subtitle: `Visibility Score: ${item.estimatedScore}% · Profile Text Match: ${item.relevancePct ?? 0}%`,
+                              value: `Status: ${item.tier}\n\nIska Matlab:\n- Aapki profile rating (${phase2Data.selfBenchmark?.rating || 0}★), reviews (${phase2Data.selfBenchmark?.reviewCount || 0}), aur description/category match ko milakar yeh ${item.estimatedScore}% visibility score bana hai.\n\nNext Action:\n${item.actionTip}`,
+                              editable: false
+                            })}
+                            className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-blue-500/40 rounded-xl p-3 space-y-1.5 cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-white truncate">"{item.keyword}"</span>
+                              <span className="text-[10px] font-black text-amber-300 shrink-0">{item.estimatedScore}%</span>
+                            </div>
+                            <div className="text-[10px] font-bold text-emerald-300">{item.tier}</div>
+                            <div className="text-[10px] text-gray-400">{item.actionTip}</div>
+                            <div className="pt-1 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                disabled={alreadyAdded || applyingAuditFix}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  const nextKws = Array.from(new Set([...savedKws, item.keyword]));
+                                  setApplyingAuditFix(true);
+                                  try {
+                                    await api.post('/gbp/apply-profile-fix', {
+                                      workspaceId: activeWorkspaceId || 'main',
+                                      seoKeywords: nextKws,
+                                      pushToGoogle: false
+                                    });
+                                    toast.success(`"${item.keyword}" aapke profile SEO keywords me add ho gaya! ✅`);
+                                    await Promise.all([loadUserProfile(), loadPhase2Insights(activeWorkspaceId || 'main')]);
+                                  } catch (err) {
+                                    toast.error(err.response?.data?.message || 'Keyword add fail hua.');
+                                  } finally {
+                                    setApplyingAuditFix(false);
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                                  alreadyAdded
+                                    ? 'bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 cursor-default'
+                                    : 'bg-blue-600 hover:bg-blue-500 text-white'
+                                }`}
+                              >
+                                {alreadyAdded ? '✅ Profile Me Added Hai' : '+ Profile Me Add Karein'}
+                              </button>
+                              <span className="text-[9px] text-gray-500 flex items-center gap-0.5">
+                                <Maximize2 size={9} /> Details
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
