@@ -500,17 +500,21 @@ exports.getGbpPosts = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
     const workspaceId = req.query.workspaceId || 'main';
-    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const wsDoc = !isMain ? (user?.workspaces || []).find((w) => String(w._id) === String(clean)) : null;
+    const card = wsDoc?.digitalCardConfig || user?.digitalCardConfig || {};
+    const savedPosts = Array.isArray(card.savedGbpPosts) ? card.savedGbpPosts : [];
 
     if (!accessToken || !cfg?.accountName || !cfg?.locationName) {
-      return res.json({ success: true, localPosts: [], connected: Boolean(accessToken), hasLocation: false });
+      return res.json({ success: true, localPosts: [], savedPosts, connected: Boolean(accessToken), hasLocation: false });
     }
 
     const localPosts = await googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName);
-    res.json({ success: true, localPosts, connected: true, hasLocation: true });
+    res.json({ success: true, localPosts, savedPosts, connected: true, hasLocation: true });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);
-    res.json({ success: true, localPosts: [], connected: true, hasLocation: true, apiWarning: info });
+    res.json({ success: true, localPosts: [], savedPosts: [], connected: true, hasLocation: true, apiWarning: info });
   }
 };
 
@@ -541,18 +545,17 @@ exports.generateAiGbpPostDraft = async (req, res) => {
 exports.publishGbpPost = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { workspaceId = 'main', summary, topicType = 'STANDARD', mediaUrl = '', ctaType = 'LEARN_MORE', ctaUrl = '' } = req.body;
+    const {
+      workspaceId = 'main',
+      topic = '',
+      summary,
+      topicType = 'STANDARD',
+      mediaUrl = '',
+      ctaType = 'LEARN_MORE',
+      ctaUrl = ''
+    } = req.body;
     if (!summary?.trim()) {
       return res.status(400).json({ success: false, message: 'Post text (summary) is required.' });
-    }
-
-    const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
-    if (!accessToken || !cfg?.accountName || !cfg?.locationName) {
-      return res.status(400).json({
-        success: false,
-        needsGbpApproval: true,
-        message: 'Google Business Profile location connect nahi hai. Pehle Google Account Connect & Location Select karein.'
-      });
     }
 
     const safety = googleBusinessService.sanitizeAndValidateGbpPost(summary);
@@ -565,19 +568,68 @@ exports.publishGbpPost = async (req, res) => {
       });
     }
 
-    const post = await googleBusinessService.createLocalPost(
-      accessToken,
-      cfg.accountName,
-      cfg.locationName,
-      { summary: safety.cleanedSummary, topicType, mediaUrl, ctaType, ctaUrl }
-    );
+    const { user, cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const wsDoc = !isMain ? (user?.workspaces || []).find((w) => String(w._id) === String(clean)) : null;
+    const existingCard = wsDoc?.digitalCardConfig || user?.digitalCardConfig || {};
+    const existingSaved = Array.isArray(existingCard.savedGbpPosts) ? existingCard.savedGbpPosts : [];
+
+    let livePost = null;
+    let googlePushWarning = null;
+    let livePublished = false;
+
+    if (accessToken && cfg?.accountName && cfg?.locationName) {
+      try {
+        livePost = await googleBusinessService.createLocalPost(
+          accessToken,
+          cfg.accountName,
+          cfg.locationName,
+          { summary: safety.cleanedSummary, topicType, mediaUrl, ctaType, ctaUrl }
+        );
+        livePublished = true;
+      } catch (err) {
+        googlePushWarning = googleBusinessService.classifyGbpApiError(err);
+      }
+    } else {
+      googlePushWarning = {
+        needsGbpApproval: true,
+        message: 'Google GBP API Quota (Case 0-5320000042515) approval pending hone ke kaaran abhi live location sync nahi hui hai.'
+      };
+    }
+
+    const savedEntry = {
+      id: `gbp_post_${Date.now()}`,
+      topic: String(topic || '').trim() || 'Store Update',
+      topicType,
+      summary: safety.cleanedSummary,
+      mediaUrl: String(mediaUrl || '').trim(),
+      ctaType,
+      ctaUrl: String(ctaUrl || '').trim(),
+      status: livePublished ? 'published' : 'queued',
+      googlePostName: livePost?.name || '',
+      createdAt: new Date()
+    };
+
+    const nextSaved = [savedEntry, ...existingSaved].slice(0, 25);
+    if (isMain) {
+      await User.updateOne({ _id: userId }, { $set: { 'digitalCardConfig.savedGbpPosts': nextSaved } });
+    } else {
+      await User.updateOne({ _id: userId, 'workspaces._id': clean }, { $set: { 'workspaces.$.digitalCardConfig.savedGbpPosts': nextSaved } });
+    }
+
     res.json({
       success: true,
-      post,
+      livePublished,
+      queued: !livePublished,
+      post: livePost || savedEntry,
+      savedPost: savedEntry,
+      googlePushWarning,
       sanitizedWarnings: safety.warnings,
-      message: safety.warnings.length > 0
-        ? 'Google Business Profile par post policy-safe clean karke live publish ho gaya! 🛡️🎉'
-        : 'Google Business Profile par post live publish ho gaya! 🎉'
+      message: livePublished
+        ? (safety.warnings.length > 0
+            ? 'Google Business Profile par post policy-safe clean karke live publish ho gaya! 🛡️🎉'
+            : 'Google Business Profile par post live publish ho gaya! 🎉')
+        : 'Post Anti-Ban check pass karke DealClose Queue me save ho gaya! ✅ (Google GBP Quota approve hote hi 1-click me live Google par publish ho jayega)'
     });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);

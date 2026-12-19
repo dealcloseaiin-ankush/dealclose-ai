@@ -92,6 +92,8 @@ export default function GoogleBusinessProfile() {
   // GBP Posts & Cross-Post from IG
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [liveLocalPosts, setLiveLocalPosts] = useState([]);
+  const [savedGbpPosts, setSavedGbpPosts] = useState([]);
+  const [generatingPoster, setGeneratingPoster] = useState(false);
   const [postDraft, setPostDraft] = useState({
     topicType: 'STANDARD',
     topic: '',
@@ -464,10 +466,101 @@ export default function GoogleBusinessProfile() {
     try {
       const res = await api.get('/gbp/posts', { params: { workspaceId: activeWorkspaceId || 'main' } });
       setLiveLocalPosts(res.data?.localPosts || []);
+      setSavedGbpPosts(res.data?.savedPosts || []);
       if (res.data?.apiWarning) setGbpWarning(res.data.apiWarning);
     } catch (_) {}
     finally {
       setLoadingPosts(false);
+    }
+  };
+
+  const handleGeneratePosterBackground = async (theme) => {
+    setGeneratingPoster(true);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1080;
+      canvas.height = 1080;
+      const ctx2d = canvas.getContext('2d');
+
+      const grad = ctx2d.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, theme.bg1);
+      grad.addColorStop(1, theme.bg2);
+      ctx2d.fillStyle = grad;
+      ctx2d.fillRect(0, 0, 1080, 1080);
+
+      // Decorative border & subtle circles
+      ctx2d.strokeStyle = theme.accent;
+      ctx2d.lineWidth = 12;
+      ctx2d.strokeRect(42, 42, 996, 996);
+
+      ctx2d.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx2d.beginPath();
+      ctx2d.arc(920, 160, 190, 0, Math.PI * 2);
+      ctx2d.fill();
+
+      // Badge
+      ctx2d.fillStyle = theme.accent;
+      ctx2d.fillRect(96, 110, 320, 56);
+      ctx2d.fillStyle = '#09090b';
+      ctx2d.font = 'bold 26px sans-serif';
+      ctx2d.fillText(theme.badge.toUpperCase(), 120, 148);
+
+      // Business Name
+      ctx2d.fillStyle = theme.text;
+      ctx2d.font = 'bold 58px sans-serif';
+      const bizLine = String(form.businessName || 'Our Store').slice(0, 30);
+      ctx2d.fillText(bizLine, 96, 280);
+
+      // Main Offer / Topic Headline wrapped nicely
+      const headline = String(postDraft.topic || postDraft.summary || 'Special Offer & Fresh Stock Available!').trim();
+      const words = headline.split(/\s+/);
+      const lines = [];
+      let cur = '';
+      for (const w of words) {
+        if ((cur + ' ' + w).trim().length > 26) {
+          if (cur) lines.push(cur);
+          cur = w;
+          if (lines.length >= 4) break;
+        } else {
+          cur = (cur + ' ' + w).trim();
+        }
+      }
+      if (cur && lines.length < 4) lines.push(cur);
+
+      ctx2d.fillStyle = theme.accent;
+      ctx2d.font = 'bold 52px sans-serif';
+      lines.forEach((ln, idx) => {
+        ctx2d.fillText(ln, 96, 430 + idx * 72);
+      });
+
+      // Footer Address + Phone
+      ctx2d.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx2d.fillRect(96, 830, 888, 140);
+      ctx2d.fillStyle = '#ffffff';
+      ctx2d.font = 'bold 28px sans-serif';
+      ctx2d.fillText(`📍 ${String(form.address || 'Visit Our Store').slice(0, 48)}`, 124, 886);
+      ctx2d.fillStyle = theme.accent;
+      ctx2d.fillText(`📞 ${form.activeWhatsappPhone || 'Call / WhatsApp for Quote'}`, 124, 938);
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Canvas export failed');
+
+      const fd = new FormData();
+      fd.append('image', blob, `gbp-poster-${Date.now()}.png`);
+      fd.append('workspaceId', activeWorkspaceId || 'main');
+      fd.append('photoType', 'post_asset');
+
+      const res = await api.post('/gbp/upload-photo', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      if (res.data?.url) {
+        setPostDraft((prev) => ({ ...prev, mediaUrl: res.data.url }));
+        toast.success(`${theme.label} poster background ban gaya aur attach ho gaya! 🎨`);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Poster background generate fail hua.');
+    } finally {
+      setGeneratingPoster(false);
     }
   };
 
@@ -504,21 +597,25 @@ export default function GoogleBusinessProfile() {
         ...postDraft,
         ctaUrl: postDraft.ctaUrl || digitalCardUrl
       });
-      toast.success(res.data?.message || 'Google Business Profile par post live ho gaya! 🎉');
-      if (Array.isArray(res.data?.sanitizedWarnings) && res.data.sanitizedWarnings.length > 0) {
-        toast(`🛡️ Anti-Ban Clean: ${res.data.sanitizedWarnings[0]}`, { icon: '🛡️' });
+      if (res.data?.livePublished) {
+        toast.success(res.data?.message || 'Google Business Profile par post live ho gaya! 🎉', { duration: 7000 });
+      } else {
+        toast(res.data?.message || 'Post DealClose Queue me save ho gaya ✅', { icon: '📌', duration: 8000 });
       }
-      setPostDraft((prev) => ({ ...prev, topic: '', summary: '' }));
+      if (res.data?.googlePushWarning) setGbpWarning(res.data.googlePushWarning);
+      if (Array.isArray(res.data?.sanitizedWarnings) && res.data.sanitizedWarnings.length > 0) {
+        toast(`🛡️ Anti-Ban Clean: ${res.data.sanitizedWarnings[0]}`, { icon: '🛡️', duration: 6000 });
+      }
       await handleLoadLocalPosts();
     } catch (err) {
       const data = err.response?.data;
-      if (data?.needsGbpApproval) {
-        setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
+      if (data?.needsGbpApproval || data?.needsGbpReconnect) {
+        setGbpWarning({ needsGbpApproval: Boolean(data.needsGbpApproval), helpText: data.helpText || data.message, message: data.message });
       }
       if (data?.blockedBySafetyGuard) {
-        toast.error(data.message || 'GBP Anti-Ban Guard ne unsafe post block kiya!', { duration: 6000 });
+        toast.error(data.message || 'GBP Anti-Ban Guard ne unsafe post block kiya!', { duration: 8000 });
       } else {
-        toast.error(data?.message || 'Google Post publish fail hua.');
+        toast.error(data?.message || 'Google Post publish fail hua.', { duration: 7000 });
       }
     } finally {
       setPublishingPost(false);
@@ -905,7 +1002,9 @@ export default function GoogleBusinessProfile() {
               </div>
               <p className="text-[11px] text-gray-400 mt-0.5 break-words">
                 {gbpStatus.connected
-                  ? `Connected: ${gbpStatus.connectedEmail || 'Google Account'}${gbpStatus.locationTitle ? ` • Location: ${gbpStatus.locationTitle}` : ' (Select location)'}`
+                  ? (gbpStatus.locationTitle
+                      ? `Connected: ${gbpStatus.connectedEmail || 'Google Account'} • ✅ Live Store: ${gbpStatus.locationTitle}`
+                      : `Connected: ${gbpStatus.connectedEmail || 'Google Account'} • ⏳ Store Location pending (Google API Quota Case 0-5320000042515 approval ke baad "Sync Locations" me dikhegi)`)
                   : 'Apna Google account link karein taaki AI seedhe Google Reviews par reply aur GBP Posts publish kar sake.'}
               </p>
               {!gbpStatus.connected && (
@@ -1059,7 +1158,7 @@ export default function GoogleBusinessProfile() {
                 setActiveTab(tab.id);
                 if (tab.id === 'audit' && !auditData) handleRunAiAudit();
                 if (tab.id === 'reviews' && gbpStatus.connected) handleLoadReviews();
-                if (tab.id === 'posts' && gbpStatus.connected) handleLoadLocalPosts();
+                if (tab.id === 'posts') handleLoadLocalPosts();
                 if (tab.id === 'rank_phase2' && !phase2Data) loadPhase2Insights(activeWorkspaceId || 'main');
               }}
               className={`px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition-all ${
@@ -1420,9 +1519,24 @@ export default function GoogleBusinessProfile() {
 
             <div className="space-y-2.5 text-xs">
               <div>
-                <label className="text-[11px] font-bold text-gray-400 block mb-1">
-                  Google 5-Star Write Review Link:
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-400">
+                    Google 5-Star Write Review Link:
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setExpandModal({
+                      title: 'Google 5-Star Write Review Link',
+                      subtitle: 'Direct Google review URL dekhein ya edit karein',
+                      value: form.googleReviewUrl || '',
+                      editable: true,
+                      onApply: (val) => setForm((prev) => ({ ...prev, googleReviewUrl: val }))
+                    })}
+                    className="text-[10px] text-amber-300 font-bold flex items-center gap-1"
+                  >
+                    <Maximize2 size={10} /> Bada View / Edit
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={form.googleReviewUrl}
@@ -1433,9 +1547,24 @@ export default function GoogleBusinessProfile() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-gray-400 block mb-1">
-                  Google Maps Location / Directions URL:
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-400">
+                    Google Maps Location / Directions URL:
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setExpandModal({
+                      title: 'Google Maps Location / Directions URL',
+                      subtitle: 'Poora Maps URL dekhein ya edit karein',
+                      value: form.mapsUrl || '',
+                      editable: true,
+                      onApply: (val) => setForm((prev) => ({ ...prev, mapsUrl: val }))
+                    })}
+                    className="text-[10px] text-blue-300 font-bold flex items-center gap-1"
+                  >
+                    <Maximize2 size={10} /> Bada View / Edit
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={form.mapsUrl}
@@ -1447,9 +1576,22 @@ export default function GoogleBusinessProfile() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-[11px] font-bold text-gray-400 block mb-1">
-                    Google Place ID:
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-bold text-gray-400">Google Place ID:</label>
+                    <button
+                      type="button"
+                      onClick={() => setExpandModal({
+                        title: 'Google Place ID',
+                        subtitle: 'Verified Google Place ID',
+                        value: form.googlePlaceId || '',
+                        editable: true,
+                        onApply: (val) => setForm((prev) => ({ ...prev, googlePlaceId: val }))
+                      })}
+                      className="text-[10px] text-gray-300 font-bold flex items-center gap-1"
+                    >
+                      <Maximize2 size={10} /> Bada View
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={form.googlePlaceId}
@@ -1459,9 +1601,24 @@ export default function GoogleBusinessProfile() {
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-bold text-gray-400 mb-1 flex items-center gap-1">
-                    <Clock size={11} /> Opening Hours:
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-bold text-gray-400 flex items-center gap-1">
+                      <Clock size={11} /> Opening Hours:
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setExpandModal({
+                        title: 'Opening Hours',
+                        subtitle: 'Dukaan khulne aur band hone ka samay',
+                        value: form.openingHours || '',
+                        editable: true,
+                        onApply: (val) => setForm((prev) => ({ ...prev, openingHours: val }))
+                      })}
+                      className="text-[10px] text-amber-300 font-bold flex items-center gap-1"
+                    >
+                      <Maximize2 size={10} /> Bada View
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={form.openingHours}
@@ -1510,12 +1667,18 @@ export default function GoogleBusinessProfile() {
                 {sampleReviewTemplates.map((tpl, i) => (
                   <div
                     key={i}
-                    className="bg-black/60 border border-gray-800 rounded-xl p-2.5 flex items-start justify-between gap-2 text-[11px] text-gray-300"
+                    onClick={() => setExpandModal({
+                      title: `Positive Review Template #${i + 1}`,
+                      subtitle: '4-5★ customers ke liye ready template (bade popup me padhein & copy karein)',
+                      value: tpl,
+                      editable: false
+                    })}
+                    className="bg-black/60 hover:bg-black/90 border border-gray-800 hover:border-purple-500/40 rounded-xl p-2.5 flex items-start justify-between gap-2 text-[11px] text-gray-300 cursor-pointer transition-colors"
                   >
                     <span>{tpl}</span>
                     <button
                       type="button"
-                      onClick={() => handleCopy(`Template #${i + 1}`, tpl)}
+                      onClick={(e) => { e.stopPropagation(); handleCopy(`Template #${i + 1}`, tpl); }}
                       className="px-2 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-white shrink-0 flex items-center gap-1 text-[10px]"
                     >
                       <Copy size={11} /> {copiedKey === `Template #${i + 1}` ? 'Copied' : 'Copy'}
@@ -1796,7 +1959,22 @@ export default function GoogleBusinessProfile() {
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Website / Digital Card Link:</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-bold text-gray-400">Website / Digital Card Link:</label>
+                        <button
+                          type="button"
+                          onClick={() => setExpandModal({
+                            title: 'Website / Digital Card Link',
+                            subtitle: 'Google Profile par dikhne wala website link',
+                            value: auditDraft.websiteUri || '',
+                            editable: true,
+                            onApply: (val) => setAuditDraft((prev) => ({ ...prev, websiteUri: val }))
+                          })}
+                          className="text-[10px] text-blue-300 font-bold flex items-center gap-1"
+                        >
+                          <Maximize2 size={10} /> Bada View
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={auditDraft.websiteUri}
@@ -1878,8 +2056,19 @@ export default function GoogleBusinessProfile() {
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         {auditData.aiSuggestions.weeklyPostDrafts.map((draft, i) => (
                           <div key={i} className="bg-[#0b0b12] border border-gray-800 rounded-xl p-2.5 flex flex-col justify-between gap-2">
-                            <div>
-                              <div className="text-[11px] font-bold text-white mb-1">{draft.title}</div>
+                            <div
+                              onClick={() => setExpandModal({
+                                title: draft.title,
+                                subtitle: `Weekly Google Post Draft (${draft.topicType || 'STANDARD'})`,
+                                value: draft.summary || '',
+                                editable: false
+                              })}
+                              className="cursor-pointer hover:opacity-90"
+                            >
+                              <div className="text-[11px] font-bold text-white mb-1 flex items-center justify-between gap-1">
+                                <span>{draft.title}</span>
+                                <Maximize2 size={10} className="text-emerald-400 shrink-0" />
+                              </div>
                               <p className="text-[10px] text-gray-300 whitespace-pre-line leading-relaxed">{draft.summary}</p>
                             </div>
                             <div className="flex gap-1.5 pt-1">
@@ -1918,14 +2107,23 @@ export default function GoogleBusinessProfile() {
                       <div className="text-xs font-black text-purple-300">❓ Ready Google Profile Q&amp;A Seed (Copy &amp; Post on Google)</div>
                       <div className="space-y-2">
                         {auditData.aiSuggestions.suggestedQaPairs.map((qa, i) => (
-                          <div key={i} className="bg-[#0b0b12] border border-gray-800 rounded-lg p-2.5 flex items-start justify-between gap-2">
+                          <div
+                            key={i}
+                            onClick={() => setExpandModal({
+                              title: `Google Profile Q&A #${i + 1}`,
+                              subtitle: 'Customer ke sawal aur SEO jawab',
+                              value: `Q: ${qa.question}\n\nA: ${qa.answer}`,
+                              editable: false
+                            })}
+                            className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-purple-500/40 rounded-lg p-2.5 flex items-start justify-between gap-2 cursor-pointer transition-colors"
+                          >
                             <div className="text-[11px]">
                               <div className="font-bold text-white">Q: {qa.question}</div>
                               <div className="text-gray-400 mt-0.5">A: {qa.answer}</div>
                             </div>
                             <button
                               type="button"
-                              onClick={() => handleCopy('Q&A', `Q: ${qa.question}\nA: ${qa.answer}`)}
+                              onClick={(e) => { e.stopPropagation(); handleCopy('Q&A', `Q: ${qa.question}\nA: ${qa.answer}`); }}
                               className="px-2 py-1 rounded-lg bg-gray-900 border border-gray-700 text-gray-300 shrink-0"
                             >
                               <Copy size={11} />
@@ -2169,11 +2367,97 @@ export default function GoogleBusinessProfile() {
               />
               <input
                 type="text"
-                placeholder="Photo URL (Optional — IG post select karne par auto bhar jayega)"
+                placeholder="Photo URL (Optional — neeche Background Poster ya Shop Photo chunein)"
                 value={postDraft.mediaUrl}
                 onChange={(e) => setPostDraft({ ...postDraft, mediaUrl: e.target.value })}
                 className="w-full bg-black border border-gray-800 rounded-xl p-2 text-blue-300 font-mono"
               />
+
+              {/* Background Poster Templates & Shop Photos Strip */}
+              <div className="bg-black/60 border border-gray-800 rounded-xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black text-amber-300">🎨 Background Poster Templates &amp; Shop Photos</span>
+                  {generatingPoster && <span className="text-[10px] text-purple-300 font-bold">Poster ban raha hai...</span>}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'emerald', label: 'Emerald Offer', badge: 'SPECIAL OFFER', bg1: '#064e3b', bg2: '#022c22', accent: '#34d399', text: '#ffffff' },
+                    { id: 'saffron', label: 'Festive Sale', badge: 'FESTIVE DEAL', bg1: '#7c2d12', bg2: '#431407', accent: '#fbbf24', text: '#ffffff' },
+                    { id: 'midnight', label: 'Midnight Stock', badge: 'FRESH STOCK', bg1: '#1e1b4b', bg2: '#09090b', accent: '#38bdf8', text: '#ffffff' },
+                    { id: 'gold', label: 'Royal Trust', badge: 'TRUSTED STORE', bg1: '#27272a', bg2: '#09090b', accent: '#facc15', text: '#ffffff' }
+                  ].map((th) => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      disabled={generatingPoster}
+                      onClick={() => handleGeneratePosterBackground(th)}
+                      className="px-2.5 py-1.5 rounded-lg border border-gray-700 hover:border-amber-400 text-[10px] font-bold text-white flex items-center gap-1.5 bg-[#12121c] disabled:opacity-50"
+                    >
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ background: `linear-gradient(135deg, ${th.bg1}, ${th.accent})` }} />
+                      {th.label}
+                    </button>
+                  ))}
+                  {activeMediaSnapshot.coverPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setPostDraft((prev) => ({ ...prev, mediaUrl: activeMediaSnapshot.coverPhoto }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 text-emerald-200 text-[10px] font-bold"
+                    >
+                      📸 Use Shop Cover
+                    </button>
+                  )}
+                  {activeMediaSnapshot.gbpPhotos[0] && (
+                    <button
+                      type="button"
+                      onClick={() => setPostDraft((prev) => ({ ...prev, mediaUrl: activeMediaSnapshot.gbpPhotos[0].url || activeMediaSnapshot.gbpPhotos[0] }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-purple-500/40 bg-purple-950/40 text-purple-200 text-[10px] font-bold"
+                    >
+                      🏪 Use Store Photo
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Google Maps Post Preview Card */}
+              <div className="bg-[#0b0b12] border border-blue-500/30 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-black text-blue-300 uppercase tracking-wider">👁️ Live Google Maps Post Preview (Aisa Dikhega)</span>
+                  <span className="text-gray-400">{postDraft.topicType}</span>
+                </div>
+                <div className="bg-white text-gray-900 rounded-xl overflow-hidden shadow-md">
+                  {postDraft.mediaUrl ? (
+                    <img src={postDraft.mediaUrl} alt="Google Post Preview" className="w-full h-44 object-cover bg-gray-100" />
+                  ) : (
+                    <div className="w-full h-24 bg-gradient-to-r from-gray-100 to-gray-200 flex items-center justify-center text-[11px] text-gray-500 font-semibold">
+                      Upar se "Emerald Offer" ya "Shop Cover" click karke Poster image lagayein
+                    </div>
+                  )}
+                  <div className="p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      {activeMediaSnapshot.logo ? (
+                        <img src={activeMediaSnapshot.logo} alt="Logo" className="w-7 h-7 rounded-full object-cover border" />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-amber-500 text-black font-black flex items-center justify-center text-xs">
+                          {(form.businessName || 'G')[0]}
+                        </div>
+                      )}
+                      <div>
+                        <div className="text-xs font-black text-gray-900 leading-tight">{form.businessName || 'Your Store'}</div>
+                        <div className="text-[10px] text-gray-500">Just now • Google Business Post</div>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-gray-800 whitespace-pre-line leading-relaxed">
+                      {postDraft.summary || 'Aapka likha hua ya AI-generated Google post text yahan customer ko dikhega...'}
+                    </p>
+                    <div className="pt-1">
+                      <span className="inline-block px-3 py-1 rounded-full bg-blue-600 text-white text-[10px] font-bold">
+                        {postDraft.ctaType === 'ORDER' ? 'Order Online' : postDraft.ctaType === 'CALL' ? 'Call Now' : postDraft.ctaType === 'SHOP' ? 'Shop' : 'Learn More'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-2">
                 <select
                   value={postDraft.ctaType}
@@ -2247,11 +2531,59 @@ export default function GoogleBusinessProfile() {
                 <div className="text-gray-400 py-4">Abhi koi Instagram/DealClose post nahi mila. Left side me AI Write se naya Google Post banayein!</div>
               )}
 
-              {liveLocalPosts.length > 0 && (
+              {(savedGbpPosts.length > 0 || liveLocalPosts.length > 0) && (
                 <div className="pt-2 border-t border-gray-800 space-y-2">
-                  <div className="text-[11px] font-bold text-emerald-300">Live Published Google Posts ({liveLocalPosts.length})</div>
+                  <div className="text-[11px] font-bold text-emerald-300">
+                    📌 Saved &amp; Live Google Posts ({liveLocalPosts.length + savedGbpPosts.length})
+                  </div>
+                  {savedGbpPosts.slice(0, 6).map((sp, idx) => (
+                    <div key={sp.id || idx} className="bg-black/60 border border-gray-800 rounded-xl p-2.5 flex items-start gap-2.5">
+                      {sp.mediaUrl && (
+                        <img src={sp.mediaUrl} alt="Saved GBP Post" className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-900" />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-white text-[11px] truncate">{sp.topic || 'Store Update'}</span>
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                            sp.status === 'published' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {sp.status === 'published' ? '✅ Live on Google' : '⏳ Queued (GBP Quota)'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-gray-300 line-clamp-2">{sp.summary}</p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setExpandModal({
+                              title: sp.topic || 'Saved Google Post',
+                              subtitle: sp.status === 'published' ? '✅ Live on Google' : '⏳ Queued in DealClose AI',
+                              value: sp.summary || '',
+                              editable: false
+                            })}
+                            className="px-2 py-0.5 rounded bg-gray-900 border border-gray-700 text-gray-200 text-[10px]"
+                          >
+                            Bada View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPostDraft((prev) => ({
+                              ...prev,
+                              topic: sp.topic || '',
+                              summary: sp.summary || '',
+                              mediaUrl: sp.mediaUrl || prev.mediaUrl,
+                              topicType: sp.topicType || 'STANDARD',
+                              ctaType: sp.ctaType || 'LEARN_MORE'
+                            }))}
+                            className="px-2 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-[10px]"
+                          >
+                            Load in Editor
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                   {liveLocalPosts.slice(0, 4).map((lp, idx) => (
-                    <div key={lp.name || idx} className="bg-black/50 border border-gray-800 rounded-xl p-2 text-[11px] text-gray-300">
+                    <div key={lp.name || idx} className="bg-black/50 border border-emerald-500/30 rounded-xl p-2 text-[11px] text-gray-300">
                       <p className="line-clamp-2">{lp.summary}</p>
                     </div>
                   ))}
