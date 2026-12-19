@@ -1,7 +1,13 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
 const { protect } = require('../middleware/authMiddleware');
 const googleBusinessController = require('../controllers/googleBusinessController');
+
+const gbpPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }
+});
 
 router.get('/status', protect, googleBusinessController.getGbpStatus);
 router.get('/auth-url', protect, googleBusinessController.getGbpAuthUrl);
@@ -15,6 +21,7 @@ router.post('/apply-profile-fix', protect, googleBusinessController.applyGbpProf
 router.get('/overview-hud', protect, googleBusinessController.getGbpOverviewHud);
 router.get('/phase2-insights', protect, googleBusinessController.getGbpPhase2Insights);
 router.post('/citations', protect, googleBusinessController.saveGbpCitations);
+router.post('/upload-photo', protect, gbpPhotoUpload.single('image'), googleBusinessController.uploadGbpPhoto);
 router.post('/auto-pilot', protect, googleBusinessController.updateGbpAutoPilot);
 router.post('/auto-pilot/run-now', protect, googleBusinessController.runGbpAutoPilotNow);
 

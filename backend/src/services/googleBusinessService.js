@@ -441,8 +441,9 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
   const products = Array.isArray(card.products) && card.products.length > 0
     ? card.products
     : (Array.isArray(user.brandKit?.products) ? user.brandKit.products : []);
-  const logo = card.logo || user.brandKit?.logo || '';
-  const coverPhoto = card.banner || card.coverPhoto || '';
+  const logo = card.logo || card.avatarUrl || ws?.logoUrl || ws?.logo || user.brandKit?.logoUrl || user.brandKit?.logo || user.logoUrl || '';
+  const coverPhoto = card.banner || card.coverPhoto || card.coverUrl || '';
+  const gbpPhotos = Array.isArray(card.gbpPhotos) ? card.gbpPhotos : [];
   const googleRating = Number(card.googleRating || 0);
   const googleReviewCount = Number(card.googleReviewCount || card.userRatingCount || 0);
   const secondaryCategories = Array.isArray(card.secondaryCategories) && card.secondaryCategories.length > 0
@@ -477,6 +478,7 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
     products,
     logo,
     coverPhoto,
+    gbpPhotos,
     googleRating,
     googleReviewCount,
     secondaryCategories,
@@ -580,7 +582,8 @@ exports.auditProfileAndGenerateFill = async ({
   localPostsCount = 0,
   socialPostsCount = 0,
   reviewsSummary = null,
-  keywordInsights = { realGbpSearchKeywords: [], googleTrendingKeywords: [] }
+  keywordInsights = { realGbpSearchKeywords: [], googleTrendingKeywords: [] },
+  skipAiRewrite = false
 }) => {
   const effectiveName = liveLocation?.title || placesMatch?.name || ctx.businessName || '';
   const effectiveDesc = liveLocation?.profile?.description || ctx.description || '';
@@ -707,6 +710,7 @@ exports.auditProfileAndGenerateFill = async ({
     sampleReviewReply: `Namaste! ${effectiveName} par aapke bharose aur 5-Star review ke liye dil se dhanyavaad 🙏 Aage bhi aapko best genuine quality aur rate milte rahenge!`
   };
 
+  if (!skipAiRewrite) {
   try {
     const prompt = `You are a Google Business Profile (Local SEO) specialist for Indian businesses (similar to Grexa 22-point GBP optimization).
 Business Name: ${effectiveName}
@@ -764,6 +768,7 @@ Return STRICT valid JSON only (no markdown fences) with keys:
     }
   } catch (err) {
     console.warn('[GBP Audit AI Fallback]:', err.message);
+  }
   }
 
   return {
@@ -860,6 +865,27 @@ Rules:
   const locLine = ctx.address ? `\n📍 Visit us: ${ctx.address}` : '';
   const fallbackRaw = `${ctx.businessName}: ${baseCopy}${locLine}\nTap the button below to call or view our catalog.`.trim();
   return sanitizeAndValidateGbpPost(fallbackRaw).cleanedSummary || `${ctx.businessName}: Genuine products & local service available now${locLine}. Tap below to connect.`;
+};
+
+exports.createLocationMedia = async (accessToken, accountName, locationName, { sourceUrl, category = 'ADDITIONAL' }) => {
+  const v4Path = buildV4LocationPath(accountName, locationName);
+  if (!v4Path) throw new Error('GBP account & location are required to upload photo to Google.');
+  if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) throw new Error('Valid public image URL is required.');
+  const allowedCats = ['LOGO', 'COVER', 'EXTERIOR', 'INTERIOR', 'PRODUCT', 'ADDITIONAL'];
+  const safeCat = allowedCats.includes(String(category || '').toUpperCase()) ? String(category).toUpperCase() : 'ADDITIONAL';
+  const res = await axios.post(
+    `https://mybusiness.googleapis.com/v4/${v4Path}/media`,
+    {
+      mediaFormat: 'PHOTO',
+      locationAssociation: { category: safeCat },
+      sourceUrl: sourceUrl.trim()
+    },
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15000
+    }
+  );
+  return res.data;
 };
 
 exports.listLocationMedia = async (accessToken, accountName, locationName) => {
@@ -1004,10 +1030,11 @@ exports.buildRankCommandSummary = ({
   const lastPostTs = sortedPostTs[0] || null;
   const daysSinceLastPost = lastPostTs ? Math.max(0, Math.floor((Date.now() - lastPostTs) / (24 * 60 * 60 * 1000))) : null;
 
+  const localPhotoCount = (Array.isArray(ctx.gbpPhotos) ? ctx.gbpPhotos.length : 0) + (ctx.coverPhoto ? 1 : 0) + (ctx.logo ? 1 : 0);
   const totalPhotos = Math.max(
     Number(mediaSummary?.totalPhotos || 0),
     Number(placesMatch?.photoCount || 0),
-    Number(ctx.coverPhoto ? 1 : 0)
+    localPhotoCount
   );
   const daysSinceLastPhoto = mediaSummary?.daysSinceLastPhoto ?? null;
 

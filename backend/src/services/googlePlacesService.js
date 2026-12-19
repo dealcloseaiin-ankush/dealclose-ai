@@ -1,15 +1,25 @@
 const axios = require('axios');
 const User = require('../models/userModel');
 
+let lastPlacesLookupError = '';
+
+exports.getLastPlacesLookupError = () => lastPlacesLookupError;
+
+const cleanEnvKey = (v) => String(v || '').trim().replace(/^['"]|["']$/g, '');
+
 /**
  * Search Google Places by text query (e.g. "Ganesh Traders Sarangarh")
- * Uses Google Places API (New) with fallback to SerpAPI
+ * Uses Google Places API (New) -> Legacy Text Search -> SerpAPI fallback
  */
 exports.searchGoogleBusiness = async (query) => {
   if (!query) throw new Error('Search query is required.');
 
-  const apiKey = process.env.GOOGLE_PLACES_API_KEY || process.env.GEMINI_API_KEY;
-  console.log(`[GooglePlacesService] 🔍 Searching Google Places for: "${query}"`);
+  const rawPlacesKey = cleanEnvKey(process.env.GOOGLE_PLACES_API_KEY);
+  const rawGeminiKey = cleanEnvKey(process.env.GEMINI_API_KEY);
+  const apiKey = rawPlacesKey || rawGeminiKey;
+  const keySource = rawPlacesKey ? 'GOOGLE_PLACES_API_KEY' : (rawGeminiKey ? 'GEMINI_API_KEY_FALLBACK' : 'NONE');
+  lastPlacesLookupError = '';
+  console.log(`[GooglePlacesService] 🔍 Searching Google Places for: "${query}" (keySource=${keySource}, keyLen=${apiKey.length})`);
 
   // 1. Try Google Places API (New) Text Search
   if (apiKey && !apiKey.includes('dummy')) {
@@ -47,9 +57,42 @@ exports.searchGoogleBusiness = async (query) => {
         }));
       }
     } catch (err) {
-      const gErr = err?.response?.data?.error?.message || err.message;
-      console.warn(`⚠️ [GooglePlacesService] Places API (New) lookup failed: ${gErr}. Falling back to SerpAPI.`);
+      const gErrObj = err?.response?.data?.error || {};
+      const gErr = gErrObj.message || err.message;
+      const gReason = (Array.isArray(gErrObj.details) && gErrObj.details[0]?.reason) || gErrObj.status || '';
+      lastPlacesLookupError = `${keySource}: ${gReason ? `${gReason} - ` : ''}${gErr}`;
+      console.warn(`⚠️ [GooglePlacesService] Places API (New) failed (${lastPlacesLookupError}). Trying Legacy / SerpAPI.`);
+
+      // 1b. Try Legacy Google Places Text Search (in case key uses legacy Places API)
+      try {
+        const legacyRes = await axios.get('https://maps.googleapis.com/maps/api/place/textsearch/json', {
+          params: { query, key: apiKey },
+          timeout: 5000
+        });
+        if (legacyRes.data?.status === 'OK' && Array.isArray(legacyRes.data.results) && legacyRes.data.results.length > 0) {
+          console.log(`✅ [GooglePlacesService] Found ${legacyRes.data.results.length} places via Legacy Places API`);
+          lastPlacesLookupError = '';
+          return legacyRes.data.results.map(p => ({
+            placeId: p.place_id || '',
+            name: p.name || '',
+            address: p.formatted_address || '',
+            rating: p.rating || 0,
+            userRatingCount: p.user_ratings_total || 0,
+            googleMapsUri: p.place_id ? `https://maps.google.com/?q=place_id:${p.place_id}` : '',
+            phoneNumber: '',
+            website: '',
+            photoCount: Array.isArray(p.photos) ? p.photos.length : 0,
+            primaryType: Array.isArray(p.types) && p.types[0] ? String(p.types[0]).replace(/_/g, ' ') : '',
+            weekdayHours: [],
+            source: 'google_places_api'
+          }));
+        } else if (legacyRes.data?.status && legacyRes.data.status !== 'ZERO_RESULTS') {
+          lastPlacesLookupError = `${lastPlacesLookupError} | Legacy: ${legacyRes.data.status}${legacyRes.data.error_message ? ` (${legacyRes.data.error_message})` : ''}`;
+        }
+      } catch (_) {}
     }
+  } else {
+    lastPlacesLookupError = 'GOOGLE_PLACES_API_KEY missing on server';
   }
 
   // 2. Fallback to SerpAPI Google Maps Engine

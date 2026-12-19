@@ -7,7 +7,8 @@ import useWorkspaceStore from '../store/workspaceStore';
 import {
   MapPin, Star, Search, RefreshCw, ExternalLink, Copy, CheckCircle2,
   ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2,
-  Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink, Globe, Phone
+  Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink, Globe, Phone,
+  Camera, X, Upload
 } from 'lucide-react';
 import { openExternalLink, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
@@ -63,6 +64,8 @@ export default function GoogleBusinessProfile() {
   const [phase2Data, setPhase2Data] = useState(null);
   const [loadingPhase2, setLoadingPhase2] = useState(false);
   const [savingCitations, setSavingCitations] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [uploadingPhotoType, setUploadingPhotoType] = useState('');
   const [applyingAuditFix, setApplyingAuditFix] = useState(false);
   const [auditDraft, setAuditDraft] = useState({
     description: '',
@@ -178,6 +181,44 @@ export default function GoogleBusinessProfile() {
       toast.error('Citations save nahi ho paayi.');
     } finally {
       setSavingCitations(false);
+    }
+  };
+
+  const activeMediaSnapshot = useMemo(() => {
+    const src = dbUser || {};
+    const isMain = !activeWorkspaceId || activeWorkspaceId === 'main';
+    const ws = !isMain ? (src.workspaces || []).find((w) => String(w._id) === String(activeWorkspaceId)) : null;
+    const card = ws?.digitalCardConfig || src.digitalCardConfig || {};
+    return {
+      logo: card.logo || card.avatarUrl || ws?.logoUrl || ws?.logo || src.brandKit?.logoUrl || src.brandKit?.logo || '',
+      coverPhoto: card.banner || card.coverPhoto || card.coverUrl || '',
+      gbpPhotos: Array.isArray(card.gbpPhotos) ? card.gbpPhotos : []
+    };
+  }, [dbUser, activeWorkspaceId]);
+
+  const handleUploadGbpPhoto = async (photoType, file, category = '') => {
+    if (!file) return;
+    setUploadingPhotoType(photoType);
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      fd.append('workspaceId', activeWorkspaceId || 'main');
+      fd.append('photoType', photoType);
+      if (category) fd.append('category', category);
+
+      const res = await api.post('/gbp/upload-photo', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      toast.success(res.data?.message || 'Photo upload ho gaya! ✅');
+      if (res.data?.googlePushWarning) setGbpWarning(res.data.googlePushWarning);
+      await Promise.all([loadUserProfile(), loadOverviewHud(activeWorkspaceId || 'main')]);
+      if (activeTab === 'audit' || auditData) {
+        handleRunAiAudit();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Photo upload fail hua.');
+    } finally {
+      setUploadingPhotoType('');
     }
   };
 
@@ -1100,18 +1141,22 @@ export default function GoogleBusinessProfile() {
 
                   {/* Photo Recency, Post Recency, Unreplied Reviews Badges */}
                   <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-800/80 text-center text-[10px]">
-                    <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
+                    <button
+                      type="button"
+                      onClick={() => setPhotoModalOpen(true)}
+                      className="bg-black/60 hover:bg-black/90 border border-gray-800 hover:border-amber-500/50 rounded-xl p-2 text-center transition-colors"
+                    >
                       <div className="font-black text-white text-xs">{hudData.profileMirror?.totalPhotos || 0} Photos</div>
                       <div className={`mt-0.5 font-bold ${
                         hudData.profileMirror?.daysSinceLastPhoto !== null && hudData.profileMirror.daysSinceLastPhoto > 30
                           ? 'text-rose-400'
-                          : 'text-emerald-400'
+                          : 'text-amber-300'
                       }`}>
                         {hudData.profileMirror?.daysSinceLastPhoto !== null
-                          ? `${hudData.profileMirror.daysSinceLastPhoto}d ago`
-                          : 'Upload fresh'}
+                          ? `${hudData.profileMirror.daysSinceLastPhoto}d ago · Upload`
+                          : 'Upload fresh +'}
                       </div>
-                    </div>
+                    </button>
                     <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
                       <div className="font-black text-white text-xs">{hudData.profileMirror?.localPostsCount || 0} Posts</div>
                       <div className={`mt-0.5 font-bold ${
@@ -1207,15 +1252,46 @@ export default function GoogleBusinessProfile() {
                 </div>
 
                 <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 space-y-2">
-                  <div className="text-xs font-black text-amber-300">📸 Abhi Owner Ko Karna Hai ({hudData.smartTasks?.ownerActionTasks?.length || 0})</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-black text-amber-300">📸 Abhi Owner Ko Karna Hai ({hudData.smartTasks?.ownerActionTasks?.length || 0})</div>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoModalOpen(true)}
+                      className="text-[10px] px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black flex items-center gap-1"
+                    >
+                      <Camera size={11} /> Upload Photos
+                    </button>
+                  </div>
                   {hudData.smartTasks?.ownerActionTasks?.length > 0 ? (
                     <div className="space-y-1.5">
-                      {hudData.smartTasks.ownerActionTasks.map((t) => (
-                        <div key={t.key} className="bg-black/50 border border-amber-500/20 rounded-lg p-2 text-[11px]">
-                          <div className="font-bold text-white">{t.title}</div>
-                          <div className="text-[10px] text-gray-400 mt-0.5">{t.detail}</div>
-                        </div>
-                      ))}
+                      {hudData.smartTasks.ownerActionTasks.map((t) => {
+                        const isPhotoTask = ['photo_freshness', 'logo_photo', 'cover_photo'].includes(t.key);
+                        const isReviewTask = t.key === 'review_velocity';
+                        return (
+                          <button
+                            key={t.key}
+                            type="button"
+                            onClick={() => {
+                              if (isPhotoTask) {
+                                setPhotoModalOpen(true);
+                              } else if (isReviewTask) {
+                                document.getElementById('gbp-review-qr-section')?.scrollIntoView({ behavior: 'smooth' });
+                              } else {
+                                setActiveTab('audit');
+                              }
+                            }}
+                            className="w-full text-left bg-black/50 hover:bg-black/80 border border-amber-500/20 hover:border-amber-400/50 rounded-lg p-2 text-[11px] flex items-center justify-between gap-2 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-white">{t.title}</div>
+                              <div className="text-[10px] text-gray-400 mt-0.5">{t.detail}</div>
+                            </div>
+                            <span className="text-amber-300 font-bold shrink-0">
+                              {isPhotoTask ? 'Upload →' : isReviewTask ? 'QR / Share →' : 'Fix →'}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="text-[11px] text-emerald-300">✅ Photos, Name, Address aur Reviews goal strong hai!</div>
@@ -1410,7 +1486,7 @@ export default function GoogleBusinessProfile() {
           </form>
 
           {/* Counter QR Standee Card */}
-          <div className="lg:col-span-2 bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 flex flex-col items-center text-center space-y-3">
+          <div id="gbp-review-qr-section" className="lg:col-span-2 bg-[#101018] border border-gray-800 rounded-2xl p-4 md:p-5 flex flex-col items-center text-center space-y-3">
             <div className="w-full flex items-center justify-between border-b border-gray-800 pb-2">
               <span className="text-sm font-black text-white flex items-center gap-1.5">
                 <QrCode size={15} className="text-emerald-400" /> Counter Review QR
@@ -1553,26 +1629,39 @@ export default function GoogleBusinessProfile() {
                     </div>
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
-                    {auditData.checks.map((c) => (
-                      <div key={c.key} className="flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2">
-                        <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
-                          {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-bold text-white truncate">{c.label}</span>
-                            {!c.ok && (
-                              <span className={`text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
-                                c.aiAutoFill ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-800 text-gray-300'
-                              }`}>
-                                {c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
-                              </span>
-                            )}
+                    {auditData.checks.map((c) => {
+                      const isUploadable = !c.ok && ['logo_photo', 'cover_photo'].includes(c.key);
+                      return (
+                        <div
+                          key={c.key}
+                          onClick={() => isUploadable && setPhotoModalOpen(true)}
+                          className={`flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2 ${
+                            isUploadable ? 'cursor-pointer hover:border-amber-400/60' : ''
+                          }`}
+                        >
+                          <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                            {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-white truncate">{c.label}</span>
+                              {!c.ok && (
+                                <span className={`text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
+                                  isUploadable
+                                    ? 'bg-amber-500 text-black'
+                                    : c.aiAutoFill
+                                      ? 'bg-purple-500/20 text-purple-300'
+                                      : 'bg-gray-800 text-gray-300'
+                                }`}>
+                                  {isUploadable ? '📤 Upload →' : c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-gray-400 truncate">{c.value}</div>
                           </div>
-                          <div className="text-[10px] text-gray-400 truncate">{c.value}</div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2209,6 +2298,136 @@ export default function GoogleBusinessProfile() {
                   {loadingPhase2 ? 'Scanning local competitors & Map Top-3 signals...' : 'Click "Refresh Competitors & Rank" to scan your city!'}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Shop Logo, Exterior Cover & Store Photos Uploader Modal */}
+        {photoModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-[#101018] border border-amber-500/40 rounded-2xl max-w-2xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-2 border-b border-gray-800 pb-3">
+                <div>
+                  <h3 className="text-base font-black text-white flex items-center gap-2">
+                    <Camera size={18} className="text-amber-400" />
+                    Shop Logo, Exterior Cover &amp; Store Photos Upload
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    Yeh photos aapke DealClose Profile &amp; Digital Card me turant save hote hain (aur GBP Quota approve hone par live Google Maps par bhi upload honge).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPhotoModalOpen(false)}
+                  className="p-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 text-gray-300"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 1. Business Logo */}
+                <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-white">1. Business Logo</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      activeMediaSnapshot.logo ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                    }`}>
+                      {activeMediaSnapshot.logo ? '✅ Set' : 'Missing'}
+                    </span>
+                  </div>
+                  {activeMediaSnapshot.logo ? (
+                    <img src={activeMediaSnapshot.logo} alt="Business Logo" className="w-20 h-20 rounded-xl object-cover border border-gray-700 bg-black" />
+                  ) : (
+                    <div className="w-20 h-20 rounded-xl border border-dashed border-gray-700 flex items-center justify-center text-[10px] text-gray-500">
+                      No Logo
+                    </div>
+                  )}
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black cursor-pointer">
+                    <Upload size={13} />
+                    {uploadingPhotoType === 'logo' ? 'Uploading Logo...' : activeMediaSnapshot.logo ? 'Change Logo' : 'Upload Logo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={Boolean(uploadingPhotoType)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUploadGbpPhoto('logo', file, 'LOGO');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {/* 2. Shop Front / Exterior Cover Photo */}
+                <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-white">2. Shop Front / Cover Photo</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      activeMediaSnapshot.coverPhoto ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                    }`}>
+                      {activeMediaSnapshot.coverPhoto ? '✅ Set' : 'Missing'}
+                    </span>
+                  </div>
+                  {activeMediaSnapshot.coverPhoto ? (
+                    <img src={activeMediaSnapshot.coverPhoto} alt="Shop Cover" className="w-full h-20 rounded-xl object-cover border border-gray-700 bg-black" />
+                  ) : (
+                    <div className="w-full h-20 rounded-xl border border-dashed border-gray-700 flex items-center justify-center text-[10px] text-gray-500">
+                      Upload Shop Board / Exterior Photo
+                    </div>
+                  )}
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black cursor-pointer">
+                    <Upload size={13} />
+                    {uploadingPhotoType === 'cover' ? 'Uploading Shop Photo...' : activeMediaSnapshot.coverPhoto ? 'Change Shop Cover' : 'Upload Shop Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={Boolean(uploadingPhotoType)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUploadGbpPhoto('cover', file, 'COVER');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* 3. Store / Interior / Product Gallery Photos (5+ goal) */}
+              <div className="bg-black/60 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-white">3. Store Interior, Counter &amp; Stock Photos (Target: 5+ Photos)</div>
+                    <div className="text-[10px] text-gray-400">Har 15-30 din me fresh photo dalne se Google Maps ranking fast badhti hai.</div>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer">
+                    <Upload size={12} />
+                    {uploadingPhotoType === 'gallery' ? 'Uploading...' : '+ Add Store Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={Boolean(uploadingPhotoType)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUploadGbpPhoto('gallery', file, 'EXTERIOR');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                {activeMediaSnapshot.gbpPhotos.length > 0 ? (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
+                    {activeMediaSnapshot.gbpPhotos.map((ph, idx) => (
+                      <img key={idx} src={ph.url || ph} alt={`Store ${idx + 1}`} className="w-full h-16 rounded-lg object-cover border border-gray-700" />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-gray-500">Abhi koi extra store photo upload nahi hua hai.</div>
+                )}
+              </div>
             </div>
           </div>
         )}
