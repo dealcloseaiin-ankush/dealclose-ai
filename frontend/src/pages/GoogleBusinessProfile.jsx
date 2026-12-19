@@ -8,7 +8,7 @@ import {
   MapPin, Star, Search, RefreshCw, ExternalLink, Copy, CheckCircle2,
   ShieldCheck, QrCode, ArrowLeft, Building2, Clock, Save, Sparkles, Printer, Share2,
   Send, MessageSquare, Wand2, AlertTriangle, Check, Link2, Megaphone, Unlink, Globe, Phone,
-  Camera, X, Upload
+  Camera, X, Upload, Maximize2
 } from 'lucide-react';
 import { openExternalLink, resolveMapsDirectionsUrl } from '../utils/socialLinks';
 
@@ -66,6 +66,7 @@ export default function GoogleBusinessProfile() {
   const [savingCitations, setSavingCitations] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [uploadingPhotoType, setUploadingPhotoType] = useState('');
+  const [expandModal, setExpandModal] = useState(null);
   const [applyingAuditFix, setApplyingAuditFix] = useState(false);
   const [auditDraft, setAuditDraft] = useState({
     description: '',
@@ -196,12 +197,20 @@ export default function GoogleBusinessProfile() {
     };
   }, [dbUser, activeWorkspaceId]);
 
-  const handleUploadGbpPhoto = async (photoType, file, category = '') => {
-    if (!file) return;
+  const handleUploadGbpPhoto = async (photoType, filesInput, category = '') => {
+    const fileList = filesInput instanceof FileList || Array.isArray(filesInput)
+      ? Array.from(filesInput).filter(Boolean)
+      : (filesInput ? [filesInput] : []);
+    if (fileList.length === 0) return;
+
     setUploadingPhotoType(photoType);
     try {
       const fd = new FormData();
-      fd.append('image', file);
+      if (fileList.length === 1 && photoType !== 'gallery') {
+        fd.append('image', fileList[0]);
+      } else {
+        fileList.forEach((f) => fd.append('images', f));
+      }
       fd.append('workspaceId', activeWorkspaceId || 'main');
       fd.append('photoType', photoType);
       if (category) fd.append('category', category);
@@ -216,9 +225,22 @@ export default function GoogleBusinessProfile() {
         handleRunAiAudit();
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Photo upload fail hua.');
+      toast.error(err.response?.data?.message || 'Photo upload fail hua (file 15MB se kam rakhein).');
     } finally {
       setUploadingPhotoType('');
+    }
+  };
+
+  const handleDeleteGbpPhoto = async (url) => {
+    if (!url) return;
+    try {
+      await api.delete('/gbp/photo', {
+        data: { workspaceId: activeWorkspaceId || 'main', url }
+      });
+      toast.success('Store photo hata diya gaya.');
+      await Promise.all([loadUserProfile(), loadOverviewHud(activeWorkspaceId || 'main')]);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Photo delete fail hua.');
     }
   };
 
@@ -304,8 +326,12 @@ export default function GoogleBusinessProfile() {
       }
     } catch (err) {
       const data = err.response?.data;
-      if (data?.needsGbpApproval) {
-        setGbpWarning({ needsGbpApproval: true, helpText: data.helpText || data.message, message: data.message });
+      if (data?.needsGbpApproval || data?.needsGbpReconnect) {
+        setGbpWarning({
+          needsGbpApproval: Boolean(data.needsGbpApproval),
+          helpText: data.helpText || data.message,
+          message: data.message
+        });
       }
       toast.error(data?.message || 'Locations fetch nahi ho paayi.');
     }
@@ -1447,9 +1473,24 @@ export default function GoogleBusinessProfile() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-gray-400 block mb-1">
-                  Store Full Address (Shown on Maps &amp; Mini Website):
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-400">
+                    Store Full Address (Shown on Maps &amp; Mini Website):
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setExpandModal({
+                      title: 'Store Full Address',
+                      subtitle: 'Maps & Digital Card par dikhne wala poora address dekhein ya edit karein',
+                      value: form.address || '',
+                      editable: true,
+                      onApply: (val) => setForm((prev) => ({ ...prev, address: val }))
+                    })}
+                    className="text-[10px] text-amber-300 hover:text-amber-200 font-bold flex items-center gap-1"
+                  >
+                    <Maximize2 size={11} /> Bada View / Edit
+                  </button>
+                </div>
                 <textarea
                   rows={2}
                   value={form.address}
@@ -1634,10 +1675,19 @@ export default function GoogleBusinessProfile() {
                       return (
                         <div
                           key={c.key}
-                          onClick={() => isUploadable && setPhotoModalOpen(true)}
-                          className={`flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2 ${
-                            isUploadable ? 'cursor-pointer hover:border-amber-400/60' : ''
-                          }`}
+                          onClick={() => {
+                            if (isUploadable) {
+                              setPhotoModalOpen(true);
+                            } else {
+                              setExpandModal({
+                                title: c.label,
+                                subtitle: `${c.pillar || 'GBP Factor'} · ${c.ok ? '✅ Complete' : '⚠️ Needs Action'}`,
+                                value: String(c.value || 'No details yet'),
+                                editable: false
+                              });
+                            }
+                          }}
+                          className="flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2 cursor-pointer hover:border-amber-400/50 transition-colors"
                         >
                           <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
                             {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
@@ -1645,7 +1695,7 @@ export default function GoogleBusinessProfile() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
                               <span className="font-bold text-white truncate">{c.label}</span>
-                              {!c.ok && (
+                              {!c.ok ? (
                                 <span className={`text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
                                   isUploadable
                                     ? 'bg-amber-500 text-black'
@@ -1655,6 +1705,8 @@ export default function GoogleBusinessProfile() {
                                 }`}>
                                   {isUploadable ? '📤 Upload →' : c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
                                 </span>
+                              ) : (
+                                <Maximize2 size={10} className="text-gray-500 shrink-0" />
                               )}
                             </div>
                             <div className="text-[10px] text-gray-400 truncate">{c.value}</div>
@@ -1668,9 +1720,25 @@ export default function GoogleBusinessProfile() {
                 {/* AI Generated Fix Form */}
                 <div className="space-y-3 text-xs">
                   <div>
-                    <label className="text-[11px] font-bold text-purple-300 block mb-1">
-                      AI SEO Business Description (Max 750 chars — Ready for Google Business Profile):
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-purple-300">
+                        AI SEO Business Description (Max 750 chars — Ready for Google Business Profile):
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setExpandModal({
+                          title: 'AI SEO Business Description',
+                          subtitle: 'Poora description aaram se padhein ya edit karein (Max 750 chars)',
+                          value: auditDraft.description || '',
+                          editable: true,
+                          maxLength: 750,
+                          onApply: (val) => setAuditDraft((prev) => ({ ...prev, description: val }))
+                        })}
+                        className="text-[10px] text-purple-300 hover:text-purple-200 font-bold flex items-center gap-1"
+                      >
+                        <Maximize2 size={11} /> Bada View / Edit
+                      </button>
+                    </div>
                     <textarea
                       rows={4}
                       value={auditDraft.description}
@@ -1680,7 +1748,22 @@ export default function GoogleBusinessProfile() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Opening Hours:</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-bold text-gray-400">Opening Hours:</label>
+                        <button
+                          type="button"
+                          onClick={() => setExpandModal({
+                            title: 'Opening Hours',
+                            subtitle: 'Dukaan khulne aur band hone ka samay',
+                            value: auditDraft.openingHours || '',
+                            editable: true,
+                            onApply: (val) => setAuditDraft((prev) => ({ ...prev, openingHours: val }))
+                          })}
+                          className="text-[10px] text-amber-300 font-bold flex items-center gap-1"
+                        >
+                          <Maximize2 size={10} /> Bada View
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={auditDraft.openingHours}
@@ -1689,7 +1772,22 @@ export default function GoogleBusinessProfile() {
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-gray-400 block mb-1">Category / Niche:</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-bold text-gray-400">Category / Niche:</label>
+                        <button
+                          type="button"
+                          onClick={() => setExpandModal({
+                            title: 'Primary Category / Niche',
+                            subtitle: 'Google Business Profile main category',
+                            value: auditDraft.category || '',
+                            editable: true,
+                            onApply: (val) => setAuditDraft((prev) => ({ ...prev, category: val }))
+                          })}
+                          className="text-[10px] text-amber-300 font-bold flex items-center gap-1"
+                        >
+                          <Maximize2 size={10} /> Bada View
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={auditDraft.category}
@@ -1936,10 +2034,21 @@ export default function GoogleBusinessProfile() {
                   })}
                 </div>
               ) : (
-                <div className="bg-black/50 border border-gray-800 rounded-xl p-4 text-xs text-gray-400">
-                  {gbpStatus.connected
-                    ? 'Abhi koi live review load nahi hua (ya GBP API approval pending hai). Neeche "Paste Any Review" AI Helper se aap abhi bhi kisi bhi Google Review ka instant AI reply bana sakte hain.'
-                    : 'Live reviews dekhne aur direct reply karne ke liye upar "Connect Google Business Account" par click karein.'}
+                <div className="bg-black/50 border border-amber-500/30 rounded-xl p-4 text-xs text-gray-300 space-y-2.5">
+                  <div>
+                    {gbpStatus.connected
+                      ? '⏳ Abhi Google Reviews API approval (Case 0-5320000042515, 7–10 business days) pending hone ke kaaran purane Google Reviews yahan API se load nahi ho rahe hain. Approve hote hi aapke saare purane aur naye reviews yahan live dikhenge!'
+                      : 'Live reviews dekhne aur direct reply karne ke liye upar "Connect Google Business Account" par click karein.'}
+                  </div>
+                  {form.mapsUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openExternalLink(resolveMapsDirectionsUrl(form.mapsUrl, form.businessName, form.address))}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/25 border border-blue-500/40 text-blue-200 font-bold text-[11px]"
+                    >
+                      <ExternalLink size={12} /> Google Maps par Purane Reviews Dekhein ↗
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2034,6 +2143,23 @@ export default function GoogleBusinessProfile() {
                 onChange={(e) => setPostDraft({ ...postDraft, topic: e.target.value })}
                 className="w-full bg-black border border-gray-800 rounded-xl p-2.5 text-white"
               />
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-gray-400">Google Business Post Content:</span>
+                <button
+                  type="button"
+                  onClick={() => setExpandModal({
+                    title: 'Google Business Post Draft',
+                    subtitle: 'Post text ko bade popup me aaram se padhein ya edit karein',
+                    value: postDraft.summary || '',
+                    editable: true,
+                    maxLength: 1500,
+                    onApply: (val) => setPostDraft((prev) => ({ ...prev, summary: val }))
+                  })}
+                  className="text-[10px] text-emerald-300 hover:text-emerald-200 font-bold flex items-center gap-1"
+                >
+                  <Maximize2 size={11} /> Bada View / Edit
+                </button>
+              </div>
               <textarea
                 rows={4}
                 placeholder="Google Business Post text (AI Write dabayein ya khud likhein)..."
@@ -2404,15 +2530,15 @@ export default function GoogleBusinessProfile() {
                   </div>
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold cursor-pointer">
                     <Upload size={12} />
-                    {uploadingPhotoType === 'gallery' ? 'Uploading...' : '+ Add Store Photo'}
+                    {uploadingPhotoType === 'gallery' ? 'Uploading...' : '+ Add Store Photos (Multiple)'}
                     <input
                       type="file"
                       accept="image/*"
+                      multiple
                       className="hidden"
                       disabled={Boolean(uploadingPhotoType)}
                       onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleUploadGbpPhoto('gallery', file, 'EXTERIOR');
+                        if (e.target.files?.length) handleUploadGbpPhoto('gallery', e.target.files, 'EXTERIOR');
                         e.target.value = '';
                       }}
                     />
@@ -2420,14 +2546,108 @@ export default function GoogleBusinessProfile() {
                 </div>
                 {activeMediaSnapshot.gbpPhotos.length > 0 ? (
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
-                    {activeMediaSnapshot.gbpPhotos.map((ph, idx) => (
-                      <img key={idx} src={ph.url || ph} alt={`Store ${idx + 1}`} className="w-full h-16 rounded-lg object-cover border border-gray-700" />
-                    ))}
+                    {activeMediaSnapshot.gbpPhotos.map((ph, idx) => {
+                      const imgUrl = ph.url || ph;
+                      return (
+                        <div key={idx} className="relative group">
+                          <img src={imgUrl} alt={`Store ${idx + 1}`} className="w-full h-16 rounded-lg object-cover border border-gray-700" />
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGbpPhoto(imgUrl)}
+                            title="Photo Hatayein"
+                            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] font-black shadow"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-gray-500">Abhi koi extra store photo upload nahi hua hai.</div>
+                  <div className="text-[11px] text-gray-500">Abhi koi extra store photo upload nahi hua hai. Aap ek saath multiple photos select kar sakte hain.</div>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bada View / Edit Modal for Long Descriptions, Addresses, Posts & Checklist Details */}
+        {expandModal && (
+          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-[#101018] border border-purple-500/40 rounded-2xl max-w-2xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
+              <div className="flex items-start justify-between gap-2 border-b border-gray-800 pb-3">
+                <div>
+                  <h3 className="text-base font-black text-white">{expandModal.title}</h3>
+                  {expandModal.subtitle && <p className="text-[11px] text-gray-400 mt-0.5">{expandModal.subtitle}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandModal(null)}
+                  className="p-1.5 rounded-lg bg-gray-900 hover:bg-gray-800 text-gray-300"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {expandModal.editable ? (
+                <div className="space-y-3">
+                  <textarea
+                    rows={9}
+                    maxLength={expandModal.maxLength || undefined}
+                    value={expandModal.value}
+                    onChange={(e) => setExpandModal((prev) => ({ ...prev, value: e.target.value }))}
+                    className="w-full bg-black border border-gray-700 rounded-xl p-3.5 text-sm text-white leading-relaxed focus:outline-none focus:border-purple-500"
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-gray-400">
+                    <span>
+                      {(expandModal.value || '').length} characters
+                      {expandModal.maxLength ? ` / ${expandModal.maxLength} max` : ''}
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(expandModal.title, expandModal.value)}
+                        className="px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-700 text-gray-200 font-bold flex items-center gap-1"
+                      >
+                        <Copy size={12} /> Copy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (expandModal.onApply) expandModal.onApply(expandModal.value);
+                          setExpandModal(null);
+                          toast.success('Updated! Save button dabana na bhulein.');
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black flex items-center gap-1"
+                      >
+                        <Check size={13} /> Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="bg-black border border-gray-800 rounded-xl p-4 text-sm text-gray-100 whitespace-pre-wrap leading-relaxed max-h-[55vh] overflow-y-auto">
+                    {expandModal.value}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(expandModal.title, expandModal.value)}
+                      className="px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-700 text-gray-200 text-xs font-bold flex items-center gap-1"
+                    >
+                      <Copy size={12} /> Copy Text
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpandModal(null)}
+                      className="px-4 py-1.5 rounded-lg bg-amber-500 text-black text-xs font-black"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

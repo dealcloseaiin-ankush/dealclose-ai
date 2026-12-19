@@ -55,18 +55,29 @@ const classifyGbpApiError = (error) => {
   const status = error?.response?.status || error?.status || 500;
   const msg = error?.response?.data?.error?.message || error?.message || 'Google Business Profile API error';
   const reason = error?.response?.data?.error?.details?.[0]?.reason || error?.response?.data?.error?.status || '';
+  const isAuthExpired =
+    status === 401 ||
+    /UNAUTHENTICATED|Invalid Credentials|invalid_grant|Request had invalid authentication credentials/i.test(`${msg} ${reason}`);
   const isQuotaOrApprovalIssue =
-    status === 403 ||
-    status === 429 ||
-    /PERMISSION_DENIED|RESOURCE_EXHAUSTED|quota|has not been used in project|is disabled/i.test(`${msg} ${reason}`);
+    !isAuthExpired && (
+      status === 403 ||
+      status === 429 ||
+      /PERMISSION_DENIED|RESOURCE_EXHAUSTED|quota|has not been used in project|is disabled/i.test(`${msg} ${reason}`)
+    );
 
   return {
-    status,
-    message: msg,
+    status: isAuthExpired ? 400 : status,
+    rawStatus: status,
+    needsGbpReconnect: isAuthExpired,
+    message: isAuthExpired
+      ? 'Google Business Account ka OAuth token expire ho gaya — upar "Disconnect" dabakar ek baar dobara Google Connect karein.'
+      : msg,
     needsGbpApproval: isQuotaOrApprovalIssue,
-    helpText: isQuotaOrApprovalIssue
-      ? 'Google Cloud par OAuth setup active hai, lekin live Reviews & LocalPosts APIs ke liye Google Business Profile API access (My Business Account Management + Business Information + My Business v4 quota > 0) approve hona zaroori hai.'
-      : ''
+    helpText: isAuthExpired
+      ? 'Google OAuth token 1 ghante baad expire ho jaata hai agar refresh token na mile. Ek baar Disconnect karke Connect Google Business Account karein.'
+      : isQuotaOrApprovalIssue
+        ? 'Google Cloud par OAuth setup active hai, lekin live Reviews & LocalPosts APIs ke liye Google Business Profile API access (My Business Account Management + Business Information + My Business v4 quota > 0) approve hona zaroori hai.'
+        : ''
   };
 };
 

@@ -175,9 +175,11 @@ exports.listGbpLocations = async (req, res) => {
     res.json({ success: true, locations: result.locations, accounts: result.accounts });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);
-    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+    const safeHttpStatus = info.status >= 400 && info.status < 500 && info.status !== 401 ? info.status : 400;
+    res.status(safeHttpStatus).json({
       success: false,
       message: info.message,
+      needsGbpReconnect: Boolean(info.needsGbpReconnect),
       needsGbpApproval: info.needsGbpApproval,
       helpText: info.helpText
     });
@@ -482,9 +484,11 @@ exports.postGbpReviewReply = async (req, res) => {
     res.json({ success: true, data: result, message: 'Google Review par reply publish ho gaya! ✅' });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);
-    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+    const safeHttpStatus = info.status >= 400 && info.status < 500 && info.status !== 401 ? info.status : 400;
+    res.status(safeHttpStatus).json({
       success: false,
       message: info.message,
+      needsGbpReconnect: Boolean(info.needsGbpReconnect),
       needsGbpApproval: info.needsGbpApproval,
       helpText: info.helpText
     });
@@ -577,11 +581,13 @@ exports.publishGbpPost = async (req, res) => {
     });
   } catch (error) {
     const info = googleBusinessService.classifyGbpApiError(error);
-    res.status(info.status >= 400 && info.status < 500 ? info.status : 500).json({
+    const safeHttpStatus = info.status >= 400 && info.status < 500 && info.status !== 401 ? info.status : 400;
+    res.status(safeHttpStatus).json({
       success: false,
       blockedBySafetyGuard: Boolean(error.blockedBySafetyGuard),
       safetyReasons: error.safetyReasons || [],
       message: info.message,
+      needsGbpReconnect: Boolean(info.needsGbpReconnect),
       needsGbpApproval: info.needsGbpApproval,
       helpText: info.helpText
     });
@@ -811,68 +817,89 @@ exports.uploadGbpPhoto = async (req, res) => {
     const gbpCategory = String(req.body?.category || (photoType === 'logo' ? 'LOGO' : photoType === 'cover' ? 'COVER' : 'EXTERIOR')).toUpperCase();
     const { clean, isMain } = getWorkspaceScope(workspaceId);
 
-    let finalUrl = String(req.body?.imageUrl || '').trim();
-    if (req.file && req.file.buffer) {
-      if (!String(req.file.mimetype || '').startsWith('image/')) {
-        return res.status(400).json({ success: false, message: 'Sirf image files (JPG, PNG, WEBP) allow hain.' });
-      }
+    const incomingFiles = [
+      ...(req.file ? [req.file] : []),
+      ...(Array.isArray(req.files?.image) ? req.files.image : []),
+      ...(Array.isArray(req.files?.images) ? req.files.images : [])
+    ];
+
+    let uploadedUrls = [];
+    if (incomingFiles.length > 0) {
       const { uploadToCloudinary } = require('../services/cloudinaryService');
-      const uploaded = await uploadToCloudinary(req.file.buffer, 'gbp_photos');
-      finalUrl = uploaded?.secure_url || uploaded?.url || '';
+      for (const file of incomingFiles) {
+        if (!file?.buffer) continue;
+        if (!String(file.mimetype || '').startsWith('image/')) {
+          return res.status(400).json({ success: false, message: 'Sirf image files (JPG, PNG, WEBP) allow hain.' });
+        }
+        const uploaded = await uploadToCloudinary(file.buffer, 'gbp_photos');
+        const url = uploaded?.secure_url || uploaded?.url || '';
+        if (url) uploadedUrls.push(url);
+      }
+    } else if (req.body?.imageUrl) {
+      const rawUrl = String(req.body.imageUrl).trim();
+      if (/^https?:\/\//i.test(rawUrl)) uploadedUrls.push(rawUrl);
     }
 
-    if (!finalUrl || !/^https?:\/\//i.test(finalUrl)) {
+    if (uploadedUrls.length === 0) {
       return res.status(400).json({ success: false, message: 'Valid photo file ya image URL zaroori hai.' });
     }
 
-    const photoEntry = { url: finalUrl, category: gbpCategory, uploadedAt: new Date() };
+    const userDoc = await User.findById(userId).lean();
+    if (!userDoc) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    const photoEntries = uploadedUrls.map((url) => ({ url, category: gbpCategory, uploadedAt: new Date() }));
 
     if (isMain) {
       const setObj = {};
       if (photoType === 'logo') {
-        setObj['brandKit.logoUrl'] = finalUrl;
-        setObj['brandKit.logo'] = finalUrl;
-        setObj['digitalCardConfig.logo'] = finalUrl;
-        setObj['digitalCardConfig.avatarUrl'] = finalUrl;
+        setObj['brandKit.logoUrl'] = uploadedUrls[0];
+        setObj['brandKit.logo'] = uploadedUrls[0];
+        setObj['digitalCardConfig.logo'] = uploadedUrls[0];
+        setObj['digitalCardConfig.avatarUrl'] = uploadedUrls[0];
       } else if (photoType === 'cover') {
-        setObj['digitalCardConfig.banner'] = finalUrl;
-        setObj['digitalCardConfig.coverPhoto'] = finalUrl;
-        setObj['digitalCardConfig.coverUrl'] = finalUrl;
+        setObj['digitalCardConfig.banner'] = uploadedUrls[0];
+        setObj['digitalCardConfig.coverPhoto'] = uploadedUrls[0];
+        setObj['digitalCardConfig.coverUrl'] = uploadedUrls[0];
+      } else if (photoType === 'gallery') {
+        const existing = Array.isArray(userDoc?.digitalCardConfig?.gbpPhotos) ? userDoc.digitalCardConfig.gbpPhotos : [];
+        setObj['digitalCardConfig.gbpPhotos'] = [...existing, ...photoEntries];
       }
-      const updateOps = Object.keys(setObj).length > 0 ? { $set: setObj } : {};
-      if (photoType === 'gallery') {
-        updateOps.$push = { 'digitalCardConfig.gbpPhotos': photoEntry };
+      if (Object.keys(setObj).length > 0) {
+        await User.updateOne({ _id: userId }, { $set: setObj });
       }
-      await User.updateOne({ _id: userId }, updateOps);
     } else {
+      const wsDoc = (userDoc.workspaces || []).find((w) => String(w._id) === String(clean));
       const setObj = {};
       if (photoType === 'logo') {
-        setObj['workspaces.$.logoUrl'] = finalUrl;
-        setObj['workspaces.$.logo'] = finalUrl;
-        setObj['workspaces.$.digitalCardConfig.logo'] = finalUrl;
-        setObj['workspaces.$.digitalCardConfig.avatarUrl'] = finalUrl;
+        setObj['workspaces.$.logoUrl'] = uploadedUrls[0];
+        setObj['workspaces.$.logo'] = uploadedUrls[0];
+        setObj['workspaces.$.digitalCardConfig.logo'] = uploadedUrls[0];
+        setObj['workspaces.$.digitalCardConfig.avatarUrl'] = uploadedUrls[0];
       } else if (photoType === 'cover') {
-        setObj['workspaces.$.digitalCardConfig.banner'] = finalUrl;
-        setObj['workspaces.$.digitalCardConfig.coverPhoto'] = finalUrl;
-        setObj['workspaces.$.digitalCardConfig.coverUrl'] = finalUrl;
+        setObj['workspaces.$.digitalCardConfig.banner'] = uploadedUrls[0];
+        setObj['workspaces.$.digitalCardConfig.coverPhoto'] = uploadedUrls[0];
+        setObj['workspaces.$.digitalCardConfig.coverUrl'] = uploadedUrls[0];
+      } else if (photoType === 'gallery') {
+        const existing = Array.isArray(wsDoc?.digitalCardConfig?.gbpPhotos) ? wsDoc.digitalCardConfig.gbpPhotos : [];
+        setObj['workspaces.$.digitalCardConfig.gbpPhotos'] = [...existing, ...photoEntries];
       }
-      const updateOps = Object.keys(setObj).length > 0 ? { $set: setObj } : {};
-      if (photoType === 'gallery') {
-        updateOps.$push = { 'workspaces.$.digitalCardConfig.gbpPhotos': photoEntry };
+      if (Object.keys(setObj).length > 0) {
+        await User.updateOne({ _id: userId, 'workspaces._id': clean }, { $set: setObj });
       }
-      await User.updateOne({ _id: userId, 'workspaces._id': clean }, updateOps);
     }
 
-    let pushedToGoogle = false;
+    let pushedToGoogleCount = 0;
     let googlePushWarning = null;
     try {
       const { cfg, accessToken } = await googleBusinessService.getValidAccessToken(userId, workspaceId);
       if (accessToken && cfg?.accountName && cfg?.locationName) {
-        await googleBusinessService.createLocationMedia(accessToken, cfg.accountName, cfg.locationName, {
-          sourceUrl: finalUrl,
-          category: gbpCategory
-        });
-        pushedToGoogle = true;
+        for (const url of uploadedUrls) {
+          await googleBusinessService.createLocationMedia(accessToken, cfg.accountName, cfg.locationName, {
+            sourceUrl: url,
+            category: gbpCategory
+          });
+          pushedToGoogleCount += 1;
+        }
       }
     } catch (err) {
       googlePushWarning = googleBusinessService.classifyGbpApiError(err);
@@ -880,15 +907,46 @@ exports.uploadGbpPhoto = async (req, res) => {
 
     res.json({
       success: true,
-      url: finalUrl,
+      url: uploadedUrls[0],
+      urls: uploadedUrls,
+      uploadedCount: uploadedUrls.length,
       photoType,
-      pushedToGoogle,
+      pushedToGoogle: pushedToGoogleCount > 0,
       googlePushWarning,
-      message: pushedToGoogle
-        ? 'Photo DealClose AI aur Google Business Profile dono par upload ho gaya! ✅'
-        : 'Photo DealClose AI & Digital Card me save ho gaya! ✅ (Google GBP Quota approve hote hi live push bhi active ho jayega)'
+      message: pushedToGoogleCount > 0
+        ? `${uploadedUrls.length} photo(s) DealClose AI aur Google Business Profile dono par upload ho gaye! ✅`
+        : `${uploadedUrls.length} photo(s) DealClose AI & Digital Card me save ho gaye! ✅ (GBP Quota approve hote hi live push bhi active ho jayega)`
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message || 'Photo upload fail hua.' });
+  }
+};
+
+// @route   DELETE /api/gbp/photo
+exports.deleteGbpPhoto = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const workspaceId = req.body?.workspaceId || req.query?.workspaceId || 'main';
+    const urlToRemove = String(req.body?.url || req.query?.url || '').trim();
+    if (!urlToRemove) return res.status(400).json({ success: false, message: 'Photo URL required.' });
+
+    const { clean, isMain } = getWorkspaceScope(workspaceId);
+    const userDoc = await User.findById(userId).lean();
+    if (!userDoc) return res.status(404).json({ success: false, message: 'User not found.' });
+
+    if (isMain) {
+      const existing = Array.isArray(userDoc?.digitalCardConfig?.gbpPhotos) ? userDoc.digitalCardConfig.gbpPhotos : [];
+      const next = existing.filter((p) => String(p?.url || p) !== urlToRemove);
+      await User.updateOne({ _id: userId }, { $set: { 'digitalCardConfig.gbpPhotos': next } });
+    } else {
+      const wsDoc = (userDoc.workspaces || []).find((w) => String(w._id) === String(clean));
+      const existing = Array.isArray(wsDoc?.digitalCardConfig?.gbpPhotos) ? wsDoc.digitalCardConfig.gbpPhotos : [];
+      const next = existing.filter((p) => String(p?.url || p) !== urlToRemove);
+      await User.updateOne({ _id: userId, 'workspaces._id': clean }, { $set: { 'workspaces.$.digitalCardConfig.gbpPhotos': next } });
+    }
+
+    res.json({ success: true, message: 'Store photo hata diya gaya.' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Photo delete fail hua.' });
   }
 };

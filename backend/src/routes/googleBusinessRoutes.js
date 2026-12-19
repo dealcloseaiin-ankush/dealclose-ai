@@ -6,7 +6,7 @@ const googleBusinessController = require('../controllers/googleBusinessControlle
 
 const gbpPhotoUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }
+  limits: { fileSize: 15 * 1024 * 1024 }
 });
 
 router.get('/status', protect, googleBusinessController.getGbpStatus);
@@ -21,7 +21,13 @@ router.post('/apply-profile-fix', protect, googleBusinessController.applyGbpProf
 router.get('/overview-hud', protect, googleBusinessController.getGbpOverviewHud);
 router.get('/phase2-insights', protect, googleBusinessController.getGbpPhase2Insights);
 router.post('/citations', protect, googleBusinessController.saveGbpCitations);
-router.post('/upload-photo', protect, gbpPhotoUpload.single('image'), googleBusinessController.uploadGbpPhoto);
+router.post(
+  '/upload-photo',
+  protect,
+  gbpPhotoUpload.fields([{ name: 'image', maxCount: 1 }, { name: 'images', maxCount: 10 }]),
+  googleBusinessController.uploadGbpPhoto
+);
+router.delete('/photo', protect, googleBusinessController.deleteGbpPhoto);
 router.post('/auto-pilot', protect, googleBusinessController.updateGbpAutoPilot);
 router.post('/auto-pilot/run-now', protect, googleBusinessController.runGbpAutoPilotNow);
 
