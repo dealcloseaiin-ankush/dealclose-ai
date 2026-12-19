@@ -51,6 +51,34 @@ const buildV4LocationPath = (accountName = '', locationName = '') => {
   return `${accPart}/${locPart}`;
 };
 
+const extractCityFromAddress = (address = '', fallbackCity = '') => {
+  const cleanFallback = fallbackCity && !/^local\s*city$/i.test(String(fallbackCity).trim())
+    ? String(fallbackCity).trim()
+    : '';
+  const parts = String(address || '')
+    .split(',')
+    .map((s) => s.replace(/\b\d{6}\b/g, '').trim())
+    .filter((s) => s && !/^india$/i.test(s));
+  if (parts.length >= 3) return parts[parts.length - 2];
+  if (parts.length === 2) return parts[0];
+  return parts[0] || cleanFallback || '';
+};
+
+const extractCityAndStateFromAddress = (address = '', fallbackCity = '') => {
+  const cleanFallback = fallbackCity && !/^local\s*city$/i.test(String(fallbackCity).trim())
+    ? String(fallbackCity).trim()
+    : '';
+  const parts = String(address || '')
+    .split(',')
+    .map((s) => s.replace(/\b\d{6}\b/g, '').trim())
+    .filter((s) => s && !/^india$/i.test(s));
+  if (parts.length >= 2) return `${parts[parts.length - 2]}, ${parts[parts.length - 1]}`;
+  return parts[0] || cleanFallback || '';
+};
+
+exports.extractCityFromAddress = extractCityFromAddress;
+exports.extractCityAndStateFromAddress = extractCityAndStateFromAddress;
+
 const classifyGbpApiError = (error) => {
   const status = error?.response?.status || error?.status || 500;
   const msg = error?.response?.data?.error?.message || error?.message || 'Google Business Profile API error';
@@ -659,7 +687,7 @@ exports.auditProfileAndGenerateFill = async ({
   const aiAutoCompletableMissing = checks.filter((c) => !c.ok && (c.aiAutoFill === true || c.aiAutoFill === 'partial')).map((c) => c.label);
   const manualOnlyMissing = checks.filter((c) => !c.ok && c.aiAutoFill === false).map((c) => c.label);
 
-  const cityGuess = effectiveAddress ? effectiveAddress.split(',')[0].trim() : 'your city';
+  const cityGuess = extractCityFromAddress(effectiveAddress) || 'your city';
   const baseCat = effectivePrimaryCategory || 'Hardware, Paints, Pipes & Building Materials';
   const liveSearchedList = (keywordInsights?.realGbpSearchKeywords || []).map((k) => k.keyword).filter(Boolean);
   const autocompleteList = (keywordInsights?.googleTrendingKeywords || []).filter(Boolean);
@@ -1178,7 +1206,7 @@ exports.buildPhase2CompetitorsAndRank = ({
   const selfRating = Number(ctx.googleRating || 0);
   const selfReviews = Number(ctx.googleReviewCount || 0);
   const selfDesc = String(ctx.description || '').toLowerCase();
-  const selfCity = String(ctx.address || '').split(',')[0].trim();
+  const selfCity = extractCityFromAddress(ctx.address);
 
   const competitors = (Array.isArray(competitorPlaces) ? competitorPlaces : [])
     .filter((p) => {

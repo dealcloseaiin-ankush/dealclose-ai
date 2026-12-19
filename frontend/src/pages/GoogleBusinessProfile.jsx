@@ -996,9 +996,18 @@ export default function GoogleBusinessProfile() {
         <div className="bg-[#101018] border border-blue-500/30 rounded-2xl p-4 space-y-3 overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-black text-white flex items-center gap-1.5">
+              <div className="text-xs font-black text-white flex flex-wrap items-center gap-1.5">
                 <Link2 size={14} className="text-blue-400 shrink-0" />
                 <span className="break-words">Live Google Business Account (Posts, Review Replies &amp; AI Auto-Fill)</span>
+                {hudData?.liveApiStatus && (
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    hudData.liveApiStatus.placesApiActive
+                      ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                      : 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                  }`}>
+                    {hudData.liveApiStatus.placesApiActive ? '✅ Google Places Key Live' : '⚠️ Places Key Pending (SerpAPI Active)'}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-gray-400 mt-0.5 break-words">
                 {gbpStatus.connected
@@ -1028,6 +1037,15 @@ export default function GoogleBusinessProfile() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadOverviewHud(activeWorkspaceId || 'main')}
+                disabled={loadingHud}
+                className="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={loadingHud ? 'animate-spin' : ''} />
+                {loadingHud ? 'Checking...' : 'Check Live APIs & Refresh HUD'}
+              </button>
               {gbpStatus.connected ? (
                 <>
                   <button
@@ -2651,8 +2669,10 @@ export default function GoogleBusinessProfile() {
                   {/* Top Local Competitors */}
                   <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
-                      <span className="text-[10px] text-gray-400">Kisi bhi shop par click karke poora address &amp; details dekhein</span>
+                      <div>
+                        <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
+                        <div className="text-[10px] text-gray-400">Kisi bhi shop par click karke poora address &amp; details dekhein</div>
+                      </div>
                     </div>
                     {phase2Data.competitors?.length > 0 ? (
                       <div className="space-y-2">
@@ -2665,22 +2685,22 @@ export default function GoogleBusinessProfile() {
                               value: `Shop Name: ${comp.name}\nAddress / City: ${comp.address || 'Not listed by Google'}\nPhone: ${comp.phoneNumber || 'N/A'}\nRating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)\nComparison vs Your Shop: ${comp.reviewsDiff > 0 ? `Inke paas aapse ${comp.reviewsDiff} zyada reviews hain` : `Aap inse ${Math.abs(comp.reviewsDiff)} reviews aage hain`}${comp.mapsUrl ? `\n\nGoogle Maps Link:\n${comp.mapsUrl}` : ''}`,
                               editable: false
                             })}
-                            className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-amber-500/40 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
+                            className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-amber-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors"
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="font-bold text-white flex items-center gap-1.5">
-                                <span className="truncate">#{comp.rank} {comp.name}</span>
+                            <div className="w-full sm:flex-1 min-w-0">
+                              <div className="font-bold text-white flex items-center gap-1.5 leading-snug">
+                                <span className="break-words">#{comp.rank} {comp.name}</span>
                                 <Maximize2 size={10} className="text-gray-500 shrink-0" />
                               </div>
-                              <div className="text-[10px] text-gray-400 break-words mt-0.5">
+                              <div className="text-[11px] text-gray-400 break-words mt-1 leading-relaxed">
                                 📍 {comp.address || 'City/Address Google Maps link me dekhein'}
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-[11px]">
-                              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-bold">
+                              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-bold whitespace-nowrap">
                                 {comp.rating || '-'}★ ({comp.reviewCount} reviews)
                               </span>
-                              <span className={`px-2 py-0.5 rounded-lg font-bold ${
+                              <span className={`px-2 py-0.5 rounded-lg font-bold whitespace-nowrap ${
                                 comp.reviewsDiff > 0 ? 'bg-rose-950/60 text-rose-300' : 'bg-emerald-950/60 text-emerald-300'
                               }`}>
                                 {comp.reviewsDiff > 0 ? `-${comp.reviewsDiff} behind` : `+${Math.abs(comp.reviewsDiff)} ahead`}
@@ -2689,7 +2709,7 @@ export default function GoogleBusinessProfile() {
                                 <button
                                   type="button"
                                   onClick={(e) => { e.stopPropagation(); openExternalLink(comp.mapsUrl); }}
-                                  className="px-2 py-0.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 font-bold text-[10px] flex items-center gap-1"
+                                  className="px-2 py-0.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 font-bold text-[10px] flex items-center gap-1 whitespace-nowrap"
                                 >
                                   Maps <ExternalLink size={10} />
                                 </button>

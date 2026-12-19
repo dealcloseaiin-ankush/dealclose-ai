@@ -809,7 +809,7 @@ exports.getGbpPhase2Insights = async (req, res) => {
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
 
     const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
-    const cityPart = String(ctx.address || '').split(',')[0].trim() || user.city || '';
+    const cityPart = googleBusinessService.extractCityAndStateFromAddress(ctx.address, user.city);
     const catPart = String(ctx.category || 'Hardware Store').split(/[,&/]+/)[0].trim();
     const compQuery = (req.query.query || `${catPart} ${cityPart}`).trim() || ctx.businessName;
 

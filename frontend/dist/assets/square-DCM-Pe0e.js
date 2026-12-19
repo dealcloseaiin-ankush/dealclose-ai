@@ -1,0 +1,1 @@
+import{h as e}from"./index-t0Np6H_Y.js";const t=[["rect",{width:"18",height:"18",x:"3",y:"3",rx:"2",key:"afitv7"}]],r=e("square",t);export{r as S};
