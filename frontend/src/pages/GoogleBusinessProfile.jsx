@@ -506,7 +506,9 @@ export default function GoogleBusinessProfile() {
         lastRatingSyncedAt: card.lastRatingSyncedAt || null,
         activeWhatsappPhone: dbUser.whatsappConfig?.displayPhoneNumber || dbUser.ownerPhone || dbUser.phone || ''
       });
-      setSearchQuery([bizName, dbUser.city].filter(Boolean).join(' ').trim());
+      const rawCity = dbUser.city && !/^local\s*city$/i.test(String(dbUser.city).trim()) ? String(dbUser.city).trim() : '';
+      const qCity = rawCity && !bizName.toLowerCase().includes(rawCity.toLowerCase()) ? rawCity : '';
+      setSearchQuery([bizName, qCity].filter(Boolean).join(' ').trim());
     } else {
       const ws = (dbUser.workspaces || []).find(
         (w) => String(w._id) === String(activeWorkspaceId)
@@ -526,7 +528,10 @@ export default function GoogleBusinessProfile() {
         lastRatingSyncedAt: card.lastRatingSyncedAt || null,
         activeWhatsappPhone: ws?.whatsappConfig?.displayPhoneNumber || ws?.ownerPhone || ws?.phone || dbUser.whatsappConfig?.displayPhoneNumber || dbUser.ownerPhone || ''
       });
-      setSearchQuery([bizName, ws?.city || dbUser.city].filter(Boolean).join(' ').trim());
+      const wsCityRaw = ws?.city || dbUser.city || '';
+      const cleanWsCity = wsCityRaw && !/^local\s*city$/i.test(String(wsCityRaw).trim()) ? String(wsCityRaw).trim() : '';
+      const qCity = cleanWsCity && !bizName.toLowerCase().includes(cleanWsCity.toLowerCase()) ? cleanWsCity : '';
+      setSearchQuery([bizName, qCity].filter(Boolean).join(' ').trim());
     }
     setSearchResults([]);
   }, [dbUser, activeWorkspaceId]);
@@ -686,9 +691,20 @@ export default function GoogleBusinessProfile() {
     setTimeout(() => setCopiedKey(''), 2000);
   };
 
+  const resolvedDisplayCity = (() => {
+    const raw = String(dbUser?.city || '').trim();
+    if (raw && !/^local\s*city$/i.test(raw)) return raw;
+    const addrParts = String(form.address || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s && !/india|\d{6}/i.test(s));
+    if (addrParts.length >= 2) return addrParts[addrParts.length - 2];
+    return addrParts[0] || 'town';
+  })();
+
   const sampleReviewTemplates = [
     `Outstanding experience at ${form.businessName}! Very helpful team, genuine pricing, and great quality. Highly recommended! ⭐⭐⭐⭐⭐`,
-    `Best service in ${dbUser?.city || 'town'}! Quick response and awesome support at ${form.businessName}. 👍`,
+    `Best service in ${resolvedDisplayCity}! Quick response and awesome support at ${form.businessName}. 👍`,
     `Visited ${form.businessName} — super transparent dealing and timely delivery. 5 Stars! 🌟`
   ];
 
