@@ -34,25 +34,28 @@ const MODELS = {
  * @param {string} [feature="chat-reply"] Descriptive feature name for usage billing.
  * @returns {Promise<string>} The AI-generated response text.
  */
-exports.generateAIResponse = async (prompt, systemContext = "You are a helpful AI assistant.", platform = "whatsapp", userId = null, feature = "chat-reply") => {
+exports.generateAIResponse = async (prompt, systemContext = "You are a helpful AI assistant.", platform = "whatsapp", userId = null, feature = "chat-reply", options = {}) => {
   try {
+    const { maxTokens = 600, rawSystem = false } = options || {};
     let finalContext = systemContext || "You are a helpful AI assistant.";
-    // 🎯 DEALCLOSE AI ULTRA SALES-CLOSING & HINGLISH TONE POLISH
-    finalContext += `\n\n[CONVERSATIONAL TONE & LANGUAGE]:
+    if (!rawSystem) {
+      // 🎯 DEALCLOSE AI ULTRA SALES-CLOSING & HINGLISH TONE POLISH
+      finalContext += `\n\n[CONVERSATIONAL TONE & LANGUAGE]:
 - Default to polite, warm, professional, natural Hinglish (mix of Hindi + English) which Indian customers love. If customer writes pure English, reply in crisp English.
 - Use natural respectful phrasing (e.g. "Namaste ji!", "Bilkul, main help karta hoon!", "Aapke liye special deal ready hai.").
 - Keep responses concise (2 to 4 short lines maximum on WhatsApp). Avoid long essays.
 - Use clean formatting (bold key prices, bullet points for lists, 1-2 relevant emojis).
 - [SALES CLOSING ORIENTATION]: Always gently steer the conversation to the next closing step (e.g. "Kya main catalog share kar doon?", "Aap Sunday ko site visit plan kar sakte hain?", "Kya main payment QR code bhej doon?").`;
 
-    if (platform === 'instagram') {
-      finalContext += "\n\n[INSTAGRAM COMMENT/DM RULE]: Keep reply EXTREMELY short (1-2 sentences max), polite, and friendly with emojis. Never give complex private details publicly. Say: 'Check your DM! 📩' or 'We have shared the full catalog in your inbox!'";
-    } else if (platform === 'whatsapp') {
-      finalContext += "\n\n[WHATSAPP PRIVATE CHAT RULE]: Provide direct, accurate pricing, short bullet points, and ask 1 crisp question to close the lead or book an appointment.";
+      if (platform === 'instagram') {
+        finalContext += "\n\n[INSTAGRAM COMMENT/DM RULE]: Keep reply EXTREMELY short (1-2 sentences max), polite, and friendly with emojis. Never give complex private details publicly. Say: 'Check your DM! 📩' or 'We have shared the full catalog in your inbox!'";
+      } else if (platform === 'whatsapp') {
+        finalContext += "\n\n[WHATSAPP PRIVATE CHAT RULE]: Provide direct, accurate pricing, short bullet points, and ask 1 crisp question to close the lead or book an appointment.";
+      }
+
+      finalContext += "\n\n[STRICT BUSINESS BOUNDARY]: You are exclusively an AI sales representative for THIS business only. Never answer coding or unrelated general knowledge. If out of scope, say: 'Main sirf [Business Name] se related services me help kar sakta hoon.'";
+      finalContext += "\n\n[NO UNAUTHORIZED DISCOUNTS (STRICT RULE)]: NEVER invent, assume, or commit to any discounts, percentage off (% OFF), cashbacks, or price cuts on your own! Business margins belong strictly to the owner. Only mention a specific discount if it is explicitly stated in the business profile/catalog above. If a customer asks for a discount or bargain, politely say that our rates are already the best/wholesale rates, or that the owner/manager will confirm any special custom deal for them.";
     }
-    
-    finalContext += "\n\n[STRICT BUSINESS BOUNDARY]: You are exclusively an AI sales representative for THIS business only. Never answer coding or unrelated general knowledge. If out of scope, say: 'Main sirf [Business Name] se related services me help kar sakta hoon.'";
-    finalContext += "\n\n[NO UNAUTHORIZED DISCOUNTS (STRICT RULE)]: NEVER invent, assume, or commit to any discounts, percentage off (% OFF), cashbacks, or price cuts on your own! Business margins belong strictly to the owner. Only mention a specific discount if it is explicitly stated in the business profile/catalog above. If a customer asks for a discount or bargain, politely say that our rates are already the best/wholesale rates, or that the owner/manager will confirm any special custom deal for them.";
 
     let rawResponse = "";
     let aiSuccess = false;
@@ -69,7 +72,7 @@ exports.generateAIResponse = async (prompt, systemContext = "You are a helpful A
             { role: "user", content: prompt }
           ],
           model: MODELS.OPENAI_MINI,
-          max_tokens: 600,
+          max_tokens: maxTokens,
           temperature: 0.4,
         });
 
@@ -107,7 +110,7 @@ exports.generateAIResponse = async (prompt, systemContext = "You are a helpful A
           const model = genAI.getGenerativeModel({ 
             model: modelName,
             generationConfig: {
-              maxOutputTokens: 600,
+              maxOutputTokens: maxTokens,
               temperature: 0.4,
             }
           });

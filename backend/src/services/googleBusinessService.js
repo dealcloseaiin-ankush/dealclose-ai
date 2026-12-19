@@ -483,6 +483,7 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
   const logo = card.logo || card.avatarUrl || ws?.logoUrl || ws?.logo || user.brandKit?.logoUrl || user.brandKit?.logo || user.logoUrl || '';
   const coverPhoto = card.banner || card.coverPhoto || card.coverUrl || '';
   const gbpPhotos = Array.isArray(card.gbpPhotos) ? card.gbpPhotos : [];
+  const savedGbpPosts = Array.isArray(card.savedGbpPosts) ? card.savedGbpPosts : [];
   const googleRating = Number(card.googleRating || 0);
   const googleReviewCount = Number(card.googleReviewCount || card.userRatingCount || 0);
   const secondaryCategories = Array.isArray(card.secondaryCategories) && card.secondaryCategories.length > 0
@@ -518,6 +519,7 @@ exports.buildBusinessContext = (user, workspaceId = 'main') => {
     logo,
     coverPhoto,
     gbpPhotos,
+    savedGbpPosts,
     googleRating,
     googleReviewCount,
     secondaryCategories,
@@ -618,6 +620,7 @@ exports.auditProfileAndGenerateFill = async ({
   ctx,
   liveLocation = null,
   placesMatch = null,
+  mediaSummary = null,
   localPostsCount = 0,
   socialPostsCount = 0,
   reviewsSummary = null,
@@ -647,7 +650,10 @@ exports.auditProfileAndGenerateFill = async ({
   const productsList = Array.isArray(ctx.products) ? ctx.products : [];
   const savedServicesCount = Array.isArray(ctx.suggestedServices) ? ctx.suggestedServices.length : 0;
   const catalogTotalCount = productsList.length + savedServicesCount;
-  const totalPosts = Number(localPostsCount || 0) + Number(socialPostsCount || 0);
+  const liveGooglePostsCount = Number(localPostsCount || 0);
+  const queuedPostsCount = Array.isArray(ctx.savedGbpPosts) ? ctx.savedGbpPosts.length : 0;
+  const totalPosts = liveGooglePostsCount;
+  const liveGooglePhotosCount = Math.max(Number(mediaSummary?.totalPhotos || 0), Number(placesMatch?.photoCount || 0));
   const totalReviews = Number(reviewsSummary?.totalReviewCount || placesMatch?.userRatingCount || ctx.googleReviewCount || 0);
   const avgRating = Number(reviewsSummary?.averageRating || placesMatch?.rating || ctx.googleRating || 0);
   const repliedReviewsCount = Array.isArray(reviewsSummary?.reviews)
@@ -670,11 +676,47 @@ exports.auditProfileAndGenerateFill = async ({
     { key: 'placeId', pillar: 'Google Linking', aiAutoFill: 'partial', label: '11. Google Place ID Linked', ok: hasPlaceId, value: effectivePlaceId || 'Not Linked' },
     { key: 'maps_url', pillar: 'Google Linking', aiAutoFill: 'partial', label: '12. Google Maps Direction Pin', ok: Boolean(effectiveMapsUrl), value: effectiveMapsUrl ? 'Maps Pin Active' : 'Missing' },
     { key: 'review_link', pillar: 'Reviews & Trust', aiAutoFill: true, label: '13. Direct Google Review Booster Link', ok: Boolean(effectiveReviewLink), value: effectiveReviewLink ? 'Booster Link Ready' : 'Needs Place ID / Link' },
-    { key: 'logo_photo', pillar: 'Photos & Media', aiAutoFill: false, label: '14. Business Logo Uploaded', ok: Boolean(ctx.logo), value: ctx.logo ? 'Logo Set' : 'Upload Real Logo' },
-    { key: 'cover_photo', pillar: 'Photos & Media', aiAutoFill: false, label: '15. Shop Front / Cover Photo', ok: Boolean(ctx.coverPhoto), value: ctx.coverPhoto ? 'Cover Set' : 'Upload Real Shop Exterior Photo' },
+    {
+      key: 'logo_photo',
+      pillar: 'Photos & Media',
+      aiAutoFill: false,
+      label: '14. Business Logo Uploaded',
+      ok: liveGooglePhotosCount > 0,
+      savedInDealClose: Boolean(ctx.logo),
+      value: liveGooglePhotosCount > 0
+        ? 'Live on Google ✅'
+        : ctx.logo
+          ? '⏳ DealClose me saved hai — Live Google par upload quota approval ke baad jayega'
+          : 'Upload Real Logo'
+    },
+    {
+      key: 'cover_photo',
+      pillar: 'Photos & Media',
+      aiAutoFill: false,
+      label: '15. Shop Front / Cover Photo',
+      ok: liveGooglePhotosCount > 0,
+      savedInDealClose: Boolean(ctx.coverPhoto),
+      value: liveGooglePhotosCount > 0
+        ? 'Live on Google ✅'
+        : ctx.coverPhoto
+          ? '⏳ DealClose me saved hai — Live Google Maps par push pending hai'
+          : 'Upload Real Shop Exterior Photo'
+    },
     { key: 'product_catalog', pillar: 'Catalog & Services', aiAutoFill: true, label: '16. Products / Services Catalog (>=3 items)', ok: catalogTotalCount >= 3, value: catalogTotalCount > 0 ? `${catalogTotalCount} item(s)/service(s) listed` : '0 items (AI can draft catalog)' },
     { key: 'service_highlights', pillar: 'Catalog & Services', aiAutoFill: true, label: '17. Services & Wholesale/Retail USP', ok: Boolean(ctx.aiRules || effectiveDesc.length >= 150 || (ctx.seoKeywords || []).length > 0), value: (ctx.aiRules || effectiveDesc.length >= 150 || (ctx.seoKeywords || []).length > 0) ? 'Configured' : 'Needs Services Summary' },
-    { key: 'weekly_posts', pillar: 'Posts & Activity', aiAutoFill: true, label: '18. Active Google Business Updates/Posts', ok: totalPosts > 0, value: totalPosts > 0 ? `${totalPosts} post(s) tracked` : '0 active posts (AI ready to draft)' },
+    {
+      key: 'weekly_posts',
+      pillar: 'Posts & Activity',
+      aiAutoFill: true,
+      label: '18. Active Google Business Updates/Posts',
+      ok: liveGooglePostsCount > 0,
+      savedInDealClose: queuedPostsCount > 0 || Number(socialPostsCount || 0) > 0,
+      value: liveGooglePostsCount > 0
+        ? `${liveGooglePostsCount} live post(s) on Google ✅`
+        : queuedPostsCount > 0
+          ? `⏳ ${queuedPostsCount} post DealClose Queue me saved (Live Google publish pending)`
+          : '0 live Google posts (Posts tab me AI Draft banayein)'
+    },
     { key: 'post_cta', pillar: 'Posts & Activity', aiAutoFill: true, label: '19. Post Call-to-Action Button Ready', ok: Boolean(effectiveWebsite || effectivePhone), value: effectiveWebsite ? 'Learn More / Order CTA Ready' : 'Needs Link' },
     { key: 'review_strength', pillar: 'Reviews & Trust', aiAutoFill: 'partial', label: '20. Customer Review Count & Rating', ok: totalReviews >= 10 && avgRating >= 4.0, value: totalReviews > 0 ? `${avgRating || '-'}★ (${totalReviews} reviews)` : 'No synced reviews yet' },
     { key: 'review_replies', pillar: 'Reviews & Trust', aiAutoFill: true, label: '21. Owner Replies to Reviews', ok: hasReviews ? repliedReviewsCount === reviewsSummary.reviews.length : false, value: hasReviews ? `${repliedReviewsCount}/${reviewsSummary.reviews.length} replied` : 'Pending Live GBP Sync / Auto-Reply Ready' },
@@ -682,7 +724,9 @@ exports.auditProfileAndGenerateFill = async ({
   ];
 
   const completed = checks.filter((c) => c.ok).length;
+  const dealCloseReadyCompleted = checks.filter((c) => c.ok || c.savedInDealClose).length;
   const score = Math.round((completed / checks.length) * 100);
+  const dealCloseReadyScore = Math.round((dealCloseReadyCompleted / checks.length) * 100);
   const missingItems = checks.filter((c) => !c.ok).map((c) => c.label);
   const aiAutoCompletableMissing = checks.filter((c) => !c.ok && (c.aiAutoFill === true || c.aiAutoFill === 'partial')).map((c) => c.label);
   const manualOnlyMissing = checks.filter((c) => !c.ok && c.aiAutoFill === false).map((c) => c.label);
@@ -782,7 +826,7 @@ Return STRICT valid JSON only (no markdown fences) with keys:
   ],
   "suggestedServices": ["4 key products/services to list on GBP"]
 }`;
-    const raw = await aiService.generateAIResponse(prompt, 'Return strict JSON only.', 'whatsapp', userId, 'gbp-audit');
+    const raw = await aiService.generateAIResponse(prompt, 'Return strict JSON only.', 'whatsapp', userId, 'gbp-audit', { maxTokens: 1500, rawSystem: true });
     const cleanedRaw = String(raw || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
     const jsonMatch = cleanedRaw.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
@@ -813,6 +857,8 @@ Return STRICT valid JSON only (no markdown fences) with keys:
   return {
     score,
     completed,
+    dealCloseReadyScore,
+    dealCloseReadyCompleted,
     total: checks.length,
     auditStandard: '22-Point Grexa-Style GBP Audit (108-Factor Core)',
     checks,
@@ -889,7 +935,7 @@ Rules:
 - Return ONLY the clean ready-to-publish Google Post text.`;
 
   try {
-    const postText = await aiService.generateAIResponse(prompt, `You write policy-safe local SEO posts for ${ctx.businessName}. Never include hashtags, phone numbers, URLs, or spam words.`, 'whatsapp', userId, 'gbp-post-writer');
+    const postText = await aiService.generateAIResponse(prompt, `You write policy-safe local SEO posts for ${ctx.businessName}. Never include hashtags, phone numbers, URLs, or spam words.`, 'whatsapp', userId, 'gbp-post-writer', { maxTokens: 700, rawSystem: true });
     if (postText && String(postText).trim()) {
       const checked = sanitizeAndValidateGbpPost(String(postText).trim());
       if (checked.allowed && checked.cleanedSummary) {
@@ -1069,11 +1115,10 @@ exports.buildRankCommandSummary = ({
   const lastPostTs = sortedPostTs[0] || null;
   const daysSinceLastPost = lastPostTs ? Math.max(0, Math.floor((Date.now() - lastPostTs) / (24 * 60 * 60 * 1000))) : null;
 
-  const localPhotoCount = (Array.isArray(ctx.gbpPhotos) ? ctx.gbpPhotos.length : 0) + (ctx.coverPhoto ? 1 : 0) + (ctx.logo ? 1 : 0);
+  const localSavedPhotos = (Array.isArray(ctx.gbpPhotos) ? ctx.gbpPhotos.length : 0) + (ctx.coverPhoto ? 1 : 0) + (ctx.logo ? 1 : 0);
   const totalPhotos = Math.max(
     Number(mediaSummary?.totalPhotos || 0),
-    Number(placesMatch?.photoCount || 0),
-    localPhotoCount
+    Number(placesMatch?.photoCount || 0)
   );
   const daysSinceLastPhoto = mediaSummary?.daysSinceLastPhoto ?? null;
 
@@ -1153,6 +1198,7 @@ exports.buildRankCommandSummary = ({
       reviewUrl,
       openingHours,
       totalPhotos,
+      localSavedPhotos,
       lastPhotoUploadedAt: mediaSummary?.lastPhotoUploadedAt || null,
       daysSinceLastPhoto,
       samplePhotos: mediaSummary?.samplePhotos || [],

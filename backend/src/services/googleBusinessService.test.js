@@ -76,6 +76,35 @@ describe('googleBusinessService 22-point Grexa-style audit', () => {
       ])
     );
 
+    // Local DealClose logo/cover/queued posts should NOT falsely mark live Google checks as ok
+    const savedLogoUser = {
+      ...user,
+      brandKit: { logoUrl: 'https://cdn.example.com/logo.png' },
+      digitalCardConfig: {
+        ...user.digitalCardConfig,
+        coverPhoto: 'https://cdn.example.com/cover.png',
+        savedGbpPosts: [{ id: 'p1', summary: 'Queued post' }]
+      }
+    };
+    const savedLogoCtx = googleBusinessService.buildBusinessContext(savedLogoUser, 'main');
+    const honestReport = await googleBusinessService.auditProfileAndGenerateFill({
+      userId: user._id,
+      ctx: savedLogoCtx,
+      localPostsCount: 0,
+      socialPostsCount: 5,
+      skipAiRewrite: true
+    });
+    const logoCheck = honestReport.checks.find((c) => c.key === 'logo_photo');
+    const coverCheck = honestReport.checks.find((c) => c.key === 'cover_photo');
+    const postCheck = honestReport.checks.find((c) => c.key === 'weekly_posts');
+    expect(logoCheck.ok).toBe(false);
+    expect(logoCheck.savedInDealClose).toBe(true);
+    expect(coverCheck.ok).toBe(false);
+    expect(coverCheck.savedInDealClose).toBe(true);
+    expect(postCheck.ok).toBe(false);
+    expect(postCheck.savedInDealClose).toBe(true);
+    expect(honestReport.dealCloseReadyCompleted).toBeGreaterThan(honestReport.completed);
+
     // Simulate post-apply state (what applyGbpProfileFix saves to digitalCardConfig)
     const savedUser = {
       ...user,

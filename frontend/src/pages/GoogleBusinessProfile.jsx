@@ -358,7 +358,7 @@ export default function GoogleBusinessProfile() {
   const handleRunAiAudit = async () => {
     setAuditing(true);
     try {
-      const res = await api.post('/gbp/audit', { workspaceId: activeWorkspaceId || 'main' });
+      const res = await api.post('/gbp/audit', { workspaceId: activeWorkspaceId || 'main' }, { timeout: 60000 });
       const data = res.data?.data;
       setAuditData(data);
       if (data?.liveWarning) setGbpWarning(data.liveWarning);
@@ -1289,7 +1289,9 @@ export default function GoogleBusinessProfile() {
                       onClick={() => setPhotoModalOpen(true)}
                       className="bg-black/60 hover:bg-black/90 border border-gray-800 hover:border-amber-500/50 rounded-xl p-2 text-center transition-colors"
                     >
-                      <div className="font-black text-white text-xs">{hudData.profileMirror?.totalPhotos || 0} Photos</div>
+                      <div className="font-black text-white text-xs">
+                        {hudData.profileMirror?.totalPhotos || 0} Google Photos
+                      </div>
                       <div className={`mt-0.5 font-bold ${
                         hudData.profileMirror?.daysSinceLastPhoto !== null && hudData.profileMirror.daysSinceLastPhoto > 30
                           ? 'text-rose-400'
@@ -1297,7 +1299,9 @@ export default function GoogleBusinessProfile() {
                       }`}>
                         {hudData.profileMirror?.daysSinceLastPhoto !== null
                           ? `${hudData.profileMirror.daysSinceLastPhoto}d ago · Upload`
-                          : 'Upload fresh +'}
+                          : hudData.profileMirror?.localSavedPhotos > 0
+                            ? `${hudData.profileMirror.localSavedPhotos} in DealClose · +`
+                            : 'Upload fresh +'}
                       </div>
                     </button>
                     <div className="bg-black/60 border border-gray-800 rounded-xl p-2">
@@ -1829,7 +1833,7 @@ export default function GoogleBusinessProfile() {
                       {auditData.auditStandard || '22-Point Grexa-Style GBP Score'}
                     </span>
                     <span className={auditData.score >= 80 ? 'text-emerald-400' : 'text-amber-400'}>
-                      {auditData.score}% ({auditData.completed}/{auditData.total} checks passed)
+                      Live Google: {auditData.score}% ({auditData.completed}/{auditData.total})
                     </span>
                   </div>
                   <div className="h-2 bg-gray-900 rounded-full overflow-hidden">
@@ -1841,8 +1845,13 @@ export default function GoogleBusinessProfile() {
                   {auditData.capabilitiesSummary && (
                     <div className="flex flex-wrap gap-2 text-[10px] pt-1">
                       <span className="px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 font-bold">
-                        ✅ Complete: {auditData.capabilitiesSummary.passed}/{auditData.capabilitiesSummary.totalChecks}
+                        🌐 Live on Google: {auditData.capabilitiesSummary.passed}/{auditData.capabilitiesSummary.totalChecks} ({auditData.score}%)
                       </span>
+                      {typeof auditData.dealCloseReadyCompleted === 'number' && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 font-bold">
+                          📦 DealClose Saved &amp; Ready: {auditData.dealCloseReadyCompleted}/{auditData.capabilitiesSummary.totalChecks} ({auditData.dealCloseReadyScore}%)
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-full bg-purple-950/60 border border-purple-500/30 text-purple-300 font-bold">
                         ✨ AI Auto-Fillable Gaps: {auditData.capabilitiesSummary.aiCanFixCount}
                       </span>
@@ -1868,7 +1877,7 @@ export default function GoogleBusinessProfile() {
                             } else {
                               setExpandModal({
                                 title: c.label,
-                                subtitle: `${c.pillar || 'GBP Factor'} · ${c.ok ? '✅ Complete' : '⚠️ Needs Action'}`,
+                                subtitle: `${c.pillar || 'GBP Factor'} · ${c.ok ? '✅ Live on Google' : c.savedInDealClose ? '⏳ Saved in DealClose (Google Pending)' : '⚠️ Needs Action'}`,
                                 value: String(c.value || 'No details yet'),
                                 editable: false
                               });
@@ -1876,7 +1885,7 @@ export default function GoogleBusinessProfile() {
                           }}
                           className="flex items-start gap-2 text-[11px] bg-[#0b0b12] border border-gray-800/80 rounded-lg p-2 cursor-pointer hover:border-amber-400/50 transition-colors"
                         >
-                          <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          <span className={`mt-0.5 shrink-0 ${c.ok ? 'text-emerald-400' : c.savedInDealClose ? 'text-cyan-400' : 'text-amber-400'}`}>
                             {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
                           </span>
                           <div className="min-w-0 flex-1">
@@ -1886,11 +1895,17 @@ export default function GoogleBusinessProfile() {
                                 <span className={`text-[9px] px-1.5 py-0.5 rounded shrink-0 font-bold ${
                                   isUploadable
                                     ? 'bg-amber-500 text-black'
-                                    : c.aiAutoFill
-                                      ? 'bg-purple-500/20 text-purple-300'
-                                      : 'bg-gray-800 text-gray-300'
+                                    : c.savedInDealClose
+                                      ? 'bg-cyan-500/20 text-cyan-300'
+                                      : c.aiAutoFill
+                                        ? 'bg-purple-500/20 text-purple-300'
+                                        : 'bg-gray-800 text-gray-300'
                                 }`}>
-                                  {isUploadable ? '📤 Upload →' : c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
+                                  {isUploadable
+                                    ? (c.savedInDealClose ? '⏳ DealClose Only · Upload' : '📤 Upload →')
+                                    : c.savedInDealClose
+                                      ? '⏳ DealClose Queue'
+                                      : c.aiAutoFill === true ? '✨ AI Ready' : c.aiAutoFill === 'partial' ? '🔗 AI+Link' : '📸 Manual'}
                                 </span>
                               ) : (
                                 <Maximize2 size={10} className="text-gray-500 shrink-0" />
@@ -2445,46 +2460,48 @@ export default function GoogleBusinessProfile() {
               {/* Live Google Maps Post Preview Card */}
               <div className="bg-[#0b0b12] border border-blue-500/30 rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-black text-blue-300 uppercase tracking-wider">👁️ Live Google Maps Post Preview (Aisa Dikhega)</span>
+                  <span className="font-black text-blue-300 uppercase tracking-wider">👁️ Live Preview (Sirf Dekhne Ke Liye — Google Par Aisa Dikhega)</span>
                   <span className="text-gray-400">{postDraft.topicType}</span>
                 </div>
-                <div className="bg-white text-gray-900 rounded-xl overflow-hidden shadow-md">
-                  {postDraft.mediaUrl ? (
-                    <img src={postDraft.mediaUrl} alt="Google Post Preview" className="w-full h-44 object-cover bg-gray-100" />
-                  ) : (
-                    <div className="w-full h-24 bg-gradient-to-r from-gray-100 to-gray-200 flex items-center justify-center text-[11px] text-gray-500 font-semibold">
-                      Upar se "Emerald Offer" ya "Shop Cover" click karke Poster image lagayein
-                    </div>
-                  )}
-                  <div className="p-3 space-y-2">
-                    <div className="flex items-center gap-2">
-                      {activeMediaSnapshot.logo ? (
-                        <img src={activeMediaSnapshot.logo} alt="Logo" className="w-7 h-7 rounded-full object-cover border" />
-                      ) : (
-                        <div className="w-7 h-7 rounded-full bg-amber-500 text-black font-black flex items-center justify-center text-xs">
-                          {(form.businessName || 'G')[0]}
+                {(postDraft.summary.trim() || postDraft.mediaUrl.trim()) ? (
+                  <div className="bg-white text-gray-900 rounded-xl overflow-hidden shadow-md">
+                    {postDraft.mediaUrl ? (
+                      <img src={postDraft.mediaUrl} alt="Google Post Preview" className="w-full h-44 object-cover bg-gray-100" />
+                    ) : null}
+                    <div className="p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        {activeMediaSnapshot.logo ? (
+                          <img src={activeMediaSnapshot.logo} alt="Logo" className="w-7 h-7 rounded-full object-cover border" />
+                        ) : (
+                          <div className="w-7 h-7 rounded-full bg-amber-500 text-black font-black flex items-center justify-center text-xs">
+                            {(form.businessName || 'G')[0]}
+                          </div>
+                        )}
+                        <div>
+                          <div className="text-xs font-black text-gray-900 leading-tight">{form.businessName || 'Your Store'}</div>
+                          <div className="text-[10px] text-gray-500">Preview • Google Business Post</div>
                         </div>
-                      )}
-                      <div>
-                        <div className="text-xs font-black text-gray-900 leading-tight">{form.businessName || 'Your Store'}</div>
-                        <div className="text-[10px] text-gray-500">Just now • Google Business Post</div>
+                      </div>
+                      <p className="text-[11px] text-gray-800 whitespace-pre-line leading-relaxed">
+                        {postDraft.summary}
+                      </p>
+                      <div className="pt-1 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => openExternalLink(postDraft.ctaUrl || digitalCardUrl)}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+                        >
+                          {postDraft.ctaType === 'ORDER' ? 'Order Online' : postDraft.ctaType === 'CALL' ? 'Call Now' : postDraft.ctaType === 'SHOP' ? 'Shop' : 'Learn More'} ↗
+                        </button>
+                        <span className="text-[9px] text-gray-400">Live Preview</span>
                       </div>
                     </div>
-                    <p className="text-[11px] text-gray-800 whitespace-pre-line leading-relaxed">
-                      {postDraft.summary || 'Aapka likha hua ya AI-generated Google post text yahan customer ko dikhega...'}
-                    </p>
-                    <div className="pt-1 flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => openExternalLink(postDraft.ctaUrl || digitalCardUrl)}
-                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
-                      >
-                        {postDraft.ctaType === 'ORDER' ? 'Order Online' : postDraft.ctaType === 'CALL' ? 'Call Now' : postDraft.ctaType === 'SHOP' ? 'Shop' : 'Learn More'} ↗
-                      </button>
-                      <span className="text-[9px] text-gray-400">Preview Card</span>
-                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="text-[11px] text-gray-400 py-2">
+                    Upar <strong>AI Write Post</strong> dabayein ya koi <strong>Background Poster Theme</strong> chunein — taiyar post Google par kaisa dikhega woh yahan live dikhega.
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2">

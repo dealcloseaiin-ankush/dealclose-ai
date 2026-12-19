@@ -240,52 +240,53 @@ exports.auditGbpProfile = async (req, res) => {
 
     let liveLocation = null;
     let liveWarning = null;
+    let mediaSummary = null;
     let localPostsCount = 0;
     let reviewsSummary = null;
-    if (accessToken && cfg?.locationName) {
-      try {
-        liveLocation = await googleBusinessService.getLiveLocation(accessToken, cfg.locationName);
-      } catch (err) {
-        liveWarning = googleBusinessService.classifyGbpApiError(err);
-      }
-      if (cfg?.accountName) {
-        try {
-          const posts = await googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName);
-          localPostsCount = Array.isArray(posts) ? posts.length : 0;
-        } catch (_) {}
-        try {
-          reviewsSummary = await googleBusinessService.listReviews(accessToken, cfg.accountName, cfg.locationName);
-        } catch (_) {}
-      }
-    }
-
-    let placesMatch = null;
     const searchQuery = String(req.body.searchQuery || [ctx.businessName, ctx.address].filter(Boolean).join(' ')).trim();
-    if (searchQuery) {
-      try {
-        const placeResults = await googlePlacesService.searchGoogleBusiness(searchQuery);
-        if (Array.isArray(placeResults) && placeResults.length > 0) {
-          placesMatch = placeResults[0];
-        }
-      } catch (_) {}
+
+    const [locSettled, mediaSettled, postsSettled, reviewsSettled, placesSettled, socialPostsCount, keywordInsights] = await Promise.all([
+      accessToken && cfg?.locationName
+        ? googleBusinessService.getLiveLocation(accessToken, cfg.locationName).then((d) => ({ ok: true, d })).catch((e) => ({ ok: false, e }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listLocationMedia(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch(() => ({ ok: false }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listLocalPosts(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch(() => ({ ok: false }))
+        : Promise.resolve({ ok: false }),
+      accessToken && cfg?.accountName && cfg?.locationName
+        ? googleBusinessService.listReviews(accessToken, cfg.accountName, cfg.locationName).then((d) => ({ ok: true, d })).catch(() => ({ ok: false }))
+        : Promise.resolve({ ok: false }),
+      searchQuery
+        ? googlePlacesService.searchGoogleBusiness(searchQuery).then((r) => r?.[0] || null).catch(() => null)
+        : Promise.resolve(null),
+      Post.countDocuments({ userId }).catch(() => 0),
+      googleBusinessService.fetchLiveSearchKeywords({
+        accessToken,
+        locationName: cfg?.locationName || '',
+        businessName: ctx.businessName,
+        category: ctx.category,
+        city: ctx.address,
+        products: ctx.products
+      }).catch(() => ({ realGbpSearchKeywords: [], googleTrendingKeywords: [] }))
+    ]);
+
+    if (locSettled?.ok) {
+      liveLocation = locSettled.d;
+    } else if (locSettled?.e) {
+      liveWarning = googleBusinessService.classifyGbpApiError(locSettled.e);
     }
-
-    const socialPostsCount = await Post.countDocuments({ userId }).catch(() => 0);
-
-    const keywordInsights = await googleBusinessService.fetchLiveSearchKeywords({
-      accessToken,
-      locationName: cfg?.locationName || '',
-      businessName: ctx.businessName,
-      category: ctx.category,
-      city: placesMatch?.address || ctx.address,
-      products: ctx.products
-    }).catch(() => ({ realGbpSearchKeywords: [], googleTrendingKeywords: [] }));
+    if (mediaSettled?.ok) mediaSummary = mediaSettled.d;
+    if (postsSettled?.ok && Array.isArray(postsSettled.d)) localPostsCount = postsSettled.d.length;
+    if (reviewsSettled?.ok) reviewsSummary = reviewsSettled.d;
 
     const audit = await googleBusinessService.auditProfileAndGenerateFill({
       userId,
       ctx,
       liveLocation,
-      placesMatch,
+      placesMatch: placesSettled,
+      mediaSummary,
       localPostsCount,
       socialPostsCount,
       reviewsSummary,
@@ -776,6 +777,7 @@ exports.getGbpOverviewHud = async (req, res) => {
       ctx,
       liveLocation,
       placesMatch,
+      mediaSummary,
       localPostsCount: localPosts.length,
       socialPostsCount: socialCount,
       reviewsSummary,
