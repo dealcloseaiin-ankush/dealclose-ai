@@ -740,9 +740,11 @@ Return STRICT valid JSON only (no markdown fences) with keys:
   "suggestedServices": ["4 key products/services to list on GBP"]
 }`;
     const raw = await aiService.generateAIResponse(prompt, 'Return strict JSON only.', 'whatsapp', userId, 'gbp-audit');
-    const jsonMatch = String(raw || '').match(/\{[\s\S]*\}/);
+    const cleanedRaw = String(raw || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+    const jsonMatch = cleanedRaw.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
+      const safeJsonStr = jsonMatch[0].replace(/,\s*([}\]])/g, '$1');
+      const parsed = JSON.parse(safeJsonStr);
       const parsedDrafts = Array.isArray(parsed.weeklyPostDrafts) && parsed.weeklyPostDrafts.length
         ? parsed.weeklyPostDrafts.map((d) => ({
             ...d,

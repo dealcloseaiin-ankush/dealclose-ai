@@ -813,33 +813,33 @@ export default function GoogleBusinessProfile() {
         </div>
 
         {/* Live Google Business Account OAuth Bar */}
-        <div className="bg-[#101018] border border-blue-500/30 rounded-2xl p-4 space-y-3">
+        <div className="bg-[#101018] border border-blue-500/30 rounded-2xl p-4 space-y-3 overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-black text-white flex items-center gap-1.5">
-                <Link2 size={14} className="text-blue-400" />
-                Live Google Business Account (Posts, Review Replies &amp; AI Auto-Fill)
+                <Link2 size={14} className="text-blue-400 shrink-0" />
+                <span className="break-words">Live Google Business Account (Posts, Review Replies &amp; AI Auto-Fill)</span>
               </div>
-              <p className="text-[11px] text-gray-400 mt-0.5">
+              <p className="text-[11px] text-gray-400 mt-0.5 break-words">
                 {gbpStatus.connected
                   ? `Connected: ${gbpStatus.connectedEmail || 'Google Account'}${gbpStatus.locationTitle ? ` • Location: ${gbpStatus.locationTitle}` : ' (Select location)'}`
                   : 'Apna Google account link karein taaki AI seedhe Google Reviews par reply aur GBP Posts publish kar sake.'}
               </p>
               {!gbpStatus.connected && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-gray-400">
-                  <span>
-                    Redirect URI: <code className="text-blue-300">{`${window.location.origin}/google-business`}</code>
+                  <span className="break-all">
+                    Redirect URI: <code className="text-blue-300 break-all">{`${window.location.origin}/google-business`}</code>
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy('Redirect URI', `${window.location.origin}/google-business`)}
-                    className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-700 text-gray-200 hover:border-blue-500"
+                    className="px-1.5 py-0.5 rounded bg-gray-900 border border-gray-700 text-gray-200 hover:border-blue-500 shrink-0"
                   >
                     Copy URI
                   </button>
                   {gbpStatus.oauthClientHint && (
-                    <span className="text-amber-300/90">
-                      Active OAuth Client: <code>{gbpStatus.oauthClientHint}</code>
+                    <span className="text-amber-300/90 break-all">
+                      Active OAuth Client: <code className="break-all">{gbpStatus.oauthClientHint}</code>
                     </span>
                   )}
                 </div>
@@ -942,13 +942,17 @@ export default function GoogleBusinessProfile() {
           </div>
 
           {gbpWarning?.needsGbpApproval && (
-            <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3 text-[11px] text-amber-200 flex items-start gap-2.5">
+            <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3.5 text-[11px] text-amber-200 flex items-start gap-2.5 overflow-hidden">
               <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="font-bold text-amber-300">Google Cloud GBP API Quota / Approval Check</div>
-                <p>{gbpWarning.helpText}</p>
-                {gbpWarning.message && <p className="text-[10px] text-amber-300/70 font-mono">API Response: {gbpWarning.message}</p>}
-                <p className="text-[10px] text-gray-300">
+                <p className="break-words leading-relaxed">{gbpWarning.helpText}</p>
+                {gbpWarning.message && (
+                  <p className="text-[10px] text-amber-200/80 font-mono break-all bg-black/40 border border-amber-500/20 rounded-lg p-2 leading-relaxed">
+                    API Response: {gbpWarning.message}
+                  </p>
+                )}
+                <p className="text-[10px] text-gray-300 break-words leading-relaxed">
                   Tip: Tab tak neeche <strong>AI Profile Audit</strong>, <strong>AI Review Reply Generator</strong>, aur <strong>AI Google Post Writer</strong> poori tarah kaam karte hain — aur jaise hi Google Cloud par GBP API quota approve hoga, 1-Click live publish &amp; reply bhi turant chal jayega!
                 </p>
               </div>

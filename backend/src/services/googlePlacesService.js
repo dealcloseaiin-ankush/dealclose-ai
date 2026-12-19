@@ -47,7 +47,8 @@ exports.searchGoogleBusiness = async (query) => {
         }));
       }
     } catch (err) {
-      console.warn(`⚠️ [GooglePlacesService] Places API (New) lookup failed: ${err.message}. Falling back to SerpAPI.`);
+      const gErr = err?.response?.data?.error?.message || err.message;
+      console.warn(`⚠️ [GooglePlacesService] Places API (New) lookup failed: ${gErr}. Falling back to SerpAPI.`);
     }
   }
 
