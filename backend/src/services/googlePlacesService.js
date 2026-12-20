@@ -106,34 +106,47 @@ exports.searchGoogleBusiness = async (query) => {
   // 2. Fallback to SerpAPI Google Maps Engine
   if (process.env.SERP_API_KEY) {
     try {
-      const serpUrl = `https://serpapi.com/search.json?engine=google_maps&q=${encodeURIComponent(query)}&api_key=${process.env.SERP_API_KEY}`;
-      const serpRes = await axios.get(serpUrl, { timeout: 8000 });
+      const serpUrl = `https://serpapi.com/search.json?engine=google_maps&q=${encodeURIComponent(query)}&gl=in&hl=en&type=search&api_key=${process.env.SERP_API_KEY}`;
+      const serpRes = await axios.get(serpUrl, { timeout: 9000 });
       const data = serpRes.data;
 
       if (data.local_results && data.local_results.length > 0) {
-        console.log(`✅ [GooglePlacesService] Found ${data.local_results.length} places via SerpAPI fallback`);
-        return data.local_results.map(r => ({
-          placeId: r.place_id || r.data_id || '',
-          name: r.title || '',
-          address: r.address || '',
-          rating: r.rating || 0,
-          userRatingCount: r.reviews || 0,
-          googleMapsUri: r.link || '',
-          phoneNumber: r.phone || '',
-          website: r.website || '',
-          source: 'serp_maps_fallback'
-        }));
+        console.log(`✅ [GooglePlacesService] Found ${data.local_results.length} places via SerpAPI fallback for "${query}"`);
+        return data.local_results.map(r => {
+          const pid = r.place_id || r.data_id || '';
+          const fallbackMaps = r.link || (r.title
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([r.title, r.address].filter(Boolean).join(', '))}${r.place_id ? `&query_place_id=${encodeURIComponent(r.place_id)}` : ''}`
+            : '');
+          return {
+            placeId: pid,
+            name: r.title || '',
+            address: r.address || '',
+            rating: Number(r.rating || 0),
+            userRatingCount: Number(r.reviews || 0),
+            googleMapsUri: fallbackMaps,
+            phoneNumber: r.phone || '',
+            website: r.website || '',
+            primaryType: r.type || (Array.isArray(r.types) ? r.types[0] : '') || '',
+            weekdayHours: r.hours ? [r.hours] : [],
+            photoCount: r.thumbnail ? 1 : 0,
+            source: 'serp_maps_fallback'
+          };
+        });
       } else if (data.place_results) {
         const p = data.place_results;
+        console.log(`✅ [GooglePlacesService] Found exact place_results via SerpAPI fallback for "${query}"`);
         return [{
           placeId: p.place_id || p.data_id || '',
           name: p.title || '',
           address: p.address || '',
-          rating: p.rating || 0,
-          userRatingCount: p.reviews || 0,
-          googleMapsUri: p.link || '',
+          rating: Number(p.rating || 0),
+          userRatingCount: Number(p.reviews || 0),
+          googleMapsUri: p.link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([p.title, p.address].filter(Boolean).join(', '))}`,
           phoneNumber: p.phone || '',
           website: p.website || '',
+          primaryType: p.type || '',
+          weekdayHours: p.hours ? [p.hours] : [],
+          photoCount: Array.isArray(p.images) ? p.images.length : (p.thumbnail ? 1 : 0),
           source: 'serp_maps_fallback'
         }];
       }

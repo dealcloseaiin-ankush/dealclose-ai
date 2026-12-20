@@ -812,8 +812,11 @@ exports.getGbpPhase2Insights = async (req, res) => {
 
     const ctx = googleBusinessService.buildBusinessContext(user, workspaceId);
     const cityPart = googleBusinessService.extractCityAndStateFromAddress(ctx.address, user.city);
-    const catPart = String(ctx.category || 'Hardware Store').split(/[,&/]+/)[0].trim();
-    const compQuery = (req.query.query || `${catPart} ${cityPart}`).trim() || ctx.businessName;
+    const rawCatPart = String(ctx.category || 'Hardware Store').split(/[,&/]+/)[0].trim();
+    const normalizedCat = /(store|shop|dealer|supplier|showroom|center|centre|clinic|salon|restaurant|agency)/i.test(rawCatPart)
+      ? rawCatPart
+      : `${rawCatPart} store`;
+    const compQuery = String(req.query.query || (cityPart ? `${normalizedCat} in ${cityPart}` : normalizedCat)).trim() || ctx.businessName;
 
     const competitorPlaces = compQuery
       ? await googlePlacesService.searchGoogleBusiness(compQuery).catch(() => [])
@@ -825,7 +828,12 @@ exports.getGbpPhase2Insights = async (req, res) => {
       keywords: ctx.seoKeywords
     });
 
-    res.json({ success: true, queryUsed: compQuery, data });
+    res.json({
+      success: true,
+      queryUsed: compQuery,
+      competitorSource: competitorPlaces[0]?.source || 'none',
+      data
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message || 'Failed to load Phase 2 competitor insights.' });
   }

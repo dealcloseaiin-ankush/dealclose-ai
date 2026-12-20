@@ -1254,28 +1254,41 @@ exports.buildPhase2CompetitorsAndRank = ({
   const selfDesc = String(ctx.description || '').toLowerCase();
   const selfCity = extractCityFromAddress(ctx.address);
 
-  const competitors = (Array.isArray(competitorPlaces) ? competitorPlaces : [])
+  const selfCityLower = String(selfCity || '').trim().toLowerCase();
+  const filteredPlaces = (Array.isArray(competitorPlaces) ? competitorPlaces : [])
     .filter((p) => {
       if (!p?.name) return false;
       if (selfPlaceId && p.placeId && String(p.placeId) === selfPlaceId) return false;
       if (cleanSelfName && String(p.name).trim().toLowerCase() === cleanSelfName) return false;
       return true;
     })
-    .slice(0, 5)
+    .sort((a, b) => {
+      const aCityHit = selfCityLower && `${a.address || ''} ${a.name || ''}`.toLowerCase().includes(selfCityLower) ? 1 : 0;
+      const bCityHit = selfCityLower && `${b.address || ''} ${b.name || ''}`.toLowerCase().includes(selfCityLower) ? 1 : 0;
+      if (bCityHit !== aCityHit) return bCityHit - aCityHit;
+      return Number(b.userRatingCount || 0) - Number(a.userRatingCount || 0);
+    });
+
+  const competitors = filteredPlaces
+    .slice(0, 6)
     .map((p, idx) => {
       const compReviews = Number(p.userRatingCount || 0);
       const compRating = Number(p.rating || 0);
+      const fallbackMaps = p.googleMapsUri || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([p.name, p.address || selfCity].filter(Boolean).join(', '))}`;
       return {
         rank: idx + 1,
         placeId: p.placeId || '',
         name: p.name,
         address: p.address || '',
+        category: p.primaryType || '',
+        openingHours: Array.isArray(p.weekdayHours) ? p.weekdayHours[0] || '' : '',
         rating: compRating,
         reviewCount: compReviews,
         photoCount: Number(p.photoCount || 0),
         website: p.website || '',
         phoneNumber: p.phoneNumber || '',
-        mapsUrl: p.googleMapsUri || '',
+        mapsUrl: fallbackMaps,
+        source: p.source || 'serp_maps_fallback',
         reviewsDiff: compReviews - selfReviews,
         ratingDiff: Number((compRating - selfRating).toFixed(1))
       };

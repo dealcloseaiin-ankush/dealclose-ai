@@ -62,6 +62,7 @@ export default function GoogleBusinessProfile() {
   const [hudData, setHudData] = useState(null);
   const [loadingHud, setLoadingHud] = useState(false);
   const [phase2Data, setPhase2Data] = useState(null);
+  const [compSearchQuery, setCompSearchQuery] = useState('');
   const [loadingPhase2, setLoadingPhase2] = useState(false);
   const [savingCitations, setSavingCitations] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
@@ -157,12 +158,19 @@ export default function GoogleBusinessProfile() {
     }
   };
 
-  const loadPhase2Insights = async (wsId = activeWorkspaceId || 'main') => {
+  const loadPhase2Insights = async (wsId = activeWorkspaceId || 'main', customQuery = '') => {
     setLoadingPhase2(true);
     try {
-      const res = await api.get('/gbp/phase2-insights', { params: { workspaceId: wsId || 'main' } });
+      const params = { workspaceId: wsId || 'main' };
+      if (String(customQuery || '').trim()) params.query = String(customQuery).trim();
+      const res = await api.get('/gbp/phase2-insights', { params });
       if (res.data?.success && res.data?.data) {
-        setPhase2Data(res.data.data);
+        setPhase2Data({
+          ...res.data.data,
+          queryUsed: res.data.queryUsed || '',
+          competitorSource: res.data.competitorSource || ''
+        });
+        if (!customQuery && res.data.queryUsed) setCompSearchQuery(res.data.queryUsed);
       }
     } catch (err) {
       toast.error('Competitors & Rank insights load karne me error aaya.');
@@ -2706,13 +2714,44 @@ export default function GoogleBusinessProfile() {
                   </div>
 
                   {/* Top Local Competitors */}
-                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                  <div className="bg-black/50 border border-gray-800 rounded-xl p-3.5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-xs font-black text-amber-300">🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</div>
-                        <div className="text-[10px] text-gray-400">Kisi bhi shop par click karke poora address &amp; details dekhein</div>
+                        <div className="text-xs font-black text-amber-300 flex flex-wrap items-center gap-2">
+                          <span>🥇 Top Local Google Maps Competitors (Same City &amp; Niche)</span>
+                          {phase2Data.competitorSource && phase2Data.competitorSource !== 'none' && (
+                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 font-bold">
+                              {phase2Data.competitorSource === 'google_places_api' ? 'Google Places Live' : 'SerpAPI Maps Live'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-gray-400">Kisi bhi shop par click karke phone, timing, category aur poora address dekhein</div>
                       </div>
                     </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        loadPhase2Insights(activeWorkspaceId || 'main', compSearchQuery);
+                      }}
+                      className="flex flex-col sm:flex-row gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={compSearchQuery}
+                        onChange={(e) => setCompSearchQuery(e.target.value)}
+                        placeholder="e.g. Paint store in Sarangarh, Chhattisgarh"
+                        className="flex-1 bg-black border border-gray-700 rounded-xl px-3 py-1.5 text-[11px] text-white focus:outline-none focus:border-amber-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={loadingPhase2}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-bold text-[11px] shrink-0 disabled:opacity-50"
+                      >
+                        {loadingPhase2 ? 'Searching...' : 'Search Competitors 🔍'}
+                      </button>
+                    </form>
+
                     {phase2Data.competitors?.length > 0 ? (
                       <div className="space-y-2">
                         {phase2Data.competitors.map((comp) => (
@@ -2720,8 +2759,8 @@ export default function GoogleBusinessProfile() {
                             key={comp.placeId || comp.name}
                             onClick={() => setExpandModal({
                               title: `#${comp.rank} ${comp.name}`,
-                              subtitle: `Google Rating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)`,
-                              value: `Shop Name: ${comp.name}\nAddress / City: ${comp.address || 'Not listed by Google'}\nPhone: ${comp.phoneNumber || 'N/A'}\nRating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)\nComparison vs Your Shop: ${comp.reviewsDiff > 0 ? `Inke paas aapse ${comp.reviewsDiff} zyada reviews hain` : `Aap inse ${Math.abs(comp.reviewsDiff)} reviews aage hain`}${comp.mapsUrl ? `\n\nGoogle Maps Link:\n${comp.mapsUrl}` : ''}`,
+                              subtitle: `Google Rating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)${comp.category ? ` · ${comp.category}` : ''}`,
+                              value: `Shop Name: ${comp.name}\nCategory: ${comp.category || 'N/A'}\nAddress / City: ${comp.address || 'Not listed by Google'}\nPhone: ${comp.phoneNumber || 'N/A'}\nTimings: ${comp.openingHours || 'N/A'}\nRating: ${comp.rating || '-'}★ (${comp.reviewCount} reviews)\nComparison vs Your Shop: ${comp.reviewsDiff > 0 ? `Inke paas aapse ${comp.reviewsDiff} zyada reviews hain` : `Aap inse ${Math.abs(comp.reviewsDiff)} reviews aage hain`}${comp.website ? `\nWebsite: ${comp.website}` : ''}${comp.mapsUrl ? `\n\nGoogle Maps Link:\n${comp.mapsUrl}` : ''}`,
                               editable: false
                             })}
                             className="bg-[#0b0b12] hover:bg-black border border-gray-800 hover:border-amber-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors"
@@ -2731,9 +2770,18 @@ export default function GoogleBusinessProfile() {
                                 <span className="break-words">#{comp.rank} {comp.name}</span>
                                 <Maximize2 size={10} className="text-gray-500 shrink-0" />
                               </div>
+                              {comp.category && (
+                                <div className="text-[10px] text-purple-300 mt-0.5">{comp.category}</div>
+                              )}
                               <div className="text-[11px] text-gray-400 break-words mt-1 leading-relaxed">
                                 📍 {comp.address || 'City/Address Google Maps link me dekhein'}
                               </div>
+                              {(comp.phoneNumber || comp.openingHours) && (
+                                <div className="text-[10px] text-gray-500 mt-0.5 flex flex-wrap gap-2">
+                                  {comp.phoneNumber && <span>📞 {comp.phoneNumber}</span>}
+                                  {comp.openingHours && <span>🕒 {comp.openingHours}</span>}
+                                </div>
+                              )}
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-[11px]">
                               <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 font-bold whitespace-nowrap">
