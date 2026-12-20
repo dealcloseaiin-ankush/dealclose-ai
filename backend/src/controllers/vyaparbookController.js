@@ -1,6 +1,8 @@
 const vyaparbookService = require('../services/vyaparbookService');
 const Lead = require('../models/leadModel');
 const User = require('../models/userModel');
+const GatewayDevice = require('../models/gatewayDeviceModel');
+const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
 
 /**
  * 🤖 VyaparBook ERP (Red Accounting) Controller
@@ -232,5 +234,150 @@ exports.logCall = async (req, res) => {
   } catch (err) {
     console.error('❌ [VyaparBook Post Call Log Error]:', err.message);
     res.status(500).json({ success: false, error: err.message });
+  }
+};
+
+// 5. Server-to-Server Live Call Bridge (Triggered directly from VyaparBook ERP Party / Quotation screens)
+// @route   POST /api/vyaparbook/dispatch-call
+exports.dispatchCallFromVyaparBook = async (req, res) => {
+  try {
+    const incomingKey = String(req.headers['x-api-key'] || req.body?.apiKey || '').trim();
+    const expectedKey = String(process.env.DEALCLOSE_BRIDGE_SECRET || vyaparbookService.getApiKey()).trim();
+    if (!incomingKey || incomingKey !== expectedKey) {
+      return res.status(401).json({ success: false, dispatched: false, message: 'Invalid bridge API key' });
+    }
+
+    const {
+      phone,
+      name = 'Customer',
+      partyId = null,
+      quotationId = null,
+      quotationNumber = '',
+      contactType: rawType = '',
+      dueAmount = 0,
+      totalAmount = 0,
+      demandDetails = '',
+      customGoal = '',
+      notes = '',
+      mode = 'platform',
+      userEmail = ''
+    } = req.body || {};
+
+    const digits = String(phone || '').replace(/\D/g, '');
+    const cleanPhone = digits.length >= 10 ? digits.slice(-10) : '';
+    if (cleanPhone.length < 10) {
+      return res.status(400).json({ success: false, dispatched: false, message: 'Valid 10-digit phone number is required.' });
+    }
+
+    let owner = null;
+    if (userEmail) {
+      owner = await User.findOne({ email: String(userEmail).toLowerCase().trim() }).select('_id email businessName').lean();
+    }
+    if (!owner) {
+      owner = await User.findOne({
+        $or: [{ email: 'ankush.bani@gmail.com' }, { email: 'dealcloseai.in@gmail.com' }, { role: 'owner' }]
+      }).sort({ createdAt: 1 }).select('_id email businessName').lean();
+    }
+    if (!owner) {
+      return res.status(404).json({ success: false, dispatched: false, message: 'DealClose owner workspace not found.' });
+    }
+
+    const contactType = rawType === 'quotation' || quotationNumber
+      ? 'quotation'
+      : rawType === 'supplier'
+        ? 'supplier'
+        : (Number(dueAmount) > 0 || rawType === 'udhar' ? 'udhar' : 'customer');
+
+    const leadQuery = quotationNumber
+      ? { userId: owner._id, quotationNumber }
+      : partyId
+        ? { userId: owner._id, vyaparbookPartyId: String(partyId) }
+        : { userId: owner._id, phoneNumber: { $regex: new RegExp(cleanPhone + '$') } };
+
+    const lead = await Lead.findOneAndUpdate(
+      leadQuery,
+      {
+        $set: {
+          name: String(name).trim(),
+          phoneNumber: cleanPhone,
+          contactType,
+          dueAmount: Number(dueAmount || 0),
+          dealValue: Number(totalAmount || dueAmount || 0),
+          vyaparbookPartyId: partyId ? String(partyId) : null,
+          quotationNumber: String(quotationNumber || '').trim(),
+          demandDetails: String(demandDetails || '').trim(),
+          aiContextSummary: String(customGoal || notes || '').trim(),
+          accountingSoftware: 'VyaparBook ERP',
+          callingBucket: 'today_queue'
+        },
+        $setOnInsert: { createdBy: owner._id }
+      },
+      { upsert: true, new: true }
+    );
+
+    const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
+    if (hasPlivo) {
+      const plivoRes = await placePlivoOutboundCall({
+        userId: owner._id,
+        phoneNumber: cleanPhone,
+        leadId: lead._id,
+        mode: mode || 'platform',
+        customGoal: customGoal || notes || '',
+        host: req.get('host') || 'dealclose-ai.onrender.com'
+      });
+      if (plivoRes?.blockedByVyaparBook) {
+        return res.status(200).json({
+          success: true,
+          dispatched: false,
+          carrier: 'plivo',
+          blockedByVyaparBook: true,
+          message: plivoRes.message
+        });
+      }
+      return res.status(200).json({
+        success: true,
+        dispatched: true,
+        carrier: 'plivo',
+        callId: plivoRes.requestUuid,
+        leadId: lead._id,
+        message: `Live AI Call initiated via Plivo + OpenAI to ${name} (${cleanPhone})!`
+      });
+    }
+
+    const activeGateway = await GatewayDevice.findOne({ userId: owner._id, isOnline: true, isActive: { $ne: false } });
+    if (activeGateway) {
+      const callId = `VB_SIM_${Date.now()}`;
+      activeGateway.currentCall = {
+        callId,
+        contactId: `CRM_${lead._id}`,
+        phoneNumber: cleanPhone,
+        roleId: contactType === 'udhar' ? 'udhar' : 'general',
+        customGoal: String(customGoal || notes || `${contactType} follow-up`).slice(0, 300),
+        simSlot: 1,
+        startedAt: new Date(),
+        status: 'dialing'
+      };
+      await activeGateway.save();
+      return res.status(200).json({
+        success: true,
+        dispatched: true,
+        carrier: 'sim_gateway',
+        callId,
+        leadId: lead._id,
+        message: `Live AI Call triggered via Home SIM Gateway (${activeGateway.deviceName}) to ${name} (${cleanPhone})!`
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      dispatched: false,
+      carrier: 'none',
+      leadId: lead._id,
+      reason: 'NO_CARRIER_CONFIGURED',
+      message: 'Lead synced to DealClose Calling Queue, lekin Plivo keys ya online SIM Gateway abhi active nahi hai.'
+    });
+  } catch (err) {
+    console.error('❌ [VyaparBook Dispatch Bridge Error]:', err.message);
+    return res.status(500).json({ success: false, dispatched: false, message: err.message });
   }
 };

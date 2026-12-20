@@ -7,5 +7,6 @@ router.get('/config', protect, vyaparbookController.getConfig);
 router.post('/sync-campaign', protect, vyaparbookController.syncCampaignContacts);
 router.get('/call-eligibility', protect, vyaparbookController.checkCallEligibility);
 router.post('/call-log', protect, vyaparbookController.logCall);
+router.post('/dispatch-call', vyaparbookController.dispatchCallFromVyaparBook);
 
 module.exports = router;

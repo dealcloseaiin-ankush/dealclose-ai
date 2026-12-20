@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Lead = require('../models/leadModel');
+const User = require('../models/userModel');
 const GatewayDevice = require('../models/gatewayDeviceModel');
 const vyaparbookService = require('../services/vyaparbookService');
 const vyaparbookController = require('./vyaparbookController');
@@ -7,6 +8,7 @@ const plivoController = require('./plivo.webhook.controller');
 const callController = require('./callController');
 
 jest.mock('../models/leadModel');
+jest.mock('../models/userModel');
 jest.mock('../models/gatewayDeviceModel');
 jest.mock('../services/vyaparbookService');
 
@@ -111,5 +113,37 @@ describe('VyaparBook Full ERP Sync & Plivo + OpenAI Calling Tests', () => {
     expect(diag.plivoReady).toBe(true);
     expect(diag.simGatewayOnlineCount).toBe(1);
     expect(diag.vyaparbookSynced).toEqual({ total: 180, udhar: 167, vendors: 12, quotations: 1 });
+  });
+
+  it('dispatches VyaparBook server-to-server bridge calls cleanly with shared API key', async () => {
+    vyaparbookService.getApiKey.mockReturnValue('vyaparbook-ai-secret-key-2026');
+    User.findOne.mockReturnValue({
+      sort: () => ({ select: () => ({ lean: () => Promise.resolve({ _id: new mongoose.Types.ObjectId(), email: 'ankush.bani@gmail.com' }) }) })
+    });
+    Lead.findOneAndUpdate.mockResolvedValue({ _id: new mongoose.Types.ObjectId(), name: 'D.P. Sahu' });
+    GatewayDevice.findOne.mockResolvedValue(null);
+
+    const prevPlivoId = process.env.PLIVO_AUTH_ID;
+    const prevPlivoTok = process.env.PLIVO_AUTH_TOKEN;
+    delete process.env.PLIVO_AUTH_ID;
+    delete process.env.PLIVO_AUTH_TOKEN;
+
+    const req = {
+      headers: { 'x-api-key': 'vyaparbook-ai-secret-key-2026' },
+      body: { phone: '9876543210', name: 'D.P. Sahu', contactType: 'quotation', quotationNumber: 'QT-01', totalAmount: 19856.91 },
+      get: () => 'dealcloseai.in'
+    };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+    await vyaparbookController.dispatchCallFromVyaparBook(req, res);
+
+    if (prevPlivoId) process.env.PLIVO_AUTH_ID = prevPlivoId;
+    if (prevPlivoTok) process.env.PLIVO_AUTH_TOKEN = prevPlivoTok;
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const body = res.json.mock.calls[0][0];
+    expect(body.success).toBe(true);
+    expect(body.dispatched).toBe(false);
+    expect(body.reason).toBe('NO_CARRIER_CONFIGURED');
   });
 });
