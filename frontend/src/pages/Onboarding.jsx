@@ -64,6 +64,9 @@ export default function Onboarding() {
   const [city, setCity] = useState(user?.city || '');
   const [area, setArea] = useState(user?.area || '');
   const [openingHours, setOpeningHours] = useState(user?.digitalCardConfig?.openingHours || '10:00 AM - 9:00 PM (Mon - Sun)');
+  const [websiteUrl, setWebsiteUrl] = useState(user?.digitalCardConfig?.website || user?.brandKit?.website || user?.externalApiUrl || '');
+  const [logoUrl, setLogoUrl] = useState(user?.brandKit?.logoUrl || user?.logo || user?.digitalCardConfig?.avatarUrl || '');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [requireOtp, setRequireOtp] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -129,6 +132,8 @@ export default function Onboarding() {
       setPhone((prev) => prev || user.ownerPhone || user.phone || '');
       setCity((prev) => prev || user.city || '');
       setArea((prev) => prev || user.area || '');
+      setWebsiteUrl((prev) => prev || user.digitalCardConfig?.website || user.brandKit?.website || user.externalApiUrl || '');
+      setLogoUrl((prev) => prev || user.brandKit?.logoUrl || user.logo || user.digitalCardConfig?.avatarUrl || '');
       if (user.category) setBusinessType(user.category);
       if (!detailedOfferings && user.businessDescription) setDetailedOfferings(user.businessDescription);
       setIsIgConnected(Boolean(user.instagramConfig?.accessToken));
@@ -155,6 +160,9 @@ export default function Onboarding() {
     setSubmittingStep1(true);
     try {
       const fullAddress = [area.trim(), city.trim()].filter(Boolean).join(', ');
+      const rawSite = websiteUrl.trim();
+      const normalizedWebsite = rawSite ? (/^https?:\/\//i.test(rawSite) ? rawSite : `https://${rawSite}`) : '';
+      const cleanLogo = logoUrl.trim();
 
       // Already logged in (e.g. via Google Login or Register) -> save Shop Identity cleanly
       if (user && localStorage.getItem('token')) {
@@ -167,9 +175,13 @@ export default function Onboarding() {
           area: area.trim(),
           address: fullAddress,
           openingHours: openingHours.trim(),
+          ...(normalizedWebsite ? { externalApiUrl: normalizedWebsite } : {}),
+          ...(cleanLogo ? { logo: cleanLogo } : {}),
           brandKit: {
             ...(user.brandKit || {}),
             businessName: businessName.trim(),
+            ...(cleanLogo ? { logoUrl: cleanLogo } : {}),
+            ...(normalizedWebsite ? { website: normalizedWebsite } : {}),
             phone: cleanPhone,
             whatsapp: cleanPhone,
             address: fullAddress
@@ -178,6 +190,8 @@ export default function Onboarding() {
             ...(user.digitalCardConfig || {}),
             businessName: businessName.trim(),
             ownerName: ownerName.trim(),
+            ...(cleanLogo ? { avatarUrl: cleanLogo } : {}),
+            ...(normalizedWebsite ? { website: normalizedWebsite } : {}),
             whatsapp: cleanPhone,
             address: fullAddress,
             openingHours: openingHours.trim()
@@ -223,6 +237,8 @@ export default function Onboarding() {
         area: area.trim(),
         address: fullAddress,
         openingHours: openingHours.trim(),
+        website: normalizedWebsite,
+        logoUrl: cleanLogo,
         businessCategory: finalType,
         categories: parseCategoryList(finalType),
         topProducts,
@@ -533,6 +549,62 @@ export default function Onboarding() {
                 placeholder="10:00 AM - 9:00 PM (Mon - Sun)"
                 className="w-full bg-[#090b10] border border-gray-800 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
               />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div>
+                <label className="text-xs font-bold text-gray-300 block mb-1">Own Website / Catalog Link (Optional)</label>
+                <input
+                  type="text"
+                  value={websiteUrl}
+                  onChange={(e) => setWebsiteUrl(e.target.value)}
+                  placeholder="https://yourshop.com"
+                  className="w-full bg-[#090b10] border border-gray-800 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
+                />
+                <p className="text-[10px] text-gray-500 mt-1">Agar website nahi hai toh khali chhodein — DealClose aapka Free Mini Website + Digital Card khud bana dega!</p>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-gray-300 block mb-1">Shop Logo (Digital Card ke liye, Optional)</label>
+                <div className="flex items-center gap-2.5">
+                  {logoUrl ? (
+                    <img src={logoUrl} alt="Shop Logo" className="w-10 h-10 rounded-xl object-contain bg-white p-0.5 border border-gray-700 shrink-0" />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-[#090b10] border border-dashed border-gray-700 flex items-center justify-center text-[10px] text-gray-500 shrink-0">Logo</div>
+                  )}
+                  <label className="flex-1 cursor-pointer bg-[#090b10] hover:bg-[#131822] border border-gray-800 hover:border-emerald-500/50 rounded-xl px-3 py-2.5 text-xs font-bold text-emerald-300 text-center transition-colors">
+                    {uploadingLogo ? 'Uploading Logo...' : (logoUrl ? '✓ Change Shop Logo' : '📤 Upload Shop Logo')}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingLogo}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 5 * 1024 * 1024) {
+                          return toast.error('Logo 5MB se chhota hona chahiye');
+                        }
+                        setUploadingLogo(true);
+                        try {
+                          const fd = new FormData();
+                          fd.append('file', file);
+                          const upRes = await api.post('/upload', fd, {
+                            headers: { 'Content-Type': 'multipart/form-data' }
+                          });
+                          if (upRes.data?.url) {
+                            setLogoUrl(upRes.data.url);
+                            toast.success('Logo upload ho gaya! Digital Card par dikhega ✨');
+                          }
+                        } catch (err) {
+                          toast.error('Logo upload nahi ho paya — baad me Settings se bhi daal sakte hain');
+                        } finally {
+                          setUploadingLogo(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
 
             {requireOtp && otpSent && !user && (

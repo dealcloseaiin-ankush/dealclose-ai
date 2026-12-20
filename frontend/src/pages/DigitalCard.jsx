@@ -5,7 +5,8 @@ import {
   Globe, MessageSquare, Clock,
   MapPin, Phone, CreditCard, ShoppingBag, ExternalLink, 
   ShieldAlert, Star, Share2, Copy, Camera, Sun, Moon, Image as ImageIcon,
-  Download, Mail, Navigation, Play, Tag, Zap, QrCode, X, UserPlus, CheckCircle2
+  Download, Mail, Navigation, Play, Tag, Zap, QrCode, X, UserPlus, CheckCircle2,
+  Smartphone, Wifi
 } from 'lucide-react';
 import { normalizeSocialUrl, resolveMapsDirectionsUrl, openExternalLink } from '../utils/socialLinks';
 
@@ -87,6 +88,11 @@ export default function DigitalCard() {
   const [isPremium, setIsPremium] = useState(false);
   const [activeWsId, setActiveWsId] = useState(null);
   const [vCardSaved, setVCardSaved] = useState(false);
+  const [saveHelpOpen, setSaveHelpOpen] = useState(false);
+  const [saveStatusNote, setSaveStatusNote] = useState('');
+  const [contactCopied, setContactCopied] = useState(false);
+  const [nfcWriting, setNfcWriting] = useState(false);
+  const [nfcStatus, setNfcStatus] = useState('');
   const [logoError, setLogoError] = useState(false);
   const [failedMediaIds, setFailedMediaIds] = useState({});
   const [activeYtVideo, setActiveYtVideo] = useState(null);
@@ -251,13 +257,154 @@ export default function DigitalCard() {
     getCardProfile();
   }, [location.search, userId]);
 
-  // 🚀 1-Tap Save Contact to Phonebook (Native Android Intent in APK, Direct iOS Data URI, or .vcf Download on Web)
-  const handleSaveContactToPhone = () => {
+  const isInAppSocialBrowser = () => {
+    if (typeof navigator === 'undefined') return false;
+    return /Instagram|FBAN|FBAV|WhatsApp|Snapchat|Line|MicroMessenger/i.test(navigator.userAgent || '');
+  };
+
+  const getCleanPhoneDigits = () => (businessPhone || '').replace(/[^0-9+]/g, '');
+
+  const buildVCardPayload = () => {
+    const formattedName = ownerName ? `${ownerName} (${businessName})` : (businessName || 'DealClose Business');
+    const cleanPhone = getCleanPhoneDigits();
+    const websiteUrl = cardLinks?.website || '';
+    const miniSiteUrl = window.location.href;
+    const esc = (v = '') => String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+
+    const vCardLines = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `FN:${esc(formattedName)}`,
+      `N:;${esc(formattedName)};;;`,
+      `ORG:${esc(businessName || 'DealClose Business')}`,
+      designation ? `TITLE:${esc(designation)}` : '',
+      cleanPhone ? `TEL;TYPE=CELL,VOICE:${cleanPhone}` : '',
+      cleanPhone ? `TEL;TYPE=WORK,VOICE:${cleanPhone}` : '',
+      businessEmail ? `EMAIL;TYPE=WORK,INTERNET:${businessEmail}` : '',
+      businessAddress ? `ADR;TYPE=WORK:;;${esc(businessAddress)};;;;` : '',
+      /^https:\/\//i.test(logoUrl || '') ? `PHOTO;VALUE=URI:${logoUrl}` : '',
+      `URL:${miniSiteUrl}`,
+      `item1.URL:${miniSiteUrl}`,
+      'item1.X-ABLabel:Mini Website',
+      websiteUrl && websiteUrl !== miniSiteUrl ? `item2.URL:${websiteUrl}` : '',
+      websiteUrl && websiteUrl !== miniSiteUrl ? 'item2.X-ABLabel:Website' : '',
+      cardLinks?.instagram ? `X-SOCIALPROFILE;type=instagram:${cardLinks.instagram}` : '',
+      cardLinks?.youtube ? `X-SOCIALPROFILE;type=youtube:${cardLinks.youtube}` : '',
+      cardLinks?.facebook ? `X-SOCIALPROFILE;type=facebook:${cardLinks.facebook}` : '',
+      businessMapsUrl ? `NOTE:Mini Website: ${miniSiteUrl}\\nLocation: ${businessMapsUrl}\\n${businessTagline}` : `NOTE:Mini Website: ${miniSiteUrl} | ${businessTagline}`,
+      'END:VCARD'
+    ].filter(Boolean).join('\r\n');
+
+    const fileSafeName = (businessName || 'Business_Card').replace(/[^a-zA-Z0-9_-]/g, '_') || 'Business_Card';
+    return { formattedName, cleanPhone, miniSiteUrl, vCardLines, fileSafeName };
+  };
+
+  const getVCardDownloadUrl = () => {
+    const targetId = resolvedOwnerId || (userId && userId !== 'me' ? userId : '');
+    if (!targetId) return '';
+    const baseApi = (api.defaults?.baseURL || '/api').replace(/\/$/, '');
+    const params = new URLSearchParams();
+    if (activeWsId) params.set('ws', activeWsId);
+    params.set('cardUrl', window.location.href);
+    return `${baseApi}/users/public-card/${encodeURIComponent(targetId)}/vcard?${params.toString()}`;
+  };
+
+  const triggerBlobVcfDownload = (vCardText, fileSafeName) => {
+    const blob = new Blob([vCardText], { type: 'text/vcard;charset=utf-8' });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const tempLink = document.createElement('a');
+    tempLink.href = downloadUrl;
+    tempLink.setAttribute('download', `${fileSafeName}.vcf`);
+    document.body.appendChild(tempLink);
+    tempLink.click();
+    document.body.removeChild(tempLink);
+    setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 4000);
+    return blob;
+  };
+
+  const handleShareOrImportVcf = async () => {
+    const { formattedName, vCardLines, fileSafeName } = buildVCardPayload();
     try {
-      const formattedName = ownerName ? `${ownerName} (${businessName})` : businessName;
-      const cleanPhone = (businessPhone || '').replace(/[^0-9+]/g, '');
-      const websiteUrl = cardLinks?.website || '';
-      const miniSiteUrl = window.location.href;
+      let vcfText = vCardLines;
+      const serverUrl = getVCardDownloadUrl();
+      if (serverUrl) {
+        try {
+          const resp = await fetch(serverUrl);
+          if (resp.ok) {
+            const text = await resp.text();
+            if (text && text.includes('BEGIN:VCARD')) vcfText = text;
+          }
+        } catch (_) {}
+      }
+
+      const vcfFile = new File([vcfText], `${fileSafeName}.vcf`, { type: 'text/vcard' });
+      if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [vcfFile] })) {
+        await navigator.share({
+          files: [vcfFile],
+          title: formattedName,
+          text: `${businessName} contact card`
+        });
+        setSaveStatusNote('✅ Share sheet me "Contacts" app select karke turant Save karein!');
+        return;
+      }
+
+      triggerBlobVcfDownload(vcfText, fileSafeName);
+      setSaveStatusNote('✅ .vcf file download ho gayi! Notification bar ya Downloads folder me file par tap karke Contacts chunein.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        triggerBlobVcfDownload(vCardLines, fileSafeName);
+        setSaveStatusNote('✅ .vcf download started. Agar browser block kare to neeche "Add via Phone Dialer" dabaye!');
+      }
+    }
+  };
+
+  const handleCopyContactDetails = async () => {
+    const { formattedName, cleanPhone, miniSiteUrl } = buildVCardPayload();
+    const copyText = [
+      formattedName,
+      cleanPhone ? `Phone: ${cleanPhone}` : '',
+      cardLinks?.website ? `Website: ${cardLinks.website}` : '',
+      `Digital Card: ${miniSiteUrl}`,
+      businessAddress ? `Address: ${businessAddress}` : ''
+    ].filter(Boolean).join('\n');
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setContactCopied(true);
+      setTimeout(() => setContactCopied(false), 3000);
+    } catch (_) {
+      window.prompt('Contact details copy karein:', copyText);
+    }
+  };
+
+  const handleWriteNfcCard = async () => {
+    setNfcStatus('');
+    if (typeof window === 'undefined' || !('NDEFReader' in window)) {
+      setNfcStatus('Android Chrome browser me NFC ON karke tap karein, ya Play Store se free "NFC Tools" app me Copy Link paste karke card par write karein.');
+      return;
+    }
+    try {
+      setNfcWriting(true);
+      setNfcStatus('📲 Ab apna blank NFC Card / Sticker phone ke peeche touch karein...');
+      const ndef = new window.NDEFReader();
+      await ndef.write({
+        records: [{ recordType: 'url', data: window.location.href }]
+      });
+      setNfcStatus('✅ Success! NFC Card program ho gaya. Ab koi bhi phone touch karte hi aapka Digital Card khul jayega!');
+    } catch (err) {
+      if (err?.name === 'NotAllowedError') {
+        setNfcStatus('❌ NFC permission allow karein aur phone Settings me NFC ON rakhein.');
+      } else {
+        setNfcStatus(`⚠️ NFC write nahi ho paya (${err?.message || 'Try NFC Tools app'}).`);
+      }
+    } finally {
+      setNfcWriting(false);
+    }
+  };
+
+  // 🚀 1-Tap Save Contact to Phonebook (APK Native Intent + iOS Direct Sheet + Android Share/Download/Dialer Fallback)
+  const handleSaveContactToPhone = async () => {
+    try {
+      const { formattedName, cleanPhone, miniSiteUrl, vCardLines, fileSafeName } = buildVCardPayload();
 
       // 1. Inside DealClose Android APK -> directly opens Phone's Native "Save Contact" screen!
       if (typeof window !== 'undefined' && typeof window.AndroidBridge?.saveContactToPhone === 'function') {
@@ -270,74 +417,48 @@ export default function DigitalCard() {
           miniSiteUrl
         );
         setVCardSaved(true);
-        setTimeout(() => setVCardSaved(false), 6000);
+        setSaveHelpOpen(true);
+        setSaveStatusNote('✅ Phone ka Contacts Save screen open ho raha hai! Save par tap karein.');
         return;
       }
-
-      const vCardLines = [
-        'BEGIN:VCARD',
-        'VERSION:3.0',
-        `FN:${formattedName}`,
-        `ORG:${businessName}`,
-        designation ? `TITLE:${designation}` : '',
-        cleanPhone ? `TEL;TYPE=CELL,VOICE:${cleanPhone}` : '',
-        cleanPhone ? `TEL;TYPE=WORK,VOICE:${cleanPhone}` : '',
-        businessEmail ? `EMAIL;TYPE=WORK,INTERNET:${businessEmail}` : '',
-        businessAddress ? `ADR;TYPE=WORK:;;${businessAddress.replace(/,/g, ';')};;;;` : '',
-        `URL;TYPE=MiniWebsite:${miniSiteUrl}`,
-        websiteUrl && websiteUrl !== miniSiteUrl ? `URL;TYPE=Website:${websiteUrl}` : '',
-        cardLinks?.instagram ? `URL;TYPE=Instagram:${cardLinks.instagram}` : '',
-        cardLinks?.youtube ? `URL;TYPE=YouTube:${cardLinks.youtube}` : '',
-        cardLinks?.facebook ? `URL;TYPE=Facebook:${cardLinks.facebook}` : '',
-        businessMapsUrl ? `URL;TYPE=Location:${businessMapsUrl}` : '',
-        `NOTE:Mini Website: ${miniSiteUrl} | ${businessTagline}`,
-        'END:VCARD'
-      ].filter(Boolean).join('\r\n');
 
       // 2. iOS Safari opens Contact card directly from data:text/vcard URI
       const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
       if (isIOS) {
         window.location.href = `data:text/vcard;charset=utf-8,${encodeURIComponent(vCardLines)}`;
         setVCardSaved(true);
-        setTimeout(() => setVCardSaved(false), 6000);
+        setSaveHelpOpen(true);
+        setSaveStatusNote('✅ iPhone Contacts card khul gaya — upar "Create New Contact" tap karein!');
         return;
       }
 
-      const targetId = resolvedOwnerId || (userId && userId !== 'me' ? userId : '');
-      if (targetId) {
-        const baseApi = (api.defaults?.baseURL || '/api').replace(/\/$/, '');
-        const params = new URLSearchParams();
-        if (activeWsId) params.set('ws', activeWsId);
-        params.set('cardUrl', miniSiteUrl);
-        const downloadHref = `${baseApi}/users/public-card/${encodeURIComponent(targetId)}/vcard?${params.toString()}`;
-        const a = document.createElement('a');
-        a.href = downloadHref;
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        setVCardSaved(true);
-        setTimeout(() => setVCardSaved(false), 6000);
-        return;
-      }
-
-      const blob = new Blob([vCardLines], { type: 'text/vcard;charset=utf-8;' });
-      const downloadUrl = window.URL.createObjectURL(blob);
-      const tempLink = document.createElement('a');
-      tempLink.href = downloadUrl;
-      const fileSafeName = (businessName || 'Business_Card').replace(/[^a-zA-Z0-9]/g, '_');
-      tempLink.setAttribute('download', `${fileSafeName}.vcf`);
-      document.body.appendChild(tempLink);
-      tempLink.click();
-      document.body.removeChild(tempLink);
-      window.URL.revokeObjectURL(downloadUrl);
-
+      // 3. Android Chrome / In-App Browsers (WhatsApp/Instagram) / Desktop:
       setVCardSaved(true);
-      setTimeout(() => setVCardSaved(false), 6000);
+      setSaveHelpOpen(true);
+
+      if (isInAppSocialBrowser()) {
+        setSaveStatusNote('WhatsApp/Instagram browser me file download block hota hai — neeche "Add via Phone Dialer" ya "Open in Chrome" se 1 second me Save karein!');
+        return;
+      }
+
+      let vcfText = vCardLines;
+      const serverUrl = getVCardDownloadUrl();
+      if (serverUrl) {
+        try {
+          const resp = await fetch(serverUrl);
+          if (resp.ok) {
+            const text = await resp.text();
+            if (text && text.includes('BEGIN:VCARD')) vcfText = text;
+          }
+        } catch (_) {}
+      }
+
+      triggerBlobVcfDownload(vcfText, fileSafeName);
+      setSaveStatusNote('✅ .vcf file download hui! Agar phone apne aap Contacts nahi khole, toh neeche "Open Contacts Share" ya "Add via Dialer" dabaye:');
     } catch (err) {
       console.error("vCard Save Error:", err);
-      alert('Could not download contact file. Please save manually.');
+      setSaveHelpOpen(true);
+      setSaveStatusNote('Auto-download nahi chala — neeche "Add via Phone Dialer" ya "Copy Details" use karein!');
     }
   };
 
@@ -728,9 +849,58 @@ export default function DigitalCard() {
                 <span>Inquiry</span>
               </button>
             </div>
-            {vCardSaved && (
-              <div className={`p-3 rounded-2xl border text-[11px] text-center font-bold leading-relaxed ${isDark ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
-                ✓ Contact file (.vcf) downloaded — Phone, Mini Website, Instagram, YouTube &amp; Maps links include ho gaye hain! Notification / Downloads se tap karke Contacts me Save karein.
+            {(vCardSaved || saveHelpOpen) && (
+              <div className={`p-3.5 rounded-2xl border text-[11px] space-y-2.5 ${isDark ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-emerald-900'}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-bold leading-relaxed">
+                    {saveStatusNote || 'Contact save karne ke liye neeche diya best option chunein:'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => { setSaveHelpOpen(false); setVCardSaved(false); }}
+                    className="p-0.5 opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+                    aria-label="Close save options"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {getCleanPhoneDigits() && (
+                    <a
+                      href={`tel:${getCleanPhoneDigits()}`}
+                      className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Add via Phone Dialer</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleShareOrImportVcf}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${isDark ? 'bg-white/10 hover:bg-white/20 border-white/15 text-white' : 'bg-white hover:bg-slate-100 border-emerald-300 text-emerald-900'}`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Open in Contacts (.vcf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyContactDetails}
+                    className={`py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${isDark ? 'bg-white/5 hover:bg-white/15 border-white/10 text-gray-200' : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'}`}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{contactCopied ? '✓ Number Copied!' : 'Copy Number & Link'}</span>
+                  </button>
+                  {isInAppSocialBrowser() && typeof window !== 'undefined' && (
+                    <a
+                      href={`intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=https;package=com.android.chrome;end`}
+                      className="py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open in Chrome</span>
+                    </a>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1643,6 +1813,22 @@ export default function DigitalCard() {
             </div>
             <p className={`text-xs font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{businessName}</p>
             <p className={`text-[10px] ${isDark ? 'text-gray-400' : 'text-slate-500'}`}>Any smartphone camera can scan this to open &amp; save your contact.</p>
+            <div className={`pt-2 border-t space-y-2 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+              <button
+                type="button"
+                disabled={nfcWriting}
+                onClick={handleWriteNfcCard}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow cursor-pointer disabled:opacity-60"
+              >
+                <Wifi className="w-3.5 h-3.5 rotate-90" />
+                <span>{nfcWriting ? 'Tap Blank NFC Card Now...' : 'Program Physical NFC Card (1-Tap)'}</span>
+              </button>
+              {nfcStatus && (
+                <p className={`text-[10px] leading-relaxed ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                  {nfcStatus}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}

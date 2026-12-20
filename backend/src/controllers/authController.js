@@ -1483,6 +1483,8 @@ exports.quickOnboard = async (req, res) => {
       detailedOfferings,
       businessDescription,
       logoUrl,
+      website,
+      websiteUrl,
       topProducts,
       email: rawEmail
     } = req.body;
@@ -1533,6 +1535,9 @@ exports.quickOnboard = async (req, res) => {
     const categoryText = String(businessCategory || categoryArray.join(' • ') || 'Retail & Local Store').trim();
     const cleanCity = String(city || '').trim();
     const cleanArea = String(area || '').trim();
+    const rawWeb = String(website || websiteUrl || '').trim();
+    const cleanWebsite = rawWeb ? (/^https?:\/\//i.test(rawWeb) ? rawWeb : `https://${rawWeb}`) : '';
+    const cleanLogo = String(logoUrl || '').trim();
     const cleanAddress = String(address || [cleanArea, cleanCity].filter(Boolean).join(', ')).trim();
     const cleanExtraDetails = String(detailedOfferings || businessDescription || '').trim();
     const normalizedProducts = (Array.isArray(topProducts) ? topProducts : [])
@@ -1566,12 +1571,13 @@ exports.quickOnboard = async (req, res) => {
       businessName: cleanShop,
       businessDescription: descWithDetails,
       category: categoryText,
-      logo: String(logoUrl || '').trim(),
+      logo: cleanLogo,
       ownerPhone: cleanPhone,
       phone: cleanPhone,
       city: cleanCity,
       area: cleanArea,
       pincode: String(pincode || '').trim(),
+      ...(cleanWebsite ? { externalApiUrl: cleanWebsite } : {}),
       productCategories: [...new Set([...categoryArray, categoryText, ...normalizedProducts.map((p) => p.name)])].filter(Boolean).slice(0, 25),
       walletBalance: welcomeCreditInr,
       aiCredits: existingPhoneUser ? 25 : 100,
@@ -1579,11 +1585,12 @@ exports.quickOnboard = async (req, res) => {
       isOwnerPhoneVerified: isPhoneVerifiedByOtp,
       brandKit: {
         businessName: cleanShop,
-        logoUrl: String(logoUrl || '').trim(),
+        logoUrl: cleanLogo,
         phone: cleanPhone,
         whatsapp: cleanPhone,
         email: rawEmail ? normalizedEmail : '',
         address: cleanAddress,
+        website: cleanWebsite,
         category: categoryText
       },
       businessProfile: {
@@ -1598,9 +1605,10 @@ exports.quickOnboard = async (req, res) => {
         businessName: cleanShop,
         ownerName: cleanOwner,
         tagline: categoryText,
-        avatarUrl: String(logoUrl || '').trim(),
+        avatarUrl: cleanLogo,
         address: cleanAddress,
         openingHours: String(openingHours || '10:00 AM - 9:00 PM (Mon - Sun)').trim(),
+        website: cleanWebsite,
         mapsUrl: String(mapsUrl || '').trim(),
         googleReview: String(googleReviewLink || '').trim(),
         googleBusiness: String(googleReviewLink || '').trim(),
@@ -2540,6 +2548,13 @@ exports.getPublicDigitalCard = async (req, res) => {
   }
 };
 
+const escapeVCardText = (val = '') =>
+  String(val || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+
 // @desc    Download complete .vcf Virtual Contact Card including Mini Website, Socials, Map & UPI
 // @route   GET /api/users/public-card/:userId/vcard
 exports.getPublicDigitalCardVCard = async (req, res) => {
@@ -2553,9 +2568,10 @@ exports.getPublicDigitalCardVCard = async (req, res) => {
 
     const p = resolved.publicProfile;
     const reqOrigin = `${req.protocol}://${req.get('host')}`;
-    const miniSiteUrl = cardUrl || `${reqOrigin}/card/${p.userId}${p.workspaceId !== 'main' ? `?workspaceId=${p.workspaceId}` : ''}`;
-    const formattedName = p.ownerName ? `${p.ownerName} - ${p.businessName}` : p.businessName;
+    const miniSiteUrl = cardUrl || `${reqOrigin}/card/${p.userId}${p.workspaceId !== 'main' ? `?ws=${p.workspaceId}` : ''}`;
+    const formattedName = p.ownerName ? `${p.ownerName} - ${p.businessName}` : (p.businessName || 'DealClose Business');
     const cleanPhone = (p.phone || '').replace(/[^0-9+]/g, '');
+    const cleanLogoUrl = /^https:\/\//i.test(String(p.logoUrl || '')) ? String(p.logoUrl).trim() : '';
 
     const noteParts = [
       `Mini Website: ${miniSiteUrl}`,
@@ -2572,14 +2588,15 @@ exports.getPublicDigitalCardVCard = async (req, res) => {
     const lines = [
       'BEGIN:VCARD',
       'VERSION:3.0',
-      `FN:${formattedName}`,
-      `N:;${formattedName};;;`,
-      `ORG:${p.businessName}`,
-      p.designation ? `TITLE:${p.designation}` : '',
+      `FN:${escapeVCardText(formattedName)}`,
+      `N:;${escapeVCardText(formattedName)};;;`,
+      `ORG:${escapeVCardText(p.businessName || 'DealClose Business')}`,
+      p.designation ? `TITLE:${escapeVCardText(p.designation)}` : '',
       cleanPhone ? `TEL;TYPE=CELL,VOICE:${cleanPhone}` : '',
       cleanPhone ? `TEL;TYPE=WORK,VOICE:${cleanPhone}` : '',
       p.email ? `EMAIL;TYPE=WORK,INTERNET:${p.email}` : '',
-      p.address ? `ADR;TYPE=WORK:;;${p.address.replace(/[,;\r\n]+/g, ' ')};;;;` : '',
+      p.address ? `ADR;TYPE=WORK:;;${escapeVCardText(p.address.replace(/[\r\n]+/g, ' '))};;;;` : '',
+      cleanLogoUrl ? `PHOTO;VALUE=URI:${cleanLogoUrl}` : '',
       `URL:${miniSiteUrl}`,
       `item1.URL:${miniSiteUrl}`,
       'item1.X-ABLabel:Mini Website',
@@ -2592,9 +2609,10 @@ exports.getPublicDigitalCardVCard = async (req, res) => {
       'END:VCARD'
     ].filter(Boolean).join('\r\n');
 
-    const safeFile = (p.businessName || 'Business_Card').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeFile = (p.businessName || 'Business_Card').replace(/[^a-zA-Z0-9_-]/g, '_') || 'Business_Card';
     res.setHeader('Content-Type', 'text/vcard; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${safeFile}.vcf"`);
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(200).send(lines);
   } catch (error) {
     console.error('getPublicDigitalCardVCard Error:', error);
