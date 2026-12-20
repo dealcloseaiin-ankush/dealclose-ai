@@ -138,8 +138,21 @@ function SortableLeadCard({ lead, onCall, onLogCall, onAiCall, isSelected, onTog
               {lead.contactType === 'udhar' && (
                 <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">💳 Udhar</span>
               )}
+              {lead.contactType === 'supplier' && (
+                <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">🏭 Vendor</span>
+              )}
+              {lead.contactType === 'quotation' && (
+                <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-1.5 py-0.2 rounded text-[9px] font-bold">📋 Quotation</span>
+              )}
             </div>
             <p className="text-xs text-gray-400 font-mono mt-0.5">{lead.phoneNumber || lead.phone || 'No Phone'}</p>
+            {lead.contactType === 'quotation' && (lead.quotationNumber || lead.dealValue > 0 || lead.demandDetails) && (
+              <p className="text-[10px] text-indigo-300 mt-0.5 line-clamp-1">
+                {lead.quotationNumber ? `#${lead.quotationNumber} • ` : ''}
+                {lead.dealValue > 0 ? `₹${Number(lead.dealValue).toLocaleString('en-IN')} • ` : ''}
+                {lead.demandDetails || ''}
+              </p>
+            )}
           </div>
         </div>
 
@@ -437,11 +450,13 @@ export default function Calls() {
   const [urlSyncStats, setUrlSyncStats] = useState(null);
 
   // 🤖 VyaparBook ERP (Red Accounting) States
-  const [vyaparbookCampaign, setVyaparbookCampaign] = useState('debtors');
+  const [vyaparbookCampaign, setVyaparbookCampaign] = useState('full_erp');
   const [vyaparbookCompanyId, setVyaparbookCompanyId] = useState('6a8314470d93e58ad0920950');
   const [vyaparbookMinBalance, setVyaparbookMinBalance] = useState(1);
   const [isSyncingVyaparbook, setIsSyncingVyaparbook] = useState(false);
   const [vyaparbookSyncStats, setVyaparbookSyncStats] = useState(null);
+  const [callDiagnostics, setCallDiagnostics] = useState(null);
+  const [plivoDialing, setPlivoDialing] = useState(false);
 
   // 📱 SIM Gateway & Role Brain States
   const [gatewayDevices, setGatewayDevices] = useState([]);
@@ -654,7 +669,9 @@ export default function Calls() {
       if (leadFilterTab === 'fresh' && l.callingBucket && l.callingBucket !== 'fresh_pool') return false;
       if (leadFilterTab === 'today' && l.callingBucket !== 'today_queue') return false;
       if (leadFilterTab === 'followup' && l.callingBucket !== 'scheduled_followup') return false;
-      if (leadFilterTab === 'dues' && (!(l.dueAmount > 0 || l.invoiceNumber) || l.paymentStatus === 'paid')) return false;
+      if (leadFilterTab === 'dues' && (l.contactType === 'supplier' || !(l.dueAmount > 0 || l.invoiceNumber) || l.paymentStatus === 'paid')) return false;
+      if (leadFilterTab === 'suppliers' && l.contactType !== 'supplier') return false;
+      if (leadFilterTab === 'quotations' && l.contactType !== 'quotation') return false;
       if (leadFilterTab === 'paid' && l.paymentStatus !== 'paid') return false;
 
       if (searchQuery.trim()) {
@@ -662,7 +679,9 @@ export default function Calls() {
         const nameMatch = (l.name || '').toLowerCase().includes(q);
         const phoneMatch = (l.phoneNumber || l.phone || '').includes(q);
         const invMatch = (l.invoiceNumber || '').toLowerCase().includes(q);
-        if (!nameMatch && !phoneMatch && !invMatch) return false;
+        const quoteMatch = (l.quotationNumber || '').toLowerCase().includes(q);
+        const demandMatch = (l.demandDetails || '').toLowerCase().includes(q);
+        if (!nameMatch && !phoneMatch && !invMatch && !quoteMatch && !demandMatch) return false;
       }
       return true;
     });
@@ -683,11 +702,11 @@ export default function Calls() {
         // automatically trigger VyaparBook ERP sync so when you open the app, it's ready to call!
         const totalLeads = Object.values(res.data.buckets).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
         if (totalLeads === 0 && !isAutoSyncAttempted) {
-          console.log('⚡ [Auto-Sync] Queue is empty. Auto-fetching live Debtors from VyaparBook ERP...');
-          api.post('/vyaparbook/sync-campaign', { campaignType: 'debtors', workspaceId: activeWorkspace })
+          console.log('⚡ [Auto-Sync] Queue is empty. Auto-fetching Udhar + Vendors + Quotations from VyaparBook ERP...');
+          api.post('/vyaparbook/sync-campaign', { campaignType: 'full_erp', workspaceId: activeWorkspace })
             .then(syncRes => {
               if (syncRes.data?.stats?.total > 0) {
-                toast.success(`⚡ Auto-loaded ${syncRes.data.stats.total} contacts from VyaparBook ERP!`, { duration: 5000 });
+                toast.success(`⚡ Loaded ${syncRes.data.stats.udhar || 0} Udhar, ${syncRes.data.stats.suppliers || 0} Vendors & ${syncRes.data.stats.quotations || 0} Quotations from VyaparBook!`, { duration: 5000 });
                 fetchBuckets(true);
               }
             })
@@ -730,6 +749,9 @@ export default function Calls() {
     fetchBuckets();
     fetchCallHistory();
     fetchGatewayData();
+    api.get('/calls/diagnostics').then(res => {
+      if (res.data?.diagnostics) setCallDiagnostics(res.data.diagnostics);
+    }).catch(() => {});
   }, [activeWorkspace]);
 
   const fetchGatewayData = async () => {
@@ -937,6 +959,28 @@ export default function Calls() {
       toast.error(err.response?.data?.message || 'Remote call failed. Check if phone is online at home.');
     } finally {
       setDispatchingCall(false);
+    }
+  };
+
+  const handlePlivoTestDial = async (mode = 'platform') => {
+    const phone = testDialPhone.trim();
+    if (!phone || phone.replace(/\D/g, '').length < 10) {
+      toast.error('Kripya 10-digit mobile number dalein Plivo test call ke liye!');
+      return;
+    }
+    setPlivoDialing(true);
+    try {
+      const res = await api.post('/calls/plivo-dial', {
+        phoneNumber: phone,
+        mode,
+        customGoal: testDialGoal.trim()
+      });
+      toast.success(res.data?.message || 'Plivo + OpenAI AI call connected!');
+      fetchCallHistory();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Plivo call failed. Check PLIVO_AUTH_ID / PLIVO_AUTH_TOKEN.');
+    } finally {
+      setPlivoDialing(false);
     }
   };
 
@@ -1492,7 +1536,7 @@ export default function Calls() {
                     <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded-full font-mono font-bold">VyaparBook ERP Live</span>
                   </h4>
                   <p className="text-xs text-gray-300 mt-0.5">
-                    Abhi calling queue empty hai. VyaparBook ERP se live Debtors (उधारी) load karke instant AI calling shuru karein!
+                    Abhi calling queue empty hai. VyaparBook ERP se Udhar, Vendors aur Quotations load karke instant AI calling shuru karein!
                   </p>
                 </div>
               </div>
@@ -1503,7 +1547,7 @@ export default function Calls() {
                 className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-rose-600 to-amber-600 hover:opacity-95 text-white font-black text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
               >
                 <RefreshCw size={14} className={isSyncingVyaparbook ? 'animate-spin' : ''} />
-                <span>{isSyncingVyaparbook ? 'Loading Debtors...' : '⚡ 1-Click Load VyaparBook Debtors'}</span>
+                <span>{isSyncingVyaparbook ? 'Syncing VyaparBook...' : '⚡ 1-Click Load Udhar + Vendors + Quotations'}</span>
               </button>
             </div>
           )}
@@ -1515,10 +1559,11 @@ export default function Calls() {
               <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0 custom-scrollbar">
                 {[
                   { id: 'all', label: `All (${allLeadsList.length})` },
-                  { id: 'dues', label: `💳 Unpaid Dues (${allLeadsList.filter(l => (l.dueAmount > 0 || l.invoiceNumber) && l.paymentStatus !== 'paid').length})` },
+                  { id: 'dues', label: `💳 Udhar Dues (${allLeadsList.filter(l => l.contactType !== 'supplier' && (l.dueAmount > 0 || l.invoiceNumber) && l.paymentStatus !== 'paid').length})` },
+                  { id: 'suppliers', label: `🏭 Vendors (${allLeadsList.filter(l => l.contactType === 'supplier').length})` },
+                  { id: 'quotations', label: `📋 Quotations (${allLeadsList.filter(l => l.contactType === 'quotation').length})` },
                   { id: 'today', label: `⚡ Today Queue (${buckets.today_queue?.length || 0})` },
                   { id: 'followup', label: `⏰ Follow-up (${buckets.scheduled_followup?.length || 0})` },
-                  { id: 'fresh', label: `🆕 Fresh Pool (${buckets.fresh_pool?.length || 0})` },
                   { id: 'paid', label: `✅ Paid (${allLeadsList.filter(l => l.paymentStatus === 'paid').length})` }
                 ].map(tab => (
                   <button
@@ -1650,7 +1695,15 @@ export default function Calls() {
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <h4 className="font-bold text-white text-sm">{lead.name || 'Lead'}</h4>
-                            <span className="text-xs font-mono text-gray-400">{lead.phoneNumber || lead.phone || 'No Phone'}</span>
+                            <span className={`text-xs font-mono ${lead.phoneNumber === 'No Phone' ? 'text-rose-400 bg-rose-950/40 px-1.5 py-0.5 rounded' : 'text-gray-400'}`}>{lead.phoneNumber || lead.phone || 'No Phone'}</span>
+                            {lead.contactType === 'supplier' && (
+                              <span className="bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded-md text-[10px] font-bold">🏭 Vendor</span>
+                            )}
+                            {lead.contactType === 'quotation' && (
+                              <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-md text-[10px] font-bold">
+                                📋 Quotation {lead.quotationNumber ? `#${lead.quotationNumber}` : ''} {lead.dealValue > 0 ? `• ₹${Number(lead.dealValue).toLocaleString('en-IN')}` : ''}
+                              </span>
+                            )}
                             
                             {isPaid ? (
                               <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md text-[10px] font-black uppercase flex items-center gap-1">
@@ -2175,12 +2228,41 @@ export default function Calls() {
               </select>
               <button
                 onClick={() => handleRemoteTestDial()}
-                disabled={dispatchingCall}
-                className="px-5 py-2 bg-gradient-to-r from-emerald-600 to-indigo-600 hover:opacity-95 text-white font-bold rounded-xl text-xs transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
+                disabled={dispatchingCall || plivoDialing}
+                className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                <Phone size={13} /> {dispatchingCall ? 'Triggering SIM...' : 'Remote Dial Now 🚀'}
+                <Phone size={13} /> {dispatchingCall ? 'Triggering SIM...' : 'SIM Dial 🚀'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePlivoTestDial('platform')}
+                disabled={dispatchingCall || plivoDialing}
+                className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-95 text-white font-bold rounded-xl text-xs transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                <PhoneCall size={13} /> {plivoDialing ? 'Dialing Plivo...' : 'Plivo + OpenAI Test ☁️'}
               </button>
             </div>
+
+            {callDiagnostics && (
+              <div className="mt-2 pt-3 border-t border-gray-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                <div className={`p-2 rounded-xl border ${callDiagnostics.openaiReady ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-rose-950/40 border-rose-500/30 text-rose-300'}`}>
+                  <p className="font-bold">{callDiagnostics.openaiReady ? '✅ OpenAI Active' : '❌ OpenAI Missing'}</p>
+                  <p className="text-[10px] opacity-80 truncate">{callDiagnostics.voiceEngine}</p>
+                </div>
+                <div className={`p-2 rounded-xl border ${callDiagnostics.plivoReady ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-amber-950/40 border-amber-500/30 text-amber-300'}`}>
+                  <p className="font-bold">{callDiagnostics.plivoReady ? '✅ Plivo Ready' : '⏳ Plivo Env Pending'}</p>
+                  <p className="text-[10px] opacity-80 truncate">From: {callDiagnostics.plivoFromHint}</p>
+                </div>
+                <div className={`p-2 rounded-xl border ${callDiagnostics.simGatewayOnlineCount > 0 ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-gray-900 border-gray-800 text-gray-400'}`}>
+                  <p className="font-bold">📱 SIM Gateway: {callDiagnostics.simGatewayOnlineCount} Online</p>
+                  <p className="text-[10px] opacity-80 truncate">{callDiagnostics.simDevices?.[0] || 'No SIM phone online'}</p>
+                </div>
+                <div className="p-2 rounded-xl border bg-indigo-950/30 border-indigo-500/30 text-indigo-200">
+                  <p className="font-bold">📊 VyaparBook Synced</p>
+                  <p className="text-[10px] opacity-90">{callDiagnostics.vyaparbookSynced?.udhar || 0} Udhar • {callDiagnostics.vyaparbookSynced?.vendors || 0} Vendors • {callDiagnostics.vyaparbookSynced?.quotations || 0} Quote</p>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 👥 ROLE-BASED CONTACTS, 2 NOTES & PURCHASE BILLING CRM */}
@@ -2982,12 +3064,12 @@ export default function Calls() {
                   <label className="block text-gray-300 text-xs font-bold mb-2">Select Campaign Type:</label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {[
+                      { id: 'full_erp', label: '⚡ Full ERP (All 3)', hint: 'उधारी + वेंडर + कोटेशन एक साथ' },
                       { id: 'debtors', label: '💳 Debtor Recovery', hint: 'उधारी वसूली (Due Balance)' },
                       { id: 'quotations', label: '📋 Quotations Follow-up', hint: 'कोटेशन लीड्स फॉलो-अप' },
+                      { id: 'suppliers', label: '🏭 Vendors / Suppliers', hint: 'सप्लायर पार्टी' },
                       { id: 'offers', label: '🎁 Repeat Sales & Offers', hint: 'पुराने ग्राहक ऑफर्स' },
                       { id: 'tradesmen', label: '🔧 Tradesmen / Mistri', hint: 'कारीगर व प्लंबर' },
-                      { id: 'suppliers', label: '🏭 Suppliers', hint: 'सप्लायर पार्टी' },
-                      { id: 'all', label: '🌐 All Contacts', hint: 'सभी एक्टिव कॉन्टैक्ट्स' },
                     ].map(camp => (
                       <button
                         key={camp.id}
@@ -3055,17 +3137,17 @@ export default function Calls() {
                         <p className="text-[10px] text-amber-300 font-semibold">💳 Udhar / Debtors</p>
                         <p className="text-base font-black text-white">{vyaparbookSyncStats.udhar || 0}</p>
                       </div>
-                      <div className="bg-[#1e151a] p-2 rounded-xl border border-cyan-500/30 text-center">
-                        <p className="text-[10px] text-cyan-300 font-semibold">🔧 Plumbers</p>
-                        <p className="text-base font-black text-white">{vyaparbookSyncStats.plumbers || 0}</p>
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-rose-500/30 text-center">
+                        <p className="text-[10px] text-rose-300 font-semibold">🏭 Vendors</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.suppliers || 0}</p>
                       </div>
-                      <div className="bg-[#1e151a] p-2 rounded-xl border border-yellow-500/30 text-center">
-                        <p className="text-[10px] text-yellow-300 font-semibold">⚡ Electricians</p>
-                        <p className="text-base font-black text-white">{vyaparbookSyncStats.electricians || 0}</p>
+                      <div className="bg-[#1e151a] p-2 rounded-xl border border-indigo-500/30 text-center">
+                        <p className="text-[10px] text-indigo-300 font-semibold">📋 Quotations</p>
+                        <p className="text-base font-black text-white">{vyaparbookSyncStats.quotations || 0}</p>
                       </div>
                       <div className="bg-[#1e151a] p-2 rounded-xl border border-emerald-500/30 text-center">
-                        <p className="text-[10px] text-emerald-300 font-semibold">👥 Customers</p>
-                        <p className="text-base font-black text-white">{vyaparbookSyncStats.customers || 0}</p>
+                        <p className="text-[10px] text-emerald-300 font-semibold">👥 Other / Mistri</p>
+                        <p className="text-base font-black text-white">{(vyaparbookSyncStats.customers || 0) + (vyaparbookSyncStats.plumbers || 0) + (vyaparbookSyncStats.electricians || 0)}</p>
                       </div>
                     </div>
                   </div>

@@ -124,9 +124,9 @@ export default function AiCopilotChatPanel({ activeWorkspaceId = 'main', onAiAct
                 </div>
               )}
 
-              {m.actionTaken === 'sim_call_started' && m.payload && (
+              {(m.actionTaken === 'sim_call_started' || m.actionTaken === 'plivo_call_started') && m.payload && (
                 <div className="mt-2 p-2 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-[10px] text-emerald-300 flex items-center gap-1.5 font-bold">
-                  <PhoneCall size={12} /> SIM Call Active on {m.payload.phoneNumber} ({m.payload.device})
+                  <PhoneCall size={12} /> {m.actionTaken === 'plivo_call_started' ? 'Plivo AI Call Active' : 'SIM Call Active'} on {m.payload.phoneNumber} ({m.payload.device})
                 </div>
               )}
 

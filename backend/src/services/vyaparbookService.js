@@ -27,6 +27,32 @@ class VyaparbookService {
   }
 
   /**
+   * Internal fetch with 45s timeout + 1 retry for Render cold-start wakeup
+   */
+  async fetchJsonWithTimeout(url, options = {}, timeoutMs = 45000) {
+    let lastErr;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await fetch(url, {
+          ...options,
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`VyaparBook API error (${response.status}): ${errText}`);
+        }
+        return await response.json();
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 1) {
+          console.warn(`[VyaparBook] Attempt 1 failed (${err.message}). Retrying after cold-start wakeup...`);
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  /**
    * 1. Fetch live contact queue for a campaign
    * @param {Object} params - { type, companyId, apiKey, limit, page, minBalance }
    */
@@ -47,22 +73,37 @@ class VyaparbookService {
     if (page) url.searchParams.append('page', String(page));
     if (minBalance !== undefined) url.searchParams.append('minBalance', String(minBalance));
 
-    console.log(`📡 [VyaparBook] Fetching contacts from: ${url.toString()}`);
-    const response = await fetch(url.toString(), {
+    console.log(`📡 [VyaparBook] Fetching contacts (${type}) from: ${url.toString()}`);
+    return await this.fetchJsonWithTimeout(url.toString(), {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
         'x-api-key': apiKey,
         'User-Agent': 'DealCloseAI-VyaparBook-Client/1.0'
       }
-    });
+    }, 45000);
+  }
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`VyaparBook API error (${response.status}): ${errText}`);
-    }
+  /**
+   * Fetch Full ERP Snapshot in parallel: Debtors (Udhar) + Suppliers (Vendors) + Quotations/CRM Leads
+   */
+  async fetchFullBundle({
+    companyId = this.getCompanyId(),
+    apiKey = this.getApiKey(),
+    minBalance = 1
+  } = {}) {
+    const [debtorsRes, suppliersRes, leadsRes] = await Promise.all([
+      this.fetchContacts({ type: 'debtors', companyId, apiKey, limit: 500, minBalance }).catch((e) => ({ contacts: [], error: e.message })),
+      this.fetchContacts({ type: 'suppliers', companyId, apiKey, limit: 500, minBalance: 0 }).catch((e) => ({ contacts: [], error: e.message })),
+      this.fetchContacts({ type: 'leads', companyId, apiKey, limit: 500, minBalance: 0 }).catch((e) => ({ contacts: [], error: e.message }))
+    ]);
 
-    return await response.json();
+    return {
+      debtors: Array.isArray(debtorsRes?.contacts) ? debtorsRes.contacts : [],
+      suppliers: Array.isArray(suppliersRes?.contacts) ? suppliersRes.contacts : [],
+      quotationsAndLeads: Array.isArray(leadsRes?.contacts) ? leadsRes.contacts : [],
+      errors: [debtorsRes?.error, suppliersRes?.error, leadsRes?.error].filter(Boolean)
+    };
   }
 
   /**

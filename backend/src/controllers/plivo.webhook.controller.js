@@ -27,7 +27,7 @@ exports.handlePlivoVoice = async (req, res) => {
     const wsProto = host.includes('localhost') ? 'ws' : 'wss';
     const httpProto = host.includes('localhost') ? 'http' : 'https';
 
-    const streamUrl = `${wsProto}://${host}/api/webhooks/plivo/stream`;
+    const streamUrl = `${wsProto}://${host}/api/webhooks/plivo/stream?callUuid=${encodeURIComponent(callUuid)}`;
     const recordCallbackUrl = `${httpProto}://${host}/api/webhooks/plivo/record-callback`;
 
     // Ensure initial Call document exists in MongoDB
@@ -50,13 +50,11 @@ exports.handlePlivoVoice = async (req, res) => {
 
     // Plivo XML Response:
     // 1. <Record> records the audio session and pings record-callback when done.
-    // 2. <Stream> opens bidirectional WebSocket for Deepgram + OpenAI AI Agent.
+    // 2. <Stream> opens bidirectional 8kHz ulaw WebSocket for OpenAI Realtime / Deepgram AI Agent.
     const plivoXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Record action="${recordCallbackUrl}" method="POST" recordSession="true" startOnDialAnswer="true" redirect="false" maxLength="3600" />
-    <Stream bidirectional="true" streamUrl="${streamUrl}">
-        ${streamUrl}
-    </Stream>
+    <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000" streamTimeout="3600">${streamUrl}</Stream>
 </Response>`;
 
     res.set('Content-Type', 'application/xml');
@@ -102,110 +100,131 @@ exports.handlePlivoRecordCallback = async (req, res) => {
   }
 };
 
+// Shared helper: Initiate Outbound Call via Plivo REST API (used by /plivo-dial, AI Campaigns, and Copilot)
+const placePlivoOutboundCall = async ({ userId, phoneNumber, leadId = null, mode = 'platform', customGoal = '', host = 'dealclose-ai.onrender.com' }) => {
+  if (!phoneNumber) {
+    const err = new Error('Phone number is required');
+    err.status = 400;
+    throw err;
+  }
+
+  // 🛡️ Pre-Call Live Eligibility Check (ONLY for Udhar / Debtor recovery leads)
+  if (leadId) {
+    try {
+      const targetLead = await Lead.findById(leadId).lean();
+      const isDebtorLead = targetLead && (targetLead.contactType === 'udhar' || Number(targetLead.dueAmount || 0) > 0);
+      if (isDebtorLead && (targetLead.accountingSoftware === 'VyaparBook ERP' || targetLead.vyaparbookPartyId)) {
+        const eligibility = await vyaparbookService.checkCallEligibility(targetLead.phoneNumber);
+        if (eligibility && eligibility.eligibleToCall === false) {
+          return {
+            success: false,
+            blockedByVyaparBook: true,
+            reason: eligibility.reason,
+            message: eligibility.message || 'Call skipped: VyaparBook reports customer already paid or has active promise date.'
+          };
+        }
+      }
+    } catch (eligErr) {
+      console.warn('VyaparBook Pre-Call check warning:', eligErr.message);
+    }
+  }
+
+  const authId = process.env.PLIVO_AUTH_ID;
+  const authToken = process.env.PLIVO_AUTH_TOKEN;
+
+  if (!authId || !authToken) {
+    const err = new Error('PLIVO_AUTH_ID or PLIVO_AUTH_TOKEN is not configured on server env yet.');
+    err.status = 400;
+    throw err;
+  }
+
+  const shopCallerId = process.env.PLIVO_SHOP_CALLER_ID || '+917828289433';
+  const platformCallerId = process.env.PLIVO_PHONE_NUMBER || shopCallerId;
+  const chosenCallerId = (mode === 'shop') ? shopCallerId : platformCallerId;
+
+  const digits = String(phoneNumber).replace(/\D/g, '');
+  const formattedTo = digits.length === 10
+    ? `+91${digits}`
+    : (String(phoneNumber).trim().startsWith('+') ? String(phoneNumber).trim() : `+${digits}`);
+
+  const cleanHost = String(host || process.env.BASE_URL || 'dealclose-ai.onrender.com').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const httpProto = cleanHost.includes('localhost') ? 'http' : 'https';
+  const answerUrl = `${httpProto}://${cleanHost}/api/webhooks/plivo/voice?leadId=${leadId || ''}&userId=${userId || ''}&callerMode=${mode || 'platform'}`;
+
+  console.log(`🚀 [Plivo Outbound] Dialing ${formattedTo} with Caller ID: ${chosenCallerId} (Mode: ${mode || 'platform'})`);
+
+  const plivoEndpoint = `https://api.plivo.com/v1/Account/${authId}/Call/`;
+  const basicAuth = Buffer.from(`${authId}:${authToken}`).toString('base64');
+
+  const plivoRes = await fetch(plivoEndpoint, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Basic ${basicAuth}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: chosenCallerId,
+      to: formattedTo,
+      answer_url: answerUrl,
+      answer_method: 'POST'
+    })
+  });
+
+  const data = await plivoRes.json();
+  if (!plivoRes.ok) {
+    console.error('❌ Plivo Outbound API Error:', data);
+    const err = new Error(data.error || data.message || 'Plivo call initiation failed');
+    err.status = plivoRes.status;
+    err.details = data;
+    throw err;
+  }
+
+  const callUuid = data.request_uuid || `PLIVO_${Date.now()}`;
+  const newCall = await Call.create({
+    userId,
+    sid: callUuid,
+    to: formattedTo,
+    from: chosenCallerId,
+    status: 'queued',
+    leadId: leadId || undefined,
+    provider: 'plivo',
+    callType: 'web',
+    ...(customGoal ? { summary: `Goal: ${customGoal}` } : {})
+  });
+
+  if (leadId) {
+    await Lead.findByIdAndUpdate(leadId, {
+      $push: {
+        timeline: {
+          eventType: 'AI Call Placed',
+          description: `Outbound AI Call queued via Plivo (Caller ID: ${chosenCallerId})${customGoal ? ` — ${customGoal}` : ''}`,
+          timestamp: new Date()
+        }
+      }
+    }).catch(() => {});
+  }
+
+  return { success: true, message: 'Call initiated via Plivo', call: newCall, requestUuid: callUuid, from: chosenCallerId, to: formattedTo };
+};
+
+exports.placePlivoOutboundCall = placePlivoOutboundCall;
+
 // 3. Initiate Outbound Call via Plivo REST API (Dual Mode: Shop Mobile vs Plivo Virtual Number)
 exports.initiatePlivoCall = async (req, res) => {
   try {
-    const { phoneNumber, leadId, mode } = req.body; // mode: 'shop' or 'platform'
+    const { phoneNumber, leadId, mode, customGoal } = req.body;
     const userId = req.user?._id || req.user?.id;
-    if (!phoneNumber) {
-      return res.status(400).json({ message: 'Phone number is required' });
-    }
-
-    // 🛡️ Step 2: Pre-Call Live Eligibility Check (VyaparBook ERP Integration)
-    if (leadId) {
-      try {
-        const targetLead = await Lead.findById(leadId);
-        if (targetLead && (targetLead.accountingSoftware === 'VyaparBook ERP' || targetLead.vyaparbookPartyId)) {
-          const eligibility = await vyaparbookService.checkCallEligibility(targetLead.phoneNumber);
-          if (eligibility && eligibility.eligibleToCall === false) {
-            console.log(`⛔ [VyaparBook Pre-Call Gate] Skipping call to ${targetLead.phoneNumber}. Reason: ${eligibility.reason || eligibility.message}`);
-            return res.status(200).json({
-              success: false,
-              blockedByVyaparBook: true,
-              reason: eligibility.reason,
-              message: eligibility.message || 'Call skipped: VyaparBook reports customer already paid or has active promise date.'
-            });
-          }
-        }
-      } catch (eligErr) {
-        console.warn('VyaparBook Pre-Call check warning:', eligErr.message);
-      }
-    }
-
-    const authId = process.env.PLIVO_AUTH_ID;
-    const authToken = process.env.PLIVO_AUTH_TOKEN;
-
-    if (!authId || !authToken) {
-      return res.status(400).json({
-        message: 'PLIVO_AUTH_ID or PLIVO_AUTH_TOKEN is not configured on server env yet. Please add them in Settings/Environment.'
-      });
-    }
-
-    // Determine Caller ID based on user preference:
-    // 'shop': Masked with user's verified shop mobile number (+917828289433)
-    // 'platform': Official Plivo virtual business number
-    const shopCallerId = process.env.PLIVO_SHOP_CALLER_ID || '+917828289433';
-    const platformCallerId = process.env.PLIVO_PHONE_NUMBER || shopCallerId;
-    const chosenCallerId = (mode === 'shop') ? shopCallerId : platformCallerId;
-
-    const host = req.get('host') || 'dealclose-ai.onrender.com';
-    const httpProto = host.includes('localhost') ? 'http' : 'https';
-    const answerUrl = `${httpProto}://${host}/api/webhooks/plivo/voice?leadId=${leadId || ''}&userId=${userId || ''}&callerMode=${mode || 'platform'}`;
-
-    console.log(`🚀 [Plivo Outbound] Dialing ${phoneNumber} with Caller ID: ${chosenCallerId} (Mode: ${mode || 'platform'})`);
-
-    const plivoEndpoint = `https://api.plivo.com/v1/Account/${authId}/Call/`;
-    const basicAuth = Buffer.from(`${authId}:${authToken}`).toString('base64');
-
-    const plivoRes = await fetch(plivoEndpoint, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${basicAuth}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        from: chosenCallerId,
-        to: phoneNumber.replace(/\D/g, '').length === 10 ? `+91${phoneNumber.replace(/\D/g, '')}` : phoneNumber,
-        answer_url: answerUrl,
-        answer_method: 'POST'
-      })
-    });
-
-    const data = await plivoRes.json();
-
-    if (!plivoRes.ok) {
-      console.error('❌ Plivo Outbound API Error:', data);
-      return res.status(plivoRes.status).json({ message: data.message || 'Plivo call initiation failed', error: data });
-    }
-
-    const callUuid = data.request_uuid || `PLIVO_${Date.now()}`;
-
-    const newCall = await Call.create({
+    const result = await placePlivoOutboundCall({
       userId,
-      sid: callUuid,
-      to: phoneNumber,
-      from: chosenCallerId,
-      status: 'queued',
-      leadId: leadId,
-      provider: 'plivo',
-      callType: 'web'
+      phoneNumber,
+      leadId,
+      mode: mode || 'platform',
+      customGoal: customGoal || '',
+      host: req.get('host') || 'dealclose-ai.onrender.com'
     });
-
-    if (leadId) {
-      await Lead.findByIdAndUpdate(leadId, {
-        $push: {
-          timeline: {
-            eventType: 'AI Call Placed',
-            description: `Outbound AI Call queued via Plivo (Caller ID: ${chosenCallerId})`,
-            timestamp: new Date()
-          }
-        }
-      }).catch(() => {});
-    }
-
-    res.status(200).json({ success: true, message: 'Call initiated via Plivo', call: newCall });
+    return res.status(200).json(result);
   } catch (err) {
     console.error('❌ [Plivo Dial Error]:', err.message);
-    res.status(500).json({ message: 'Internal Server Error', error: err.message });
+    return res.status(err.status || 500).json({ success: false, message: err.message, error: err.details || err.message });
   }
 };

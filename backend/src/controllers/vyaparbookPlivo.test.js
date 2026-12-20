@@ -1,0 +1,115 @@
+const mongoose = require('mongoose');
+const Lead = require('../models/leadModel');
+const GatewayDevice = require('../models/gatewayDeviceModel');
+const vyaparbookService = require('../services/vyaparbookService');
+const vyaparbookController = require('./vyaparbookController');
+const plivoController = require('./plivo.webhook.controller');
+const callController = require('./callController');
+
+jest.mock('../models/leadModel');
+jest.mock('../models/gatewayDeviceModel');
+jest.mock('../services/vyaparbookService');
+
+describe('VyaparBook Full ERP Sync & Plivo + OpenAI Calling Tests', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('syncs Debtors (even without phone), Vendors as supplier, and Quotations as quotation', async () => {
+    vyaparbookService.fetchFullBundle.mockResolvedValue({
+      debtors: [
+        { id: 'p1', partyId: 'p1', name: 'Rajkamal Agrawal', phone: '+917000799707', currentBalance: 131636, partyType: 'Customer' },
+        { id: 'p2', partyId: 'p2', name: 'Vikki Agarwal', phone: '', currentBalance: 121484, partyType: 'Customer' }
+      ],
+      suppliers: [
+        { id: 's1', partyId: 's1', name: 'Ashok Hardware', phone: '9310885340', currentBalance: 25000, partyType: 'Supplier', contactCategory: 'supplier' }
+      ],
+      quotationsAndLeads: [
+        { id: 'q1', quotationId: 'q1', sourceType: 'quotation', quotationNumber: 'QT-01', name: 'D.P. Sahu', phone: '', partyType: 'QuotationLead', currentBalance: 0, totalAmount: 19856.91, demandDetails: 'PVC Pipe (10)' }
+      ]
+    });
+
+    Lead.findOneAndUpdate.mockImplementation((query, update) => Promise.resolve({ ...query, ...update.$set }));
+
+    const req = { user: { _id: new mongoose.Types.ObjectId() }, body: { campaignType: 'full_erp', workspaceId: 'main' } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+    await vyaparbookController.syncCampaignContacts(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const payload = res.json.mock.calls[0][0];
+    expect(payload.success).toBe(true);
+    expect(payload.stats.total).toBe(4);
+    expect(payload.stats.udhar).toBe(2);
+    expect(payload.stats.suppliers).toBe(1);
+    expect(payload.stats.quotations).toBe(1);
+    expect(payload.stats.noPhone).toBe(2);
+
+    const calls = Lead.findOneAndUpdate.mock.calls;
+    const vendorSave = calls.find(([, upd]) => upd.$set.name === 'Ashok Hardware')[1].$set;
+    const quoteSave = calls.find(([, upd]) => upd.$set.name === 'D.P. Sahu')[1].$set;
+    const noPhoneDebtor = calls.find(([, upd]) => upd.$set.name === 'Vikki Agarwal')[1].$set;
+
+    expect(vendorSave.contactType).toBe('supplier');
+    expect(vendorSave.isCallEnabled).toBe(false);
+    expect(quoteSave.contactType).toBe('quotation');
+    expect(quoteSave.quotationNumber).toBe('QT-01');
+    expect(quoteSave.dealValue).toBe(19856.91);
+    expect(noPhoneDebtor.phoneNumber).toBe('No Phone');
+    expect(noPhoneDebtor.isCallEnabled).toBe(false);
+    expect(noPhoneDebtor.dueAmount).toBe(121484);
+  });
+
+  it('generates valid Plivo XML with 8kHz mulaw stream and callUuid', async () => {
+    const req = {
+      body: { CallUUID: 'CALL_UUID_77', From: '9999999999', To: '8888888888' },
+      query: {},
+      get: () => 'dealcloseai.in'
+    };
+    let capturedXml = '';
+    const res = {
+      set: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn((xml) => { capturedXml = xml; })
+    };
+
+    await plivoController.handlePlivoVoice(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(capturedXml).toContain('contentType="audio/x-mulaw;rate=8000"');
+    expect(capturedXml).toContain('wss://dealcloseai.in/api/webhooks/plivo/stream?callUuid=CALL_UUID_77');
+    expect(capturedXml).not.toContain('&');
+  });
+
+  it('reports AI calling diagnostics for OpenAI, Plivo, SIM Gateway & VyaparBook counts', async () => {
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    const prevPlivoId = process.env.PLIVO_AUTH_ID;
+    const prevPlivoTok = process.env.PLIVO_AUTH_TOKEN;
+    process.env.OPENAI_API_KEY = 'sk-test-123';
+    process.env.PLIVO_AUTH_ID = 'MA_TEST';
+    process.env.PLIVO_AUTH_TOKEN = 'TOK_TEST';
+
+    GatewayDevice.find.mockReturnValue({ select: () => ({ lean: () => Promise.resolve([{ deviceName: 'Redmi Shop Phone' }]) }) });
+    Lead.countDocuments
+      .mockResolvedValueOnce(167)
+      .mockResolvedValueOnce(12)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(180);
+
+    const req = { user: { _id: new mongoose.Types.ObjectId() } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+    await callController.getCallDiagnostics(req, res);
+
+    process.env.OPENAI_API_KEY = prevOpenAi;
+    process.env.PLIVO_AUTH_ID = prevPlivoId;
+    process.env.PLIVO_AUTH_TOKEN = prevPlivoTok;
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const diag = res.json.mock.calls[0][0].diagnostics;
+    expect(diag.openaiReady).toBe(true);
+    expect(diag.plivoReady).toBe(true);
+    expect(diag.simGatewayOnlineCount).toBe(1);
+    expect(diag.vyaparbookSynced).toEqual({ total: 180, udhar: 167, vendors: 12, quotations: 1 });
+  });
+});

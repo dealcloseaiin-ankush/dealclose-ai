@@ -450,8 +450,9 @@ ${onboardingChecklist}
    - Create / Schedule / Publish a Social Media Post (Shop Showcase or Product-Focused):
      <CMD>{"action":"create_or_schedule_post","mode":"product","productName":"Cement","offerText":"","scheduleAt":"","autoPublish":false,"customPrompt":""}</CMD>
      (Set "mode":"shop" for brand/store post or "product" for product post; set "autoPublish":true if they say "abhi post/publish karo"; set "scheduleAt" ISO datetime if they specify date/time, or empty string to schedule next slot if they say "schedule karo", or "scheduleOnly":false for draft/preview!)
-   - Trigger an AI Phone Call to a customer / number via Android SIM Gateway:
-     <CMD>{"action":"start_sim_call","phoneOrName":"9876543210","customGoal":"Payment reminder / follow up"}</CMD>
+   - Trigger an AI Phone Call to any customer / udhar / quotation party / vendor (via Plivo Cloud AI or Android SIM Gateway):
+     <CMD>{"action":"start_sim_call","phoneOrName":"9876543210 or Customer Name","carrier":"auto","customGoal":"Payment reminder / quotation follow up"}</CMD>
+     (Set "carrier":"plivo" if user asks for Plivo/cloud call, "sim" for phone SIM, or "auto" to pick whichever is active!)
    - Add a new Top-Selling Product to the store catalog & Digital Card:
      <CMD>{"action":"add_product","name":"TMT Sariya","price":"₹62/kg","description":"Best strength steel bars"}</CMD>
    ONLY output <CMD>...</CMD> when the user asks you to actually perform/create/schedule/call/save that action!`;
@@ -670,35 +671,57 @@ ${onboardingChecklist}
             ? new Date(generated.post.scheduledAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
             : 'Preview Ready';
           responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}✅ **AI Post Ready (${generated.mode === 'product' ? 'Product Post' : 'Shop Post'}) — ${timeLabel}!**\n\n${generated.caption}`;
-        } else if (cmd.action === 'start_sim_call') {
+        } else if (cmd.action === 'start_sim_call' || cmd.action === 'start_ai_call') {
           const GatewayDevice = require('../models/gatewayDeviceModel');
-          const device = await GatewayDevice.findOne({ userId, isOnline: true });
+          const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
+          const carrierPref = String(cmd.carrier || (/plivo|cloud/i.test(message) ? 'plivo' : 'auto')).toLowerCase();
+          const device = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
+          const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
+
           const rawTarget = String(cmd.phoneOrName || '').trim();
           let targetPhone = rawTarget.replace(/\D/g, '').length >= 10 ? rawTarget.replace(/\D/g, '').slice(-10) : '';
-          let matchedLeadName = '';
+          let matchedLead = null;
           if (!targetPhone && rawTarget) {
-            const matchedLead = await Lead.findOne({
+            matchedLead = await Lead.findOne({
               userId,
-              name: { $regex: new RegExp(rawTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
-              phoneNumber: { $exists: true, $ne: '' }
+              name: { $regex: new RegExp(rawTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }
             }).lean();
-            if (matchedLead?.phoneNumber) {
-              targetPhone = String(matchedLead.phoneNumber).replace(/\D/g, '').slice(-10);
-              matchedLeadName = matchedLead.name || '';
+            const leadDigits = String(matchedLead?.phoneNumber || '').replace(/\D/g, '');
+            if (leadDigits.length >= 10) {
+              targetPhone = leadDigits.slice(-10);
             }
           }
-          if (!device) {
-            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ SIM Gateway phone abhi online nahi dikh raha hai. DealClose Mobile App me **SIM Gateway ON** karke dobara bolein, ya target number: **${targetPhone || rawTarget}** check karein.`;
-          } else if (!targetPhone) {
-            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ Kis phone number par call lagani hai woh clear nahi mila ("${rawTarget}"). Kripya 10-digit mobile number bol kar ya likh kar bolein.`;
-          } else {
+          const matchedLeadName = matchedLead?.name || '';
+          const goalText = String(cmd.customGoal || message).slice(0, 300);
+
+          if (!targetPhone) {
+            responseMessage = matchedLead
+              ? `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ **"${matchedLeadName}"** mil gaye lekin unke accounting record me mobile number save nahi hai ("No Phone"). Kripya phone number bolkar ya likhkar bolein.`
+              : `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ Kis phone number par call lagani hai woh clear nahi mila ("${rawTarget}"). Kripya 10-digit mobile number ya saved customer ka naam bolein.`;
+          } else if ((carrierPref === 'plivo' || (!device && carrierPref === 'auto')) && hasPlivo) {
+            const plivoRes = await placePlivoOutboundCall({
+              userId,
+              phoneNumber: targetPhone,
+              leadId: matchedLead?._id || null,
+              mode: 'platform',
+              customGoal: goalText,
+              host: req.get('host') || 'dealclose-ai.onrender.com'
+            });
+            if (plivoRes?.blockedByVyaparBook) {
+              responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}🛡️ **VyaparBook Safety Check:** ${plivoRes.message}`;
+            } else {
+              actionTaken = 'plivo_call_started';
+              actionPayload = { callId: plivoRes.requestUuid, phoneNumber: targetPhone, leadName: matchedLeadName, device: 'Plivo + OpenAI Realtime' };
+              responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}☁️ **Plivo + OpenAI AI Call Started!** **${matchedLeadName ? `${matchedLeadName} (${targetPhone})` : targetPhone}** par live call connect ho rahi hai.\n🎯 Goal: ${goalText}`;
+            }
+          } else if (device) {
             const callId = `CALL_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
             device.currentCall = {
               callId,
-              contactId: 'AI_COPILOT',
+              contactId: matchedLead?._id ? `CRM_${matchedLead._id}` : 'AI_COPILOT',
               phoneNumber: targetPhone,
               roleId: 'general',
-              customGoal: String(cmd.customGoal || message).slice(0, 300),
+              customGoal: goalText,
               simSlot: 1,
               startedAt: new Date(),
               status: 'dialing'
@@ -706,7 +729,9 @@ ${onboardingChecklist}
             await device.save();
             actionTaken = 'sim_call_started';
             actionPayload = { callId, phoneNumber: targetPhone, leadName: matchedLeadName, device: device.deviceName };
-            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}📞 **Call Triggered!** Aapke phone (${device.deviceName}) se **${matchedLeadName ? `${matchedLeadName} (${targetPhone})` : targetPhone}** par SIM AI call lag rahi hai.\n🎯 Goal: ${device.currentCall.customGoal}`;
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}📞 **SIM Call Triggered!** Aapke phone (${device.deviceName}) se **${matchedLeadName ? `${matchedLeadName} (${targetPhone})` : targetPhone}** par AI call lag rahi hai.\n🎯 Goal: ${goalText}`;
+          } else {
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ Na toh **Plivo API (PLIVO_AUTH_ID / PLIVO_AUTH_TOKEN)** set hai aur na hi **SIM Gateway** phone online hai. AI Calls page par jaakar dono me se koi ek connect karein (Target number: **${targetPhone}**).`;
           }
         } else if (cmd.action === 'add_product' && cmd.name) {
           const existingProds = Array.isArray(user.digitalCardConfig?.products) ? user.digitalCardConfig.products : [];

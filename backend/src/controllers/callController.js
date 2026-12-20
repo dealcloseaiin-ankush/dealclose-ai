@@ -5,6 +5,54 @@ const User = require('../models/userModel');
 const GatewayDevice = require('../models/gatewayDeviceModel');
 const CallingContact = require('../models/callingContactModel');
 const twilio = require('twilio');
+const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
+
+// @desc    Real-time AI Calling & Telephony Diagnostics (OpenAI, Plivo, Deepgram, SIM Gateway, VyaparBook)
+// @route   GET /api/calls/diagnostics
+exports.getCallDiagnostics = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const hasOpenAi = Boolean(process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('dummy'));
+    const hasPlivoAuth = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
+    const plivoNumber = process.env.PLIVO_PHONE_NUMBER || '';
+    const plivoShopCallerId = process.env.PLIVO_SHOP_CALLER_ID || '';
+    const hasDeepgram = Boolean(process.env.DEEPGRAM_API_KEY);
+
+    const [devices, udharCount, vendorCount, quotationCount, totalSynced] = await Promise.all([
+      GatewayDevice.find({ userId, isOnline: true, isActive: { $ne: false } }).select('deviceName batteryLevel').lean(),
+      Lead.countDocuments({ userId, contactType: 'udhar' }),
+      Lead.countDocuments({ userId, contactType: 'supplier' }),
+      Lead.countDocuments({ userId, contactType: 'quotation' }),
+      Lead.countDocuments({ userId, accountingSoftware: 'VyaparBook ERP' })
+    ]);
+
+    const voiceEngine = hasOpenAi && (process.env.AI_VOICE_ENGINE !== 'deepgram' || !hasDeepgram)
+      ? `OpenAI Realtime (${process.env.OPENAI_REALTIME_MODEL || 'gpt-4o-realtime-preview'})`
+      : (hasDeepgram ? 'Deepgram STT/TTS + GPT-4o-mini' : 'Not Configured');
+
+    return res.status(200).json({
+      success: true,
+      diagnostics: {
+        openaiReady: hasOpenAi,
+        voiceEngine,
+        plivoReady: hasPlivoAuth,
+        plivoNumberSet: Boolean(plivoNumber || plivoShopCallerId),
+        plivoFromHint: plivoNumber || plivoShopCallerId || 'Missing',
+        deepgramReady: hasDeepgram,
+        simGatewayOnlineCount: devices.length,
+        simDevices: devices.map((d) => d.deviceName),
+        vyaparbookSynced: {
+          total: totalSynced,
+          udhar: udharCount,
+          vendors: vendorCount,
+          quotations: quotationCount
+        }
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
 
 // @desc    Get call history
 // @route   GET /api/calls
@@ -371,7 +419,8 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
       leadIds = [], 
       targetBucket = 'fresh_pool', 
       count = 10, 
-      workspaceId = 'main' 
+      workspaceId = 'main',
+      preferredCarrier = 'auto'
     } = req.body;
 
     const user = await User.findById(userId);
@@ -407,12 +456,19 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
       user?.twilioConfig?.phoneNumber &&
       process.env.BASE_URL
     );
+    const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
     const activeGateway = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
-    const dispatchMode = hasCustomTwilio
-      ? 'twilio_live'
-      : activeGateway
+    const dispatchMode = (preferredCarrier === 'plivo' && hasPlivo)
+      ? 'plivo_live'
+      : (preferredCarrier === 'sim' && activeGateway)
         ? 'sim_gateway_live'
-        : 'simulation_no_carrier';
+        : hasCustomTwilio
+          ? 'twilio_live'
+          : activeGateway
+            ? 'sim_gateway_live'
+            : hasPlivo
+              ? 'plivo_live'
+              : 'simulation_no_carrier';
     const twilioClient = hasCustomTwilio
       ? twilio(user.twilioConfig.accountSid, user.twilioConfig.authToken)
       : null;
@@ -420,13 +476,32 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
 
     for (const lead of leads) {
       try {
+        const cleanDigits = String(lead.phoneNumber || '').replace(/\D/g, '');
+        if (cleanDigits.length < 10) {
+          continue; // Skip contacts marked "No Phone" from live dialing
+        }
         const custName = lead.name ? lead.name.split(' (')[0] : 'Customer';
         const callGoal = customPitch || script.pitch || `${script.title} for ${businessName}`;
         let callSid = null;
         let providerUsed = 'ai_voice_agent';
         let statusUsed = 'completed';
 
-        if (dispatchMode === 'twilio_live' && twilioClient && lead.phoneNumber) {
+        if (dispatchMode === 'plivo_live') {
+          const plivoOut = await placePlivoOutboundCall({
+            userId,
+            phoneNumber: lead.phoneNumber,
+            leadId: lead._id,
+            mode: 'platform',
+            customGoal: callGoal,
+            host: req.get('host') || 'dealclose-ai.onrender.com'
+          });
+          if (plivoOut?.blockedByVyaparBook) {
+            continue;
+          }
+          callSid = plivoOut.requestUuid;
+          providerUsed = 'plivo';
+          statusUsed = 'queued';
+        } else if (dispatchMode === 'twilio_live' && twilioClient && lead.phoneNumber) {
           const tCall = await twilioClient.calls.create({
             url: `${process.env.BASE_URL}/api/webhooks/twilio/voice?leadId=${lead._id}`,
             to: lead.phoneNumber,
@@ -475,8 +550,8 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
         }
 
         let summaryText = dispatchMode === 'simulation_no_carrier'
-          ? `CRM Queue Logged (No active SIM Gateway or Twilio connected yet) for ${custName}. Script: [${script.title}].`
-          : `Live AI Call dispatched via ${dispatchMode === 'twilio_live' ? 'Twilio' : activeGateway?.deviceName || 'Home SIM Gateway'} to ${custName}. Script: [${script.title}].`;
+          ? `CRM Queue Logged (No active SIM Gateway, Plivo or Twilio connected yet) for ${custName}. Script: [${script.title}].`
+          : `Live AI Call dispatched via ${dispatchMode === 'plivo_live' ? 'Plivo + OpenAI Voice' : dispatchMode === 'twilio_live' ? 'Twilio' : activeGateway?.deviceName || 'Home SIM Gateway'} to ${custName}. Script: [${script.title}].`;
 
         if (scriptType === 'payment_reminder' || lead.dueAmount > 0) {
           const commitDays = lead.commitmentDays || 7;
@@ -505,16 +580,18 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
 
         await lead.save();
 
-        await Call.create({
-          userId,
-          workspaceId: lead.lastSelectedWorkspaceId || workspaceId || 'main',
-          sid: callSid || undefined,
-          to: lead.phoneNumber,
-          status: statusUsed,
-          leadId: lead._id,
-          provider: providerUsed,
-          duration: 0
-        });
+        if (dispatchMode !== 'plivo_live') {
+          await Call.create({
+            userId,
+            workspaceId: lead.lastSelectedWorkspaceId || workspaceId || 'main',
+            sid: callSid || undefined,
+            to: lead.phoneNumber,
+            status: statusUsed,
+            leadId: lead._id,
+            provider: providerUsed,
+            duration: 0
+          });
+        }
 
         successCount++;
       } catch (err) {

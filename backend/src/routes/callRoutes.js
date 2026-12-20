@@ -3,6 +3,7 @@ const router = express.Router();
 const plivoController = require('../controllers/plivo.webhook.controller');
 const {
   getCalls,
+  getCallDiagnostics,
   initiateCall,
   getCallingBuckets,
   moveCallingBucket,
@@ -16,6 +17,7 @@ const {
 const { protect } = require('../middleware/authMiddleware');
 
 router.get('/', protect, getCalls);
+router.get('/diagnostics', protect, getCallDiagnostics);
 router.post('/dial', protect, initiateCall);
 router.post('/plivo-dial', protect, plivoController.initiatePlivoCall);
 

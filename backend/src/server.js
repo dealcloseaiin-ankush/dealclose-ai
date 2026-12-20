@@ -60,10 +60,10 @@ wssTwilio.on('connection', (ws) => {
   require('./websockets/twilioStreamHandler')(ws);
 });
 
-wssPlivo.on('connection', (ws) => {
+wssPlivo.on('connection', (ws, req) => {
   console.log('🚀 [WebSocket] Plivo Stream Connection established');
   try {
-    require('./websockets/plivoStreamHandler')(ws);
+    require('./websockets/plivoStreamHandler')(ws, req);
   } catch (error) {
     console.error('❌ [WebSocket] Plivo Stream Handler Error:', error.message);
     ws.close();

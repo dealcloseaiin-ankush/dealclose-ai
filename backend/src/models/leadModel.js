@@ -99,10 +99,13 @@ const leadSchema = new Schema({
   dncDate: { type: Date, default: null },
   accountingSoftware: { type: String, default: '' },
   vyaparbookPartyId: { type: String, default: null },
+  vyaparbookSourceType: { type: String, default: '' },
+  quotationNumber: { type: String, default: '' },
+  demandDetails: { type: String, default: '' },
   aiContextSummary: { type: String, default: '' },
   contactType: { 
     type: String, 
-    enum: ['customer', 'udhar', 'plumber', 'electrician', 'contractor', 'general'], 
+    enum: ['customer', 'udhar', 'supplier', 'quotation', 'plumber', 'electrician', 'contractor', 'general'], 
     default: 'customer' 
   },
   tags: [{ type: String }],
