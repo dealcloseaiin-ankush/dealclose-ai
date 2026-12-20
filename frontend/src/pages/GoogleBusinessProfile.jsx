@@ -1000,13 +1000,27 @@ export default function GoogleBusinessProfile() {
                 <Link2 size={14} className="text-blue-400 shrink-0" />
                 <span className="break-words">Live Google Business Account (Posts, Review Replies &amp; AI Auto-Fill)</span>
                 {hudData?.liveApiStatus && (
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                    hudData.liveApiStatus.placesApiActive
-                      ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                      : 'bg-amber-950/60 border-amber-500/40 text-amber-300'
-                  }`}>
-                    {hudData.liveApiStatus.placesApiActive ? '✅ Google Places Key Live' : '⚠️ Places Key Pending (SerpAPI Active)'}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const placesWarn = (hudData.liveApiStatus.warnings || []).find((w) => /places/i.test(w));
+                      setExpandModal({
+                        title: hudData.liveApiStatus.placesApiActive ? 'Google Places API Status: LIVE ✅' : 'Google Places API Key Diagnostic',
+                        subtitle: 'Render server par active key aur Google ka exact response',
+                        value: hudData.liveApiStatus.placesApiActive
+                          ? 'Google Places API (New) bilkul sahi kaam kar raha hai!'
+                          : (placesWarn || 'Google Places API key abhi permission error de rahi hai; tab tak SerpAPI backup active hai.'),
+                        editable: false
+                      });
+                    }}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      hudData.liveApiStatus.placesApiActive
+                        ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-950/60 border-amber-500/40 text-amber-300 hover:border-amber-300'
+                    }`}
+                  >
+                    {hudData.liveApiStatus.placesApiActive ? '✅ Google Places Key Live' : '⚠️ Places Key Pending (Tap for Reason)'}
+                  </button>
                 )}
               </div>
               <p className="text-[11px] text-gray-400 mt-0.5 break-words">
@@ -1219,27 +1233,35 @@ export default function GoogleBusinessProfile() {
           {hudData ? (
             <div className="space-y-4">
               {/* Live Google APIs Activation Checker */}
-              <div className="bg-black/60 border border-gray-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                <span className="font-black text-gray-300 uppercase tracking-wider">🔑 Google APIs Live Check:</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { label: 'Places API (Search/Rating)', ok: hudData.liveApiStatus?.placesApiActive },
-                    { label: 'GBP Business Info API', ok: hudData.liveApiStatus?.gbpInfoApiActive },
-                    { label: 'GBP Performance API', ok: hudData.liveApiStatus?.gbpPerformanceApiActive },
-                    { label: 'GBP Reviews/Posts/Media API', ok: hudData.liveApiStatus?.gbpReviewsPostsActive }
-                  ].map((item) => (
-                    <span
-                      key={item.label}
-                      className={`px-2 py-0.5 rounded-full font-bold border ${
-                        item.ok
-                          ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                          : 'bg-amber-950/50 border-amber-500/40 text-amber-300'
-                      }`}
-                    >
-                      {item.ok ? '✅ Active' : '⏳ Pending/Link'}: {item.label}
-                    </span>
-                  ))}
+              <div className="bg-black/60 border border-gray-800 rounded-xl p-3 space-y-2 text-[10px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-gray-300 uppercase tracking-wider">🔑 Google APIs Live Check:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: 'Places API (Search/Rating)', ok: hudData.liveApiStatus?.placesApiActive },
+                      { label: 'GBP Business Info API', ok: hudData.liveApiStatus?.gbpInfoApiActive },
+                      { label: 'GBP Performance API', ok: hudData.liveApiStatus?.gbpPerformanceApiActive },
+                      { label: 'GBP Reviews/Posts/Media API', ok: hudData.liveApiStatus?.gbpReviewsPostsActive }
+                    ].map((item) => (
+                      <span
+                        key={item.label}
+                        className={`px-2 py-0.5 rounded-full font-bold border ${
+                          item.ok
+                            ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                            : 'bg-amber-950/50 border-amber-500/40 text-amber-300'
+                        }`}
+                      >
+                        {item.ok ? '✅ Active' : '⏳ Pending/Link'}: {item.label}
+                      </span>
+                    ))}
+                  </div>
                 </div>
+                {!hudData.liveApiStatus?.placesApiActive && (hudData.liveApiStatus?.warnings || []).length > 0 && (
+                  <div className="bg-amber-950/40 border border-amber-500/30 rounded-lg p-2.5 text-amber-200 font-mono text-[10px] break-all leading-relaxed">
+                    <span className="font-bold text-amber-300 font-sans">Exact Google Reason: </span>
+                    {(hudData.liveApiStatus.warnings || []).find((w) => /places/i.test(w)) || hudData.liveApiStatus.warnings[0]}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

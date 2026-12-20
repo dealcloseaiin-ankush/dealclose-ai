@@ -18,8 +18,9 @@ exports.searchGoogleBusiness = async (query) => {
   const rawGeminiKey = cleanEnvKey(process.env.GEMINI_API_KEY);
   const apiKey = rawPlacesKey || rawGeminiKey;
   const keySource = rawPlacesKey ? 'GOOGLE_PLACES_API_KEY' : (rawGeminiKey ? 'GEMINI_API_KEY_FALLBACK' : 'NONE');
+  const keyHint = apiKey.length >= 12 ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}` : 'INVALID';
   lastPlacesLookupError = '';
-  console.log(`[GooglePlacesService] 🔍 Searching Google Places for: "${query}" (keySource=${keySource}, keyLen=${apiKey.length})`);
+  console.log(`[GooglePlacesService] 🔍 Searching Google Places for: "${query}" (keySource=${keySource}, key=${keyHint}, len=${apiKey.length})`);
 
   // 1. Try Google Places API (New) Text Search
   if (apiKey && !apiKey.includes('dummy')) {
@@ -60,10 +61,13 @@ exports.searchGoogleBusiness = async (query) => {
       const gErrObj = err?.response?.data?.error || {};
       const gErr = gErrObj.message || err.message;
       const gReason = (Array.isArray(gErrObj.details) && gErrObj.details[0]?.reason) || gErrObj.status || '';
-      lastPlacesLookupError = `${keySource}: ${gReason ? `${gReason} - ` : ''}${gErr}`;
+      const gMeta = Array.isArray(gErrObj.details) && gErrObj.details[0]?.metadata
+        ? JSON.stringify(gErrObj.details[0].metadata)
+        : '';
+      lastPlacesLookupError = `${keySource} (${keyHint}): ${gReason ? `${gReason} - ` : ''}${gErr}${gMeta ? ` ${gMeta}` : ''}`;
       console.warn(`⚠️ [GooglePlacesService] Places API (New) failed (${lastPlacesLookupError}). Trying Legacy / SerpAPI.`);
 
-      // 1b. Try Legacy Google Places Text Search (in case key uses legacy Places API)
+      // 1b. Try Legacy Google Places Text Search (in case key uses legacy Places API — gives exact human-readable error_message)
       try {
         const legacyRes = await axios.get('https://maps.googleapis.com/maps/api/place/textsearch/json', {
           params: { query, key: apiKey },
@@ -87,9 +91,13 @@ exports.searchGoogleBusiness = async (query) => {
             source: 'google_places_api'
           }));
         } else if (legacyRes.data?.status && legacyRes.data.status !== 'ZERO_RESULTS') {
-          lastPlacesLookupError = `${lastPlacesLookupError} | Legacy: ${legacyRes.data.status}${legacyRes.data.error_message ? ` (${legacyRes.data.error_message})` : ''}`;
+          const legacyDetail = `${legacyRes.data.status}${legacyRes.data.error_message ? `: ${legacyRes.data.error_message}` : ''}`;
+          lastPlacesLookupError = `${lastPlacesLookupError} | Legacy -> ${legacyDetail}`;
+          console.warn(`⚠️ [GooglePlacesService] Legacy Places API failed (${legacyDetail})`);
         }
-      } catch (_) {}
+      } catch (legErr) {
+        console.warn(`⚠️ [GooglePlacesService] Legacy Places request error:`, legErr.message);
+      }
     }
   } else {
     lastPlacesLookupError = 'GOOGLE_PLACES_API_KEY missing on server';
