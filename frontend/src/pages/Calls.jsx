@@ -471,6 +471,34 @@ export default function Calls() {
   const [showPhoneContactsModal, setShowPhoneContactsModal] = useState(false);
   const [dispatchingCall, setDispatchingCall] = useState(false);
   const [dailyReport, setDailyReport] = useState(null);
+  const [showSimSetup, setShowSimSetup] = useState(false);
+  const [selectedGatewayRoleId, setSelectedGatewayRoleId] = useState('');
+  const [aiCmdInput, setAiCmdInput] = useState('');
+  const [aiCmdReply, setAiCmdReply] = useState('');
+  const [aiCmdLoading, setAiCmdLoading] = useState(false);
+  const { isListening: isAiCmdListening, startListening: startAiCmdVoice } = useVoiceInput((spoken) => {
+    setAiCmdInput((prev) => (prev ? `${prev} ${spoken}` : spoken));
+  });
+
+  const handleGatewayAiCommand = async (e) => {
+    if (e) e.preventDefault();
+    const msg = aiCmdInput.trim();
+    if (!msg || aiCmdLoading) return;
+    setAiCmdLoading(true);
+    try {
+      const res = await api.post('/ai/dashboard-assistant', {
+        message: msg,
+        workspaceId: activeWorkspace
+      });
+      setAiCmdReply(res.data?.reply || res.data?.message || '✅ Command processed!');
+      setAiCmdInput('');
+      fetchCallHistory();
+    } catch (err) {
+      setAiCmdReply(`⚠️ ${err.response?.data?.message || 'AI Command failed'}`);
+    } finally {
+      setAiCmdLoading(false);
+    }
+  };
   const { isListening: isDialVoiceListening, startListening: startDialVoiceInput } = useVoiceInput((spoken) => {
     setTestDialGoal((prev) => (prev ? `${prev} ${spoken}` : spoken));
   });
@@ -1934,38 +1962,100 @@ export default function Calls() {
                 onClick={() => setShowPhoneContactsModal(true)}
                 className="px-3 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
               >
-                <Users size={14} /> <span>📱 Phone Contacts (AI Filter)</span>
+                <Users size={14} /> <span>📱 Phone Contacts</span>
               </button>
               <button
                 onClick={() => setShowDiaryModal(true)}
                 className="px-3 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
               >
-                <FileText size={14} /> <span>📝 Paste / Scan Diary Notes</span>
+                <FileText size={14} /> <span>📝 Diary Notes</span>
               </button>
               <button
-                onClick={() => setShowShopProfileModal(true)}
-                className="px-3 py-2 bg-[#1b1b26] hover:bg-[#252535] text-gray-300 hover:text-white border border-gray-700 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all"
+                type="button"
+                onClick={() => setShowSimSetup(prev => !prev)}
+                className={`px-3 py-2 border font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all ${
+                  showSimSetup
+                    ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
+                    : 'bg-[#1b1b26] hover:bg-[#252535] text-gray-300 hover:text-white border-gray-700'
+                }`}
               >
-                <Settings2 size={14} /> <span>🏪 Shop Address / Info</span>
-              </button>
-              <a
-                href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk"
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-2 bg-[#201c12] hover:bg-[#2c2616] text-amber-300 hover:text-amber-200 border border-amber-500/40 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all"
-                title="Download Companion APK for your Android phone"
-              >
-                <Download size={14} /> <span>📥 Download Latest Phone APK (Earphone &amp; Silent Room Mode)</span>
-              </a>
-              <button
-                onClick={handleGeneratePairingCode}
-                disabled={loadingGateway}
-                className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all disabled:opacity-50"
-              >
-                <QrCode size={14} /> <span>Pair Home Phone</span>
+                <Settings2 size={14} /> <span>{showSimSetup ? '▲ Hide SIM Setup' : '⚙️ SIM Setup & Devices'}</span>
               </button>
             </div>
           </div>
+
+          {/* 🤖 AI VOICE & CHAT COMMAND BOX (Calls, Batch Role & Random Numbers) */}
+          <div className="bg-gradient-to-r from-indigo-950/60 via-[#12121d] to-[#11181c] border border-indigo-500/40 rounded-2xl p-4 space-y-2.5 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Bot size={16} className="text-indigo-400" /> 🤖 AI ko Bolkar ya Likhkar Call / Order Dein
+              </h3>
+              <span className="text-[11px] text-indigo-300">
+                e.g. &ldquo;10 plumbers ko call lagao&rdquo; ya &ldquo;9876543210 ko call lagao&rdquo;
+              </span>
+            </div>
+            <form onSubmit={handleGatewayAiCommand} className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={startAiCmdVoice}
+                className={`p-2.5 rounded-xl border text-xs transition-all ${
+                  isAiCmdListening
+                    ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
+                    : 'bg-[#181824] border-gray-700 text-indigo-300 hover:text-white'
+                }`}
+                title="Bolkar AI ko order dein"
+              >
+                {isAiCmdListening ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+              <input
+                type="text"
+                value={aiCmdInput}
+                onChange={(e) => setAiCmdInput(e.target.value)}
+                placeholder='Bolkar ya likhkar bolein: "10 plumbers ko call lagao" ya "9876543210 ko call lagao"...'
+                className="flex-1 bg-[#0b0c12] border border-gray-700 text-white rounded-xl px-3.5 py-2 text-xs outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                disabled={aiCmdLoading || !aiCmdInput.trim()}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all disabled:opacity-50"
+              >
+                {aiCmdLoading ? 'Processing...' : 'Send / Call 🚀'}
+              </button>
+            </form>
+            {aiCmdReply && (
+              <div className="bg-[#0b0c12] border border-indigo-500/30 rounded-xl p-3 text-xs text-gray-200 whitespace-pre-line">
+                {aiCmdReply}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible SIM Setup, APK, Pairing & Device Cards */}
+          {showSimSetup && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2 bg-[#12141c] border border-gray-800 rounded-2xl p-3">
+                <button
+                  onClick={() => setShowShopProfileModal(true)}
+                  className="px-3 py-2 bg-[#1b1b26] hover:bg-[#252535] text-gray-300 hover:text-white border border-gray-700 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all"
+                >
+                  <Settings2 size={14} /> <span>🏪 Shop Address / Info</span>
+                </button>
+                <a
+                  href="https://github.com/dealcloseaiin-ankush/dealclose-ai/releases/latest/download/dealclose-sim-gateway.apk"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-2 bg-[#201c12] hover:bg-[#2c2616] text-amber-300 hover:text-amber-200 border border-amber-500/40 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all"
+                  title="Download Companion APK for your Android phone"
+                >
+                  <Download size={14} /> <span>📥 Download Latest Phone APK</span>
+                </a>
+                <button
+                  onClick={handleGeneratePairingCode}
+                  disabled={loadingGateway}
+                  className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all disabled:opacity-50"
+                >
+                  <QrCode size={14} /> <span>Pair Home Phone</span>
+                </button>
+              </div>
 
           {/* 📱 NATIVE ANDROID CALLING & INCOMING AI AUTO-ANSWER SETUP */}
           <div className="bg-[#12141c] border border-blue-500/40 rounded-3xl p-5 space-y-4 shadow-xl">
@@ -2186,6 +2276,8 @@ export default function Calls() {
               ))
             )}
           </div>
+            </div>
+          )}
 
           {/* Quick Remote Dial Tester */}
           <div className="bg-[#111118] border border-gray-800 p-4 rounded-2xl space-y-3">
@@ -2443,65 +2535,70 @@ export default function Calls() {
             </div>
           </div>
 
-          {/* Role Brain Architecture Cards */}
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
+          {/* Role Brain Selector (Clean Dropdown instead of Cluttered Grid) */}
+          <div className="bg-[#12121a] border border-gray-800 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Wrench size={15} className="text-indigo-400" /> Role-Based Calling Brain Prompts &amp; Windows ({callingRoles.length})
+                  <Wrench size={15} className="text-indigo-400" /> Role-Based Calling Brain ({callingRoles.length} Roles)
                 </h3>
-                <p className="text-xs text-gray-400">Har role ke alag-alag business goals, offers, frequency aur allowed calling time.</p>
+                <p className="text-xs text-gray-400">Dropdown se kisi bhi role ko chunein aur uska goal/offer dekhein ya edit karein.</p>
               </div>
-              <button
-                type="button"
-                onClick={handleOpenNewRoleModal}
-                className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition-all"
-              >
-                <Plus size={14} /> <span>+ Naya Role Banayein</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedGatewayRoleId || callingRoles[0]?.role_id || ''}
+                  onChange={(e) => setSelectedGatewayRoleId(e.target.value)}
+                  className="bg-[#181822] border border-gray-700 text-white rounded-xl px-3 py-1.5 text-xs font-bold outline-none focus:border-indigo-500"
+                >
+                  {callingRoles.map(r => (
+                    <option key={r.role_id} value={r.role_id}>{r.role_name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleOpenNewRoleModal}
+                  className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition-all"
+                >
+                  <Plus size={14} /> <span>+ Naya Role</span>
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {callingRoles.map(r => (
-                <div key={r.role_id} className="bg-[#12121a] border border-gray-800 p-4 rounded-2xl space-y-2">
-                  <div className="flex justify-between items-start">
+            {(() => {
+              const activeRole = callingRoles.find(r => r.role_id === (selectedGatewayRoleId || callingRoles[0]?.role_id));
+              if (!activeRole) return null;
+              return (
+                <div className="bg-black/40 border border-gray-800/80 p-3.5 rounded-xl space-y-2">
+                  <div className="flex justify-between items-start gap-2">
                     <div>
-                      <h4 className="font-bold text-white text-sm">{r.role_name}</h4>
-                      <p className="text-[11px] text-gray-400 mt-0.5">Firm: {r.firm_name}</p>
+                      <h4 className="font-bold text-white text-sm">{activeRole.role_name}</h4>
+                      <p className="text-[11px] text-gray-400">Firm: {activeRole.firm_name} • Cycle: Har {activeRole.default_frequency_days} Din • Window: {activeRole.call_window?.start || '10:00'}–{activeRole.call_window?.end || '19:00'}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-md text-[10px] font-mono">
-                        Cycle: Har {r.default_frequency_days} Din
-                      </span>
                       <button
                         type="button"
-                        onClick={() => handleOpenEditRoleModal(r)}
-                        className="p-1 text-gray-400 hover:text-white rounded-lg bg-black/40 hover:bg-gray-800 transition-colors"
-                        title="Edit Role"
+                        onClick={() => handleOpenEditRoleModal(activeRole)}
+                        className="px-2.5 py-1 text-gray-300 hover:text-white rounded-lg bg-gray-800/80 hover:bg-gray-700 text-xs font-bold flex items-center gap-1"
                       >
-                        <Edit3 size={13} />
+                        <Edit3 size={12} /> Edit
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteRole(r.role_id, r.role_name)}
-                        className="p-1 text-rose-400 hover:text-rose-300 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 transition-colors"
+                        onClick={() => handleDeleteRole(activeRole.role_id, activeRole.role_name)}
+                        className="p-1.5 text-rose-400 hover:text-rose-300 rounded-lg bg-rose-500/10 hover:bg-rose-500/20"
                         title="Delete Role"
                       >
                         <X size={13} />
                       </button>
                     </div>
                   </div>
-
-                  <div className="bg-black/50 p-2.5 rounded-xl border border-gray-800/80 space-y-1 text-xs">
-                    <p className="text-gray-300"><strong className="text-emerald-400">🎯 Goal:</strong> {r.goal}</p>
-                    {r.offer && <p className="text-gray-300"><strong className="text-amber-400">🎁 Offer:</strong> {r.offer}</p>}
-                    <p className="text-gray-400 text-[11px]">
-                      ⏰ <strong>Call Window:</strong> {r.call_window?.start || '10:00'} to {r.call_window?.end || '19:00'} (Max {r.max_attempts} retries)
-                    </p>
+                  <div className="text-xs space-y-1">
+                    <p className="text-gray-300"><strong className="text-emerald-400">🎯 Goal:</strong> {activeRole.goal}</p>
+                    {activeRole.offer && <p className="text-gray-300"><strong className="text-amber-400">🎁 Offer:</strong> {activeRole.offer}</p>}
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}
