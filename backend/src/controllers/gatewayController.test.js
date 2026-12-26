@@ -1,14 +1,18 @@
 jest.mock('../models/gatewayDeviceModel');
 jest.mock('../models/callingRoleModel');
 jest.mock('../models/callingContactModel');
+jest.mock('../models/leadModel');
 
 const GatewayDevice = require('../models/gatewayDeviceModel');
 const CallingRole = require('../models/callingRoleModel');
+const CallingContact = require('../models/callingContactModel');
+const Lead = require('../models/leadModel');
 const {
   dispatchRemoteCall,
   deviceHeartbeat,
   acknowledgeCallStatus,
   aiFilterPhoneContacts,
+  importCallingContacts,
   getLatestAppVersion
 } = require('./gatewayController');
 const {
@@ -158,5 +162,56 @@ describe('replicateHelper', () => {
     expect(extractReplicateUrl([{ url: () => new URL('https://replicate.delivery/c.png') }])).toBe(
       'https://replicate.delivery/c.png'
     );
+  });
+});
+
+describe('1-Tap Spelling-Mistake Phonebook Filter & CRM Import', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('detects misspelled plumber, painter, and bore mishtri phonebook names', async () => {
+    const req = {
+      user: { _id: 'owner1' },
+      body: {
+        contacts: [
+          { name: 'Raju plmbr', phone: '9876543210' },
+          { name: 'Suresh pentar bhai', phone: '9876543211' },
+          { name: 'Mohan bore mishtri', phone: '9876543212' }
+        ]
+      }
+    };
+    const res = mockRes();
+    await aiFilterPhoneContacts(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    const list = res.json.mock.calls[0][0].contacts;
+    expect(list.find(c => c.phone === '9876543210').role_id).toBe('plumber');
+    expect(list.find(c => c.phone === '9876543211').role_id).toBe('painter');
+    expect(list.find(c => c.phone === '9876543212').role_id).toBe('bore_mistri');
+  });
+
+  it('saves 1-tap tagged contacts to both CallingContact and Main CRM Lead', async () => {
+    CallingContact.findOne.mockResolvedValue(null);
+    CallingContact.create.mockResolvedValue({ _id: 'cc1' });
+    Lead.findOneAndUpdate.mockResolvedValue({ _id: 'lead1' });
+
+    const req = {
+      user: { _id: 'owner1' },
+      body: {
+        saveToCrm: true,
+        customNote: 'Asian Paints Discount',
+        contacts: [
+          { name: 'Suresh Pentar', phone: '9876543211', role_id: 'painter' }
+        ]
+      }
+    };
+    const res = mockRes();
+    await importCallingContacts(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(CallingContact.create).toHaveBeenCalledTimes(1);
+    expect(Lead.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    const leadUpdate = Lead.findOneAndUpdate.mock.calls[0][1].$set;
+    expect(leadUpdate.contactType).toBe('painter');
+    expect(leadUpdate.notes).toBe('Asian Paints Discount');
   });
 });

@@ -3,10 +3,11 @@ import { useLocation } from 'react-router-dom';
 import KanbanBoard from '../components/crm/KanbanBoard';
 import api from '../services/api';
 import toast from 'react-hot-toast';
-import { Search, Plus, FileDown, Printer, KanbanSquare, List, BarChart3, Share2, AlertTriangle, CloudLightning, Wand2, UserCheck, Combine, FileSignature, PhoneCall } from 'lucide-react';
+import { Search, Plus, FileDown, Printer, KanbanSquare, List, BarChart3, Share2, AlertTriangle, CloudLightning, Wand2, UserCheck, Combine, FileSignature, PhoneCall, Smartphone } from 'lucide-react';
 import ContactDrawer from '../components/crm/ContactDrawer';
 import CrmList from '../components/crm/CrmList';
 import CrmAnalytics from '../components/crm/CrmAnalytics';
+import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 import { useAuth } from '../hooks/useAuth';
 import InfluencerCRM from './InfluencerCRM';
 
@@ -28,6 +29,7 @@ export default function CrmPage() {
     return params.get('status') || 'all';
   }); // Smart CRM Status filter
   const [showAITools, setShowAITools] = useState(false); // Enterprise Tools Dropdown
+  const [showPhoneTagger, setShowPhoneTagger] = useState(false); // 1-Tap Phonebook -> CRM Tagger
   
   const [isGoogleSynced, setIsGoogleSynced] = useState(false);
   const { user } = useAuth() || { user: { role: 'owner' } }; // Fallback
@@ -348,6 +350,15 @@ export default function CrmPage() {
               <CloudLightning size={16} /> <span className="hidden sm:inline text-sm font-medium">Cloud Synced</span>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setShowPhoneTagger(true)}
+            className="bg-emerald-600 hover:bg-emerald-500 px-3 py-2 rounded-md flex items-center gap-2 text-white shadow-lg transition-colors text-xs sm:text-sm font-bold cursor-pointer"
+            title="Phone Contacts se Plumber / Painter / Mistri 1-Tap CRM me dalen"
+          >
+            <Smartphone size={16} />
+            <span className="hidden md:inline">1-Tap Phonebook → CRM</span>
+          </button>
           <button className="bg-sky-500 hover:bg-sky-600 px-4 py-2 rounded-md flex items-center gap-2 text-white shadow-lg transition-colors">
             <Plus size={16} /> 
             <span className="text-sm font-medium">Add Lead</span>
@@ -410,6 +421,12 @@ export default function CrmPage() {
           onClose={() => setSelectedContact(null)} 
         />
       )}
+
+      <PhoneContactsImportModal
+        isOpen={showPhoneTagger}
+        onClose={() => setShowPhoneTagger(false)}
+        onImported={() => fetchPipeline?.()}
+      />
     </div>
   );
 }

@@ -269,7 +269,7 @@ function SortableLeadCard({ lead, onCall, onLogCall, onAiCall, isSelected, onTog
       <PhoneContactsImportModal
         isOpen={showPhoneContactsModal}
         onClose={() => setShowPhoneContactsModal(false)}
-        onImported={fetchGatewayData}
+        onImported={() => { fetchGatewayData(); fetchBuckets(); }}
       />
     </div>
   );
@@ -320,7 +320,7 @@ function CallingBucketColumn({ bucketDef, leads, onCall, onLogCall, onAiCall, se
       <PhoneContactsImportModal
         isOpen={showPhoneContactsModal}
         onClose={() => setShowPhoneContactsModal(false)}
-        onImported={fetchGatewayData}
+        onImported={() => { fetchGatewayData(); fetchBuckets(); }}
       />
     </div>
   );
@@ -3700,7 +3700,7 @@ export default function Calls() {
       <PhoneContactsImportModal
         isOpen={showPhoneContactsModal}
         onClose={() => setShowPhoneContactsModal(false)}
-        onImported={fetchGatewayData}
+        onImported={() => { fetchGatewayData(); fetchBuckets(); }}
       />
     </div>
   );

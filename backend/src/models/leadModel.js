@@ -105,7 +105,7 @@ const leadSchema = new Schema({
   aiContextSummary: { type: String, default: '' },
   contactType: { 
     type: String, 
-    enum: ['customer', 'udhar', 'supplier', 'quotation', 'plumber', 'electrician', 'contractor', 'general'], 
+    enum: ['customer', 'udhar', 'supplier', 'quotation', 'plumber', 'painter', 'bore_mistri', 'electrician', 'contractor', 'carpenter', 'mason', 'general'], 
     default: 'customer' 
   },
   tags: [{ type: String }],

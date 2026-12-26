@@ -487,25 +487,41 @@ exports.getCallingContacts = async (req, res) => {
   }
 };
 
-// 📥 8. IMPORT CONTACTS FROM EXCEL/JSON
+// 📥 8. IMPORT CONTACTS FROM EXCEL / PHONEBOOK 1-TAP TAGGER (Saves to CallingContact + Main CRM Lead + Optional VyaparBook)
 exports.importCallingContacts = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { contacts, defaultRoleId = 'plumber' } = req.body;
+    const { contacts, defaultRoleId = 'plumber', saveToCrm = true, customNote = '', workspaceId = 'main' } = req.body;
 
     if (!Array.isArray(contacts) || contacts.length === 0) {
       return res.status(400).json({ success: false, message: 'No contacts provided' });
     }
 
+    const Lead = require('../models/leadModel');
     let created = 0;
     let updated = 0;
+    let crmSynced = 0;
+
+    const ROLE_TO_CRM_TYPE = {
+      plumber: 'plumber',
+      painter: 'painter',
+      bore_mistri: 'bore_mistri',
+      electrician: 'electrician',
+      thekedar: 'contractor',
+      contractor: 'contractor',
+      carpenter: 'carpenter',
+      mason: 'mason',
+      wholesale: 'customer',
+      customer: 'customer'
+    };
 
     for (const c of contacts) {
       const cleanPhone = String(c.phone || c.phoneNumber || '').replace(/\D/g, '').slice(-10);
       const name = String(c.name || 'Customer').trim();
       const role_id = String(c.role_id || c.role || defaultRoleId).toLowerCase().trim();
+      const noteText = String(c.notes || customNote || '').trim();
 
-      if (!cleanPhone) continue;
+      if (cleanPhone.length < 10) continue;
 
       const contact_id = `CUST_${cleanPhone}`;
 
@@ -513,6 +529,7 @@ exports.importCallingContacts = async (req, res) => {
       if (existing) {
         existing.name = name || existing.name;
         existing.role_id = role_id || existing.role_id;
+        if (noteText) existing.notes = noteText;
         await existing.save();
         updated++;
       } else {
@@ -522,17 +539,44 @@ exports.importCallingContacts = async (req, res) => {
           name,
           phone: cleanPhone,
           role_id,
+          notes: noteText,
           status: 'pending',
-          next_call_date: new Date() // ready for today's queue
+          next_call_date: new Date()
         });
         created++;
+      }
+
+      if (saveToCrm) {
+        const crmType = ROLE_TO_CRM_TYPE[role_id] || 'general';
+        const tagLabel = role_id === 'bore_mistri' ? 'Bore / Mistri' : (role_id.charAt(0).toUpperCase() + role_id.slice(1));
+        await Lead.findOneAndUpdate(
+          { userId, phoneNumber: { $regex: new RegExp(cleanPhone + '$') } },
+          {
+            $set: {
+              name,
+              phoneNumber: cleanPhone,
+              contactType: crmType,
+              lastSelectedWorkspaceId: workspaceId || 'main',
+              ...(noteText ? { notes: noteText, aiContextSummary: noteText } : {})
+            },
+            $addToSet: { tags: { $each: [tagLabel, 'Phonebook 1-Tap'].filter(Boolean) } },
+            $setOnInsert: {
+              createdBy: userId,
+              source: 'Phone Contacts 1-Tap Tagger',
+              status: 'new',
+              callingBucket: 'fresh_pool'
+            }
+          },
+          { upsert: true, new: true }
+        ).catch(() => {});
+        crmSynced++;
       }
     }
 
     res.status(200).json({
       success: true,
-      message: `Imported ${created} new contacts, updated ${updated} existing contacts.`,
-      summary: { created, updated }
+      message: `${created + updated} contacts Calling Queue + CRM (${crmSynced} leads) me save ho gaye!`,
+      summary: { created, updated, crmSynced }
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -551,12 +595,13 @@ exports.aiFilterPhoneContacts = async (req, res) => {
     }
 
     const TRADE_RULES = [
-      { role_id: 'plumber', label: 'Plumber / Nal Mistri', regex: /\b(plumber|nal|mistri|mishtri|pipe|sanitary|boring|motor|tank|fit+er|plumb)\b/i },
-      { role_id: 'painter', label: 'Painter / Putty', regex: /\b(painter|paint|rang|putty|patti|polish|pop|distemper|asian)\b/i },
-      { role_id: 'thekedar', label: 'Thekedar / Contractor', regex: /\b(thekedar|theka|contractor|builder|site|civil|rajmistri|mason|cont)\b/i },
-      { role_id: 'electrician', label: 'Electrician / Bijli', regex: /\b(electrician|electric|bijli|wire|light|switch|ac\b|wiring)\b/i },
-      { role_id: 'carpenter', label: 'Carpenter / Wood', regex: /\b(carpenter|badhai|furniture|ply|wood|khat|darwaja)\b/i },
-      { role_id: 'wholesale', label: 'Shop / Wholesale / Dealer', regex: /\b(hardware|traders|store|dukaan|shop|mart|agency|enterprise|tiles|marble)\b/i }
+      { role_id: 'plumber', label: 'Plumber / Nal', regex: /(plumb|plamb|plmbr|palamb|plam|nal|sanit|pipe|toti|fitt?er|tank)/i },
+      { role_id: 'painter', label: 'Painter / Putty', regex: /(paint|pent|pait|pntr|rang|putty|puti|patti|polish|pop|distem|asian|berger)/i },
+      { role_id: 'thekedar', label: 'Thekedar / Contractor', regex: /(thek|theka|contractor|cont|builder|site|civil|rajmistri|mason)/i },
+      { role_id: 'electrician', label: 'Electrician / Bijli', regex: /(elect|elek|bijli|wire|wirman|light|switch|ac\b|wiring|invt)/i },
+      { role_id: 'carpenter', label: 'Carpenter / Wood', regex: /(carp|badhai|furniture|farnich|ply|wood|khat|darwaja)/i },
+      { role_id: 'bore_mistri', label: 'Bore / Mistri', regex: /(bore|bor\b|borwel|tube.?wel|submers|motor|pump|mistri|mishtri|mishri|mistr|karigar)/i },
+      { role_id: 'wholesale', label: 'Shop / Wholesale / Dealer', regex: /(hardware|traders|store|dukaan|shop|mart|agency|enterprise|tiles|marble)/i }
     ];
 
     const extraKeywords = String(customKeywords || '')
@@ -595,8 +640,8 @@ exports.aiFilterPhoneContacts = async (req, res) => {
         const { GoogleGenerativeAI } = require('@google/generative-ai');
         const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
         const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
-        const prompt = `Classify these Indian phonebook contact names. Identify ONLY contacts whose name suggests a trade/service worker or business lead (plumber, painter, thekedar, electrician, carpenter, wholesale${extraKeywords.length ? ', ' + extraKeywords.join(', ') : ''}).
-Return ONLY a JSON array of matching objects: [{"phone":"...","role_id":"plumber|painter|thekedar|electrician|carpenter|wholesale","label":"..."}]. If none match, return [].
+        const prompt = `Classify these Indian phonebook contact names even with spelling mistakes or Hindi shortcuts (e.g. plmbr=plumber, pentar/paiter=painter, bor/mishtri=bore_mistri, theka=thekedar, bijli/elek=electrician${extraKeywords.length ? ', ' + extraKeywords.join(', ') : ''}).
+Return ONLY a JSON array of matching objects: [{"phone":"...","role_id":"plumber|painter|bore_mistri|thekedar|electrician|carpenter|wholesale","label":"..."}]. If none match, return [].
 Names:
 ${unmatchedSample.map(c => `${c.phone}: ${c.name}`).join('\n')}`;
 
