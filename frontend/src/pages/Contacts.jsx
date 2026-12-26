@@ -5,7 +5,7 @@ import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import Modal from '../components/ui/Modal';
 import { useAuth } from '../hooks/useAuth';
-import { Search, Share2, Download, Smartphone } from 'lucide-react';
+import { Search, Share2, Download, Smartphone, PhoneCall, Edit3 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 
@@ -18,6 +18,9 @@ export default function Contacts() {
   const [contacts, setContacts] = useState([]);
   const [phoneContacts, setPhoneContacts] = useState([]);
   const [phoneRoleFilter, setPhoneRoleFilter] = useState('all');
+  const [batchScheme, setBatchScheme] = useState('');
+  const [batchCalling, setBatchCalling] = useState(false);
+  const [editingContact, setEditingContact] = useState(null);
   const [smartSegments, setSmartSegments] = useState([]);
   
   const { user } = useAuth() || {};
@@ -95,6 +98,45 @@ export default function Contacts() {
     } else {
       navigator.clipboard.writeText(shareData.text);
       toast.success('Details Copied!');
+    }
+  };
+
+  const filteredPhoneContacts = phoneContacts.filter(c => {
+    const matchRole = phoneRoleFilter === 'all' || c.role_id === phoneRoleFilter;
+    const q = searchTerm.toLowerCase();
+    const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q) || (c.role_id || '').toLowerCase().includes(q) || (c.notes || '').toLowerCase().includes(q);
+    return matchRole && matchQ;
+  });
+
+  const handleBatchAiCallFiltered = async () => {
+    if (filteredPhoneContacts.length === 0) return toast.error('Koi contact select/filter nahi hai');
+    setBatchCalling(true);
+    try {
+      const res = await api.post('/calls/trigger-ai-campaign', {
+        contactIds: filteredPhoneContacts.map(c => c.contact_id).filter(Boolean),
+        roleId: phoneRoleFilter,
+        customPitch: batchScheme.trim(),
+        workspaceId: activeWorkspace
+      });
+      toast.success(res.data?.message || `📞 ${filteredPhoneContacts.length} contacts ko AI call queue/dispatch ho gayi!`);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI Call trigger failed');
+    } finally {
+      setBatchCalling(false);
+    }
+  };
+
+  const handleSaveContactScheme = async (e) => {
+    e.preventDefault();
+    if (!editingContact?.contact_id) return;
+    try {
+      await api.put(`/gateway/contacts/${editingContact.contact_id}`, { notes: editingContact.notes || '' });
+      toast.success(`✅ ${editingContact.name} ki scheme save ho gayi!`);
+      setEditingContact(null);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Scheme update failed');
     }
   };
 
@@ -196,9 +238,23 @@ export default function Contacts() {
                 </button>
               ))}
             </div>
-            <button onClick={() => setIsPhoneImportOpen(true)} className="text-xs font-bold text-emerald-400 hover:underline">
-              + Import / Tag More from Phonebook
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={batchScheme}
+                onChange={(e) => setBatchScheme(e.target.value)}
+                placeholder="Optional common scheme (ya har row me alag likhein)"
+                className="bg-[#0a0a0a] border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white w-64 outline-none focus:border-emerald-500"
+              />
+              <Button
+                onClick={handleBatchAiCallFiltered}
+                disabled={batchCalling || filteredPhoneContacts.length === 0}
+                variant="primary"
+                className="!py-1.5 !px-3 text-xs flex items-center gap-1.5 !bg-emerald-600 hover:!bg-emerald-700"
+              >
+                <PhoneCall size={14} /> {batchCalling ? 'Calling...' : `AI Call All (${filteredPhoneContacts.length})`}
+              </Button>
+            </div>
           </div>
           <DataTable
             columns={[
@@ -208,18 +264,27 @@ export default function Contacts() {
                 header: 'Tag / Category',
                 render: (row) => <Badge variant="info">{row.role_id || 'contact'}</Badge>
               },
-              { header: 'Notes / Scheme', render: (row) => row.notes || <span className="text-gray-600">-</span> },
+              {
+                header: 'Alag Scheme / Note',
+                render: (row) => (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-300">{row.notes || <span className="text-gray-600">Common / Default</span>}</span>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setEditingContact({ contact_id: row.contact_id, name: row.name, notes: row.notes || '' }); }}
+                      className="text-blue-400 hover:text-blue-300 p-1 rounded hover:bg-blue-500/10"
+                      title="Is contact ki alag scheme / note likhein"
+                    >
+                      <Edit3 size={13} />
+                    </button>
+                  </div>
+                )
+              },
               {
                 header: 'Status',
                 render: (row) => <Badge variant={row.status === 'pending' ? 'warning' : 'success'}>{row.status || 'saved'}</Badge>
               }
             ]}
-            data={phoneContacts.filter(c => {
-              const matchRole = phoneRoleFilter === 'all' || c.role_id === phoneRoleFilter;
-              const q = searchTerm.toLowerCase();
-              const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q) || (c.role_id || '').toLowerCase().includes(q) || (c.notes || '').toLowerCase().includes(q);
-              return matchRole && matchQ;
-            })}
+            data={filteredPhoneContacts}
             onRowClick={() => {}}
           />
         </div>
@@ -246,6 +311,25 @@ export default function Contacts() {
         onClose={() => setIsPhoneImportOpen(false)}
         onImported={fetchData}
       />
+
+      <Modal isOpen={Boolean(editingContact)} onClose={() => setEditingContact(null)} title={`Scheme / Note: ${editingContact?.name || ''}`}>
+        <form className="space-y-4" onSubmit={handleSaveContactScheme}>
+          <div>
+            <label className="block text-sm text-gray-400 mb-1">Is contact ke liye alag Scheme / AI Call Note likhein</label>
+            <textarea
+              rows={3}
+              value={editingContact?.notes || ''}
+              onChange={(e) => setEditingContact(prev => ({ ...prev, notes: e.target.value }))}
+              className="w-full bg-[#0a0a0a] border border-gray-700 rounded-lg p-3 text-white focus:border-emerald-500 outline-none text-sm"
+              placeholder="e.g. CPVC Pipe par 5% extra discount + free delivery offer batayein"
+            />
+          </div>
+          <div className="flex gap-3">
+            <Button type="button" variant="secondary" className="flex-1" onClick={() => setEditingContact(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" className="flex-1">Save Scheme</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Add New Contact">
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); setIsModalOpen(false); }}>

@@ -450,9 +450,11 @@ ${onboardingChecklist}
    - Create / Schedule / Publish a Social Media Post (Shop Showcase or Product-Focused):
      <CMD>{"action":"create_or_schedule_post","mode":"product","productName":"Cement","offerText":"","scheduleAt":"","autoPublish":false,"customPrompt":""}</CMD>
      (Set "mode":"shop" for brand/store post or "product" for product post; set "autoPublish":true if they say "abhi post/publish karo"; set "scheduleAt" ISO datetime if they specify date/time, or empty string to schedule next slot if they say "schedule karo", or "scheduleOnly":false for draft/preview!)
-   - Trigger an AI Phone Call to any customer / udhar / quotation party / vendor (via Plivo Cloud AI or Android SIM Gateway):
-     <CMD>{"action":"start_sim_call","phoneOrName":"9876543210 or Customer Name","carrier":"auto","customGoal":"Payment reminder / quotation follow up"}</CMD>
-     (Set "carrier":"plivo" if user asks for Plivo/cloud call, "sim" for phone SIM, or "auto" to pick whichever is active!)
+   - Trigger an AI Phone Call to any customer / udhar / quotation party / vendor / random number (via Plivo Cloud AI or Android SIM Gateway):
+     <CMD>{"action":"start_sim_call","phoneOrName":"9876543210 or Customer Name","contactName":"","reason":"","carrier":"auto","customGoal":"Payment reminder / quotation follow up"}</CMD>
+     (IMPORTANT: If the user gives a random 10-digit number WITHOUT telling their Name and Reason/Scheme, DO NOT output <CMD> yet! First ask the user: "Is number par call lagane se pehle bataiye: 1) Unka naam kya hai? 2) Kis kaam / reason / scheme ke liye call karna hai?" Once they reply with name + reason, output <CMD>!)
+   - Trigger a Batch AI Call to ALL saved contacts of a specific role/tag (e.g. "10 plumbers ko call lagao", "sabhi painters ko call karo"):
+     <CMD>{"action":"batch_call_role","roleId":"plumber","customGoal":"Optional common scheme or pitch"}</CMD>
    - Add a new Top-Selling Product to the store catalog & Digital Card:
      <CMD>{"action":"add_product","name":"TMT Sariya","price":"₹62/kg","description":"Best strength steel bars"}</CMD>
    ONLY output <CMD>...</CMD> when the user asks you to actually perform/create/schedule/call/save that action!`;
@@ -671,8 +673,51 @@ ${onboardingChecklist}
             ? new Date(generated.post.scheduledAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
             : 'Preview Ready';
           responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}✅ **AI Post Ready (${generated.mode === 'product' ? 'Product Post' : 'Shop Post'}) — ${timeLabel}!**\n\n${generated.caption}`;
+        } else if (cmd.action === 'batch_call_role' && cmd.roleId) {
+          const CallingContact = require('../models/callingContactModel');
+          const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
+          const GatewayDevice = require('../models/gatewayDeviceModel');
+          const roleKey = String(cmd.roleId).toLowerCase().trim();
+          const contacts = await CallingContact.find({ userId, role_id: roleKey, do_not_call: { $ne: true } }).limit(50);
+          if (contacts.length === 0) {
+            responseMessage = `⚠️ Contacts DB me **"${roleKey}"** tag wala koi active contact nahi mila. Pehle /contacts me 1-Tap Tagger se contacts add karein.`;
+          } else {
+            const device = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
+            const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
+            let dialed = 0;
+            for (const c of contacts) {
+              const digits = String(c.phone || '').replace(/\D/g, '');
+              if (digits.length < 10) continue;
+              const cleanTen = digits.slice(-10);
+              const perGoal = String(c.notes || cmd.customGoal || `Special ${roleKey} scheme from ${effectiveBusinessName}`).trim();
+              const leadDoc = await Lead.findOneAndUpdate(
+                { userId, phoneNumber: { $regex: new RegExp(`${cleanTen}$`) } },
+                {
+                  $set: { name: c.name || 'Contact', phoneNumber: c.phone || cleanTen, ...(c.notes ? { notes: c.notes } : {}) },
+                  $setOnInsert: { userId, createdBy: userId, status: 'contacted', source: 'ai_chat_batch', createdAt: new Date() },
+                  $addToSet: { tags: roleKey }
+                },
+                { upsert: true, new: true }
+              );
+              if (hasPlivo) {
+                await placePlivoOutboundCall({ userId, phoneNumber: cleanTen, leadId: leadDoc._id, mode: 'platform', customGoal: perGoal, host: req.get('host') || 'dealclose-ai.onrender.com' }).catch(() => {});
+                dialed++;
+              } else if (device) {
+                if (dialed === 0) {
+                  device.currentCall = { callId: `CALL_${Date.now()}`, contactId: c.contact_id, phoneNumber: cleanTen, roleId: roleKey, customGoal: perGoal, simSlot: 1, startedAt: new Date(), status: 'dialing' };
+                  await device.save();
+                }
+                c.status = 'queued';
+                await c.save();
+                dialed++;
+              }
+            }
+            actionTaken = 'batch_call_started';
+            responseMessage = `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}📞 **${dialed} "${roleKey}" contacts** ko AI Call dispatch/queue ho gayi! Har contact ko unke saved scheme/note ke hisab se call jayegi aur call ke baad CRM me auto-save ho jayega.`;
+          }
         } else if (cmd.action === 'start_sim_call' || cmd.action === 'start_ai_call') {
           const GatewayDevice = require('../models/gatewayDeviceModel');
+          const CallingContact = require('../models/callingContactModel');
           const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
           const carrierPref = String(cmd.carrier || (/plivo|cloud/i.test(message) ? 'plivo' : 'auto')).toLowerCase();
           const device = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
@@ -681,6 +726,7 @@ ${onboardingChecklist}
           const rawTarget = String(cmd.phoneOrName || '').trim();
           let targetPhone = rawTarget.replace(/\D/g, '').length >= 10 ? rawTarget.replace(/\D/g, '').slice(-10) : '';
           let matchedLead = null;
+          let matchedContact = null;
           if (!targetPhone && rawTarget) {
             matchedLead = await Lead.findOne({
               userId,
@@ -690,11 +736,20 @@ ${onboardingChecklist}
             if (leadDigits.length >= 10) {
               targetPhone = leadDigits.slice(-10);
             }
+          } else if (targetPhone) {
+            matchedLead = await Lead.findOne({ userId, phoneNumber: { $regex: new RegExp(`${targetPhone}$`) } }).lean();
+            if (!matchedLead) {
+              matchedContact = await CallingContact.findOne({ userId, phone: { $regex: new RegExp(`${targetPhone}$`) } }).lean();
+            }
           }
-          const matchedLeadName = matchedLead?.name || '';
-          const goalText = String(cmd.customGoal || message).slice(0, 300);
+          const matchedLeadName = matchedLead?.name || matchedContact?.name || String(cmd.contactName || '').trim();
+          const explicitReason = String(cmd.reason || cmd.customGoal || '').trim();
+          const isRandomWithoutDetails = Boolean(targetPhone && !matchedLead && !matchedContact && (!matchedLeadName || !explicitReason));
+          const goalText = String(explicitReason || matchedContact?.notes || message).slice(0, 300);
 
-          if (!targetPhone) {
+          if (isRandomWithoutDetails) {
+            responseMessage = `📞 **Random Number (${targetPhone})** par AI call lagane se pehle 2 details bataiye:\n1. **Unka Naam** kya hai?\n2. **Kis kaam / reason / scheme** ke liye baat karni hai?\n\n_(Jaise hi aap naam aur reason batayenge, main turant AI call laga dunga!)_`;
+          } else if (!targetPhone) {
             responseMessage = matchedLead
               ? `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ **"${matchedLeadName}"** mil gaye lekin unke accounting record me mobile number save nahi hai ("No Phone"). Kripya phone number bolkar ya likhkar bolein.`
               : `${cleanHumanReply ? cleanHumanReply + '\n\n' : ''}⚠️ Kis phone number par call lagani hai woh clear nahi mila ("${rawTarget}"). Kripya 10-digit mobile number ya saved customer ka naam bolein.`;

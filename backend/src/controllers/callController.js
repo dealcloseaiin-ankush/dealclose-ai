@@ -416,7 +416,9 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
       scriptType = 'real_estate', 
       customPitch = '', 
       customAgent = 'Priya (AI Voice Bot)', 
-      leadIds = [], 
+      leadIds = [],
+      contactIds = [],
+      roleId = '',
       targetBucket = 'fresh_pool', 
       count = 10, 
       workspaceId = 'main',
@@ -430,9 +432,56 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
       pitch: customPitch || 'Automated customer outreach and engagement.'
     };
 
+    const VALID_CRM_TYPES = new Set([
+      'customer', 'udhar', 'supplier', 'quotation', 'plumber', 'painter',
+      'bore_mistri', 'electrician', 'contractor', 'carpenter', 'mason', 'general'
+    ]);
+
     let leads = [];
+    const perLeadGoalMap = new Map();
+
     if (leadIds && Array.isArray(leadIds) && leadIds.length > 0) {
       leads = await Lead.find({ userId, _id: { $in: leadIds } });
+    } else if ((Array.isArray(contactIds) && contactIds.length > 0) || (roleId && roleId !== 'all')) {
+      const contactQuery = { userId, do_not_call: { $ne: true } };
+      if (Array.isArray(contactIds) && contactIds.length > 0) {
+        contactQuery.contact_id = { $in: contactIds };
+      } else if (roleId && roleId !== 'all') {
+        contactQuery.role_id = String(roleId).toLowerCase().trim();
+      }
+      const matchedContacts = await CallingContact.find(contactQuery).limit(Number(count) || 50);
+      for (const c of matchedContacts) {
+        const cleanDigits = String(c.phone || '').replace(/\D/g, '');
+        const cleanTen = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits;
+        if (!cleanTen) continue;
+        const rKey = String(c.role_id || 'general').toLowerCase().trim();
+        const cType = VALID_CRM_TYPES.has(rKey) ? rKey : 'general';
+        const leadDoc = await Lead.findOneAndUpdate(
+          { userId, phoneNumber: { $regex: new RegExp(`${cleanTen}$`) } },
+          {
+            $set: {
+              name: c.name || 'Contact',
+              phoneNumber: c.phone || cleanTen,
+              contactType: cType,
+              ...(c.notes ? { notes: c.notes } : {})
+            },
+            $setOnInsert: {
+              userId,
+              createdBy: userId,
+              status: 'contacted',
+              source: 'contacts_batch_call',
+              lastSelectedWorkspaceId: workspaceId || 'main',
+              createdAt: new Date()
+            },
+            $addToSet: { tags: rKey }
+          },
+          { upsert: true, new: true }
+        );
+        if (c.notes && String(c.notes).trim()) {
+          perLeadGoalMap.set(String(leadDoc._id), String(c.notes).trim());
+        }
+        leads.push(leadDoc);
+      }
     } else {
       const query = { userId };
       if (targetBucket && targetBucket !== 'all') {
@@ -481,7 +530,10 @@ exports.triggerAiVoiceCampaign = async (req, res) => {
           continue; // Skip contacts marked "No Phone" from live dialing
         }
         const custName = lead.name ? lead.name.split(' (')[0] : 'Customer';
-        const callGoal = customPitch || script.pitch || `${script.title} for ${businessName}`;
+        const individualScheme = perLeadGoalMap.get(String(lead._id)) || (lead.notes && String(lead.notes).trim()) || '';
+        const callGoal = individualScheme
+          ? (customPitch ? `${individualScheme} (${customPitch})` : individualScheme)
+          : (customPitch || script.pitch || `${script.title} for ${businessName}`);
         let callSid = null;
         let providerUsed = 'ai_voice_agent';
         let statusUsed = 'completed';

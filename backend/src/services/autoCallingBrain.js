@@ -12,7 +12,13 @@
 const CallingRole = require('../models/callingRoleModel');
 const CallingContact = require('../models/callingContactModel');
 const CallingLog = require('../models/callingLogModel');
+const Lead = require('../models/leadModel');
 const crypto = require('crypto');
+
+const VALID_CRM_CONTACT_TYPES = new Set([
+  'customer', 'udhar', 'supplier', 'quotation', 'plumber', 'painter',
+  'bore_mistri', 'electrician', 'contractor', 'carpenter', 'mason', 'general'
+]);
 
 // 📦 1. ACCOUNTING APP / CATALOG RATE HOOK
 // Real-time rates can come from Vyapar, Tally, or DealClose Local Catalog
@@ -364,6 +370,65 @@ async function processPostCallOutcome({
     }
   });
   await log.save();
+
+  // Auto-save / update dialed contact in Main CRM (/crm) with role & interested/not_interested tag
+  try {
+    const digits = String(contact.phone || '').replace(/\D/g, '');
+    const cleanTen = digits.length >= 10 ? digits.slice(-10) : digits;
+    if (cleanTen && userId) {
+      const roleKey = String(contact.role_id || 'general').toLowerCase().trim();
+      const contactType = VALID_CRM_CONTACT_TYPES.has(roleKey) ? roleKey : 'general';
+      const crmStatus =
+        newStatus === 'interested' ? 'interested'
+        : newStatus === 'ordered' ? 'converted'
+        : newStatus === 'callback_scheduled' ? 'warm'
+        : newStatus === 'archived' ? 'not_interested'
+        : 'contacted';
+      const crmOutcome =
+        newStatus === 'archived' ? 'not_interested'
+        : newStatus === 'callback_scheduled' ? 'callback_scheduled'
+        : (newStatus === 'no_answer' || newStatus === 'failed') ? 'no_answer'
+        : 'connected';
+
+      await Lead.findOneAndUpdate(
+        { userId, phoneNumber: { $regex: new RegExp(`${cleanTen}$`) } },
+        {
+          $set: {
+            name: contact.name || 'Contact',
+            phoneNumber: contact.phone || cleanTen,
+            status: crmStatus,
+            contactType,
+            lastCallOutcome: crmOutcome,
+            lastCallerType: 'ai',
+            lastCallerName: '🤖 DealClose AI',
+            lastCallDate: now,
+            lastCallSummary: contact.lastCallSummary,
+            followUpDate: newNextCallDate,
+            ...(contact.notes ? { notes: contact.notes } : {})
+          },
+          $setOnInsert: {
+            userId,
+            createdBy: userId,
+            source: 'ai_calling_auto_crm',
+            createdAt: now
+          },
+          $addToSet: {
+            tags: { $each: [roleKey, crmStatus] }
+          },
+          $push: {
+            timeline: {
+              eventType: `AI Call Outcome: ${crmStatus.toUpperCase()}`,
+              description: `🤖 ${contact.lastCallSummary} (Role: ${roleKey})`,
+              timestamp: now
+            }
+          }
+        },
+        { upsert: true, new: true }
+      );
+    }
+  } catch (crmErr) {
+    console.warn('[Auto-CRM Save Warning]:', crmErr.message);
+  }
 
   return {
     success: true,
