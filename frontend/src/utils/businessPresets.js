@@ -176,3 +176,130 @@ export function getSuggestedProductsForCategories(categoryInput) {
   });
   return combined;
 }
+
+const BUSINESS_CONTACT_TAG_PRESETS = {
+  hardware: {
+    keywords: 'painter, pentar, plumber, plmbr, bore, mistri, mishtri, thekedar, electrician, bijli',
+    tags: [
+      { id: 'plumber', label: '🔧 Plumber', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'painter', label: '🎨 Painter', activeCls: 'bg-pink-600 text-white border-pink-400' },
+      { id: 'bore_mistri', label: '🛠️ Bore/Mistri', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'electrician', label: '⚡ Bijli', activeCls: 'bg-yellow-500 text-black border-yellow-300' },
+      { id: 'thekedar', label: '🏗️ Thekedar', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'customer', label: '👤 Customer', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
+    ]
+  },
+  real_estate: {
+    keywords: 'broker, agent, dealer, builder, plot, flat, buyer, investor, tenant',
+    tags: [
+      { id: 'buyer', label: '🏠 Buyer', activeCls: 'bg-emerald-600 text-white border-emerald-400' },
+      { id: 'broker', label: '🤝 Broker', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'builder', label: '🏗️ Builder', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'investor', label: '💰 Investor', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'tenant', label: '🔑 Tenant', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'customer', label: '👤 Client', activeCls: 'bg-teal-600 text-white border-teal-400' }
+    ]
+  },
+  clinic: {
+    keywords: 'patient, dr, doctor, lab, pharma, medical, rep, clinic',
+    tags: [
+      { id: 'patient', label: '🩺 Patient', activeCls: 'bg-emerald-600 text-white border-emerald-400' },
+      { id: 'doctor_ref', label: '👨‍⚕️ Doctor Ref', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'medical_rep', label: '💊 Medical Rep', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'lab', label: '🔬 Lab / Test', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'supplier', label: '📦 Supplier', activeCls: 'bg-rose-600 text-white border-rose-400' },
+      { id: 'customer', label: '👤 Visitor', activeCls: 'bg-slate-600 text-white border-slate-400' }
+    ]
+  },
+  salon: {
+    keywords: 'bridal, dulhan, makeup, hair, parlor, parlour, vip, model',
+    tags: [
+      { id: 'bridal', label: '👰 Bridal', activeCls: 'bg-pink-600 text-white border-pink-400' },
+      { id: 'vip', label: '👑 VIP Regular', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'makeup_artist', label: '💄 Artist', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'model', label: '🌟 Creator/Model', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'supplier', label: '📦 Distributor', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'customer', label: '👤 Client', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
+    ]
+  },
+  food: {
+    keywords: 'party, catering, wedding, tiffin, bulk, corporate, delivery',
+    tags: [
+      { id: 'vip', label: '🍽️ Regular VIP', activeCls: 'bg-emerald-600 text-white border-emerald-400' },
+      { id: 'catering', label: '🎉 Catering/Party', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'bulk', label: '📦 Bulk/Tiffin', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'delivery', label: '🚚 Delivery', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'supplier', label: '🏭 Supplier', activeCls: 'bg-rose-600 text-white border-rose-400' },
+      { id: 'customer', label: '👤 Guest', activeCls: 'bg-teal-600 text-white border-teal-400' }
+    ]
+  },
+  fashion: {
+    keywords: 'bridal, shaadi, boutique, tailor, silai, master, wholesale, vip',
+    tags: [
+      { id: 'vip', label: '👑 VIP Buyer', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'bridal', label: '👰 Wedding/Bridal', activeCls: 'bg-pink-600 text-white border-pink-400' },
+      { id: 'reseller', label: '🛍️ Boutique/Reseller', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'tailor', label: '🧵 Tailor/Karigar', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'wholesale', label: '🏭 Wholesaler', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'customer', label: '👤 Customer', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
+    ]
+  },
+  auto: {
+    keywords: 'car, bike, mechanic, mistri, garage, taxi, fleet, driver, parts',
+    tags: [
+      { id: 'car_owner', label: '🚗 Car Owner', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'bike_owner', label: '🏍️ Bike Regular', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'mechanic', label: '🔧 Mechanic', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'fleet', label: '🚕 Taxi/Fleet', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'supplier', label: '📦 Parts Dealer', activeCls: 'bg-rose-600 text-white border-rose-400' },
+      { id: 'customer', label: '👤 Customer', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
+    ]
+  },
+  coaching: {
+    keywords: 'student, parent, sir, madam, school, batch, exam, enquiry',
+    tags: [
+      { id: 'student', label: '🎓 Student', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'parent', label: '👨‍👩‍👧 Parent', activeCls: 'bg-emerald-600 text-white border-emerald-400' },
+      { id: 'enquiry', label: '📚 Batch Enquiry', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'referrer', label: '🏫 School Ref', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'alumni', label: '👥 Alumni', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'customer', label: '👤 Visitor', activeCls: 'bg-slate-600 text-white border-slate-400' }
+    ]
+  }
+};
+
+export function getContactTapTagsForBusiness(categoryInput = '', customTags = []) {
+  const tiles = findMatchingBusinessTiles(categoryInput);
+  const firstId = tiles[0]?.id || '';
+  const mappedId = ['electrical', 'services', 'furniture'].includes(firstId)
+    ? 'hardware'
+    : firstId === 'jewellery'
+      ? 'fashion'
+      : firstId;
+
+  const preset = BUSINESS_CONTACT_TAG_PRESETS[mappedId] || {
+    keywords: 'vip, regular, wholesale, dealer, mistri, staff, buyer',
+    tags: [
+      { id: 'vip', label: '⭐ VIP Buyer', activeCls: 'bg-amber-600 text-white border-amber-400' },
+      { id: 'wholesale', label: '📦 Wholesale/Dealer', activeCls: 'bg-indigo-600 text-white border-indigo-400' },
+      { id: 'partner', label: '🤝 Partner/Staff', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
+      { id: 'supplier', label: '🏭 Supplier', activeCls: 'bg-rose-600 text-white border-rose-400' },
+      { id: 'followup', label: '🎯 Follow-up', activeCls: 'bg-purple-600 text-white border-purple-400' },
+      { id: 'customer', label: '👤 Customer', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
+    ]
+  };
+
+  const merged = [...preset.tags];
+  const seen = new Set(merged.map((t) => t.id));
+  (Array.isArray(customTags) ? customTags : []).forEach((ct) => {
+    const label = String(ct || '').trim();
+    if (!label) return;
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      merged.push({ id, label: `🏷️ ${label}`, activeCls: 'bg-fuchsia-600 text-white border-fuchsia-400' });
+    }
+  });
+
+  return { tags: merged, defaultKeywords: preset.keywords };
+}

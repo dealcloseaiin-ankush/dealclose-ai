@@ -491,7 +491,7 @@ exports.getCallingContacts = async (req, res) => {
 exports.importCallingContacts = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
-    const { contacts, defaultRoleId = 'plumber', saveToCrm = true, customNote = '', workspaceId = 'main' } = req.body;
+    const { contacts, defaultRoleId = 'customer', saveToCrm = false, customNote = '', workspaceId = 'main' } = req.body;
 
     if (!Array.isArray(contacts) || contacts.length === 0) {
       return res.status(400).json({ success: false, message: 'No contacts provided' });
@@ -627,7 +627,7 @@ exports.aiFilterPhoneContacts = async (req, res) => {
       normalized.push({
         name: name || `Contact ${cleanPhone.slice(-4)}`,
         phone: cleanPhone,
-        role_id: matchedRule ? matchedRule.role_id : (matchedExtra ? 'customer' : 'customer'),
+        role_id: matchedRule ? matchedRule.role_id : (matchedExtra ? matchedExtra.replace(/[^a-z0-9]+/g, '_') : 'customer'),
         roleLabel: matchedRule ? matchedRule.label : (matchedExtra ? `Custom: ${matchedExtra}` : 'Other Contact'),
         isTradeMatch: Boolean(matchedRule || matchedExtra)
       });

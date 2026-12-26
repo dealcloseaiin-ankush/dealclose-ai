@@ -5,15 +5,19 @@ import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import Modal from '../components/ui/Modal';
 import { useAuth } from '../hooks/useAuth';
-import { Search, Share2, Download } from 'lucide-react';
+import { Search, Share2, Download, Smartphone } from 'lucide-react';
 import toast from 'react-hot-toast';
+import PhoneContactsImportModal from '../components/PhoneContactsImportModal';
 
 export default function Contacts() {
-  const [activeTab, setActiveTab] = useState('all');
+  const [activeTab, setActiveTab] = useState('phonebook');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPhoneImportOpen, setIsPhoneImportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [contacts, setContacts] = useState([]);
+  const [phoneContacts, setPhoneContacts] = useState([]);
+  const [phoneRoleFilter, setPhoneRoleFilter] = useState('all');
   const [smartSegments, setSmartSegments] = useState([]);
   
   const { user } = useAuth() || {};
@@ -22,32 +26,35 @@ export default function Contacts() {
   const [searchTerm, setSearchTerm] = useState('');
   const [platformFilter, setPlatformFilter] = useState('all');
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const profileRes = await api.get('/users/profile').catch(() => null);
-        const u = profileRes?.data?.user || profileRes?.data;
-        if (u) setWorkspaces([{ _id: 'main', name: u.businessName || 'Main Business' }, ...(u.workspaces || [])]);
+  const fetchData = async () => {
+    try {
+      const profileRes = await api.get('/users/profile').catch(() => null);
+      const u = profileRes?.data?.user || profileRes?.data;
+      if (u) setWorkspaces([{ _id: 'main', name: u.businessName || 'Main Business' }, ...(u.workspaces || [])]);
 
-        const [pipelineRes, segmentsRes] = await Promise.all([
-          api.get('/crm/pipeline').catch(() => ({ data: { data: {} } })),
-          api.get('/contacts/segments').catch(() => ({ data: [] }))
-        ]);
-        
-        const allContacts = [];
-        if (pipelineRes.data && pipelineRes.data.data) {
-          Object.values(pipelineRes.data.data).forEach(arr => {
-            if (Array.isArray(arr)) allContacts.push(...arr);
-          });
-        }
-        setContacts(allContacts);
-        setSmartSegments(Array.isArray(segmentsRes.data) ? segmentsRes.data : []);
-      } catch (error) {
-        console.error("Failed to load contacts", error);
-      } finally {
-        setLoading(false);
+      const [pipelineRes, segmentsRes, gatewayRes] = await Promise.all([
+        api.get('/crm/pipeline').catch(() => ({ data: { data: {} } })),
+        api.get('/contacts/segments').catch(() => ({ data: [] })),
+        api.get('/gateway/contacts?limit=500').catch(() => ({ data: { contacts: [] } }))
+      ]);
+      
+      const allContacts = [];
+      if (pipelineRes.data && pipelineRes.data.data) {
+        Object.values(pipelineRes.data.data).forEach(arr => {
+          if (Array.isArray(arr)) allContacts.push(...arr);
+        });
       }
-    };
+      setContacts(allContacts);
+      setSmartSegments(Array.isArray(segmentsRes.data) ? segmentsRes.data : []);
+      setPhoneContacts(Array.isArray(gatewayRes.data?.contacts) ? gatewayRes.data.contacts : []);
+    } catch (error) {
+      console.error("Failed to load contacts", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchData();
   }, []);
 
@@ -155,21 +162,68 @@ export default function Contacts() {
           <Button onClick={handleBulkExport} variant="secondary" className="whitespace-nowrap flex items-center gap-2">
             <Download size={16} /> Backup All
           </Button>
+          <Button onClick={() => setIsPhoneImportOpen(true)} variant="secondary" className="whitespace-nowrap flex items-center gap-2 !bg-emerald-600/20 !border-emerald-500/40 !text-emerald-300 hover:!bg-emerald-600/30">
+            <Smartphone size={16} /> 1-Tap Phonebook Tagger
+          </Button>
           <Button onClick={() => setIsModalOpen(true)} variant="primary" className="whitespace-nowrap">+ Add Contact</Button>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex space-x-6 mb-8 border-b border-gray-800 pb-px">
+      <div className="flex flex-wrap gap-6 mb-8 border-b border-gray-800 pb-px">
+        <button onClick={() => setActiveTab('phonebook')} className={`pb-3 font-semibold transition-all ${activeTab === 'phonebook' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-gray-500 hover:text-gray-300'}`}>
+          Trade & Phonebook DB ({phoneContacts.length})
+        </button>
         <button onClick={() => setActiveTab('all')} className={`pb-3 font-semibold transition-all ${activeTab === 'all' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-500 hover:text-gray-300'}`}>
-          All Contacts
+          CRM Leads ({filteredContacts.length})
         </button>
         <button onClick={() => setActiveTab('segments')} className={`pb-3 font-semibold transition-all ${activeTab === 'segments' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-500 hover:text-gray-300'}`}>
           AI Smart Segments
         </button>
       </div>
 
-      {activeTab === 'all' ? (
+      {activeTab === 'phonebook' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111] border border-gray-800 rounded-xl p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {['all', ...Array.from(new Set(phoneContacts.map(c => c.role_id).filter(Boolean)))].map(role => (
+                <button
+                  key={role}
+                  onClick={() => setPhoneRoleFilter(role)}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border transition ${phoneRoleFilter === role ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300' : 'bg-[#0a0a0a] border-gray-800 text-gray-400 hover:text-white'}`}
+                >
+                  {role === 'all' ? `All (${phoneContacts.length})` : `${role} (${phoneContacts.filter(c => c.role_id === role).length})`}
+                </button>
+              ))}
+            </div>
+            <button onClick={() => setIsPhoneImportOpen(true)} className="text-xs font-bold text-emerald-400 hover:underline">
+              + Import / Tag More from Phonebook
+            </button>
+          </div>
+          <DataTable
+            columns={[
+              { header: 'Name', accessor: 'name' },
+              { header: 'Mobile Number', render: (row) => row.phone },
+              {
+                header: 'Tag / Category',
+                render: (row) => <Badge variant="info">{row.role_id || 'contact'}</Badge>
+              },
+              { header: 'Notes / Scheme', render: (row) => row.notes || <span className="text-gray-600">-</span> },
+              {
+                header: 'Status',
+                render: (row) => <Badge variant={row.status === 'pending' ? 'warning' : 'success'}>{row.status || 'saved'}</Badge>
+              }
+            ]}
+            data={phoneContacts.filter(c => {
+              const matchRole = phoneRoleFilter === 'all' || c.role_id === phoneRoleFilter;
+              const q = searchTerm.toLowerCase();
+              const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q) || (c.role_id || '').toLowerCase().includes(q) || (c.notes || '').toLowerCase().includes(q);
+              return matchRole && matchQ;
+            })}
+            onRowClick={() => {}}
+          />
+        </div>
+      ) : activeTab === 'all' ? (
         <DataTable columns={columns} data={filteredContacts} onRowClick={(row) => console.log('Clicked', row)} />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -186,6 +240,12 @@ export default function Contacts() {
           ))}
         </div>
       )}
+
+      <PhoneContactsImportModal
+        isOpen={isPhoneImportOpen}
+        onClose={() => setIsPhoneImportOpen(false)}
+        onImported={fetchData}
+      />
 
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title="Add New Contact">
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); setIsModalOpen(false); }}>

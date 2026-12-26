@@ -1,7 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { X, Smartphone, Upload, Sparkles, CheckSquare, Square, Search, Users, Loader2 } from 'lucide-react';
+import { X, Smartphone, Upload, Sparkles, CheckSquare, Square, Search, Users, Loader2, Plus } from 'lucide-react';
 import api from '../services/api';
+import { useAuth } from '../hooks/useAuth';
+import { getContactTapTagsForBusiness } from '../utils/businessPresets';
 
 /**
  * Parses a .vcf (vCard) OR Google Contacts .csv file into { name, phone } objects.
@@ -51,21 +53,41 @@ function parseContactFileText(text = '', fileName = '') {
   return parsed;
 }
 
-const TAP_ROLES = [
-  { id: 'plumber', label: '🔧 Plumber', activeCls: 'bg-cyan-600 text-white border-cyan-400' },
-  { id: 'painter', label: '🎨 Painter', activeCls: 'bg-pink-600 text-white border-pink-400' },
-  { id: 'bore_mistri', label: '🛠️ Bore/Mistri', activeCls: 'bg-amber-600 text-white border-amber-400' },
-  { id: 'electrician', label: '⚡ Bijli', activeCls: 'bg-yellow-600 text-black border-yellow-400' },
-  { id: 'thekedar', label: '🏗️ Thekedar', activeCls: 'bg-purple-600 text-white border-purple-400' },
-  { id: 'customer', label: '👤 Customer', activeCls: 'bg-emerald-600 text-white border-emerald-400' }
-];
-
 export default function PhoneContactsImportModal({ isOpen, onClose, onImported }) {
-  const [customKeywords, setCustomKeywords] = useState('painter, pentar, plumber, plmbr, bore, mistri, mishtri, thekedar, electrician, bijli');
+  const { user } = useAuth() || {};
+  const [customTags, setCustomTags] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('dc_custom_tap_tags') || '[]');
+    } catch (_) {
+      return [];
+    }
+  });
+  const [newTagInput, setNewTagInput] = useState('');
+  const { tags: tapRoles, defaultKeywords } = useMemo(
+    () => getContactTapTagsForBusiness(user?.category || user?.brandKit?.category || '', customTags),
+    [user?.category, user?.brandKit?.category, customTags]
+  );
+
+  const [customKeywords, setCustomKeywords] = useState(defaultKeywords);
   const [customGoalNote, setCustomGoalNote] = useState('');
+  const [alsoAddToCrm, setAlsoAddToCrm] = useState(false);
   const [scannedContacts, setScannedContacts] = useState([]);
   const [selectedPhones, setSelectedPhones] = useState(new Set());
   const [roleFilter, setRoleFilter] = useState('all');
+
+  useEffect(() => {
+    setCustomKeywords(defaultKeywords);
+  }, [defaultKeywords]);
+
+  const handleAddCustomTag = () => {
+    const clean = newTagInput.trim();
+    if (!clean) return;
+    const next = [...new Set([...customTags, clean])];
+    setCustomTags(next);
+    try { localStorage.setItem('dc_custom_tap_tags', JSON.stringify(next)); } catch (_) {}
+    setNewTagInput('');
+    toast.success(`Custom Tag "${clean}" add ho gaya!`);
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [isScanning, setIsScanning] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -239,10 +261,10 @@ export default function PhoneContactsImportModal({ isOpen, onClose, onImported }
           role_id: c.role_id || 'customer',
           notes: customGoalNote.trim()
         })),
-        saveToCrm: true,
+        saveToCrm: alsoAddToCrm,
         customNote: customGoalNote.trim()
       });
-      toast.success(res.data?.message || `${chosen.length} contacts CRM + Calling Queue me save ho gaye!`);
+      toast.success(res.data?.message || `${chosen.length} contacts Contacts Database me save ho gaye!`);
       onImported?.();
       onClose();
     } catch (err) {
@@ -271,26 +293,52 @@ export default function PhoneContactsImportModal({ isOpen, onClose, onImported }
           </div>
           <div>
             <h3 className="text-base md:text-lg font-bold text-white">
-              Phone Contacts Se Painter / Plumber / Mistri CRM Me Bhejein
+              1-Tap Phonebook → Contacts &amp; Calling Database
             </h3>
             <p className="text-xs text-gray-400">
-              AI khud aapke saved contacts scan karke mistri/trade numbers chhant lega — aap multi-select karke 1-click me CRM me save karein.
+              Apne business ke hisaab se tap karke contacts save karein — CRM sirf active buyers ke liye saaf rahega!
             </p>
           </div>
         </div>
 
-        {/* Custom AI Filter Keywords */}
+        {/* Custom AI Filter Keywords + Dynamic +Add Tag */}
         <div className="bg-[#161622] border border-gray-800 rounded-2xl p-3 space-y-2">
-          <label className="text-[11px] font-bold text-indigo-300 flex items-center gap-1.5">
-            <Sparkles size={13} /> AI Filter Keywords (Naam me jo shabd ho unhe AI auto-select karega):
-          </label>
-          <input
-            type="text"
-            value={customKeywords}
-            onChange={(e) => setCustomKeywords(e.target.value)}
-            placeholder="painter, plumber, nal, mistri, thekedar, electrician"
-            className="w-full bg-[#0d0d14] border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="text-[11px] font-bold text-indigo-300 flex items-center gap-1.5 mb-1">
+                <Sparkles size={13} /> AI Filter Keywords (Spelling mistakes bhi chalegi):
+              </label>
+              <input
+                type="text"
+                value={customKeywords}
+                onChange={(e) => setCustomKeywords(e.target.value)}
+                placeholder="painter, plumber, broker, doctor..."
+                className="w-full bg-[#0d0d14] border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-emerald-300 block mb-1">
+                ➕ Apne Business Ka Naya Tap Tag Banayein:
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={newTagInput}
+                  onChange={(e) => setNewTagInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddCustomTag(); } }}
+                  placeholder="Jaise: VIP Party, Architect, Dealer"
+                  className="flex-1 bg-[#0d0d14] border border-gray-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomTag}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus size={13} /> Add
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Source Action Buttons */}
@@ -336,11 +384,7 @@ export default function PhoneContactsImportModal({ isOpen, onClose, onImported }
                 {[
                   { id: 'all', label: `All (${scanSummary?.total || scannedContacts.length})` },
                   { id: 'matched', label: `AI Suggested (${scanSummary?.matched || 0})` },
-                  { id: 'plumber', label: '🔧 Plumber' },
-                  { id: 'painter', label: '🎨 Painter' },
-                  { id: 'bore_mistri', label: '🛠️ Bore/Mistri' },
-                  { id: 'electrician', label: '⚡ Bijli' },
-                  { id: 'thekedar', label: '🏗️ Thekedar' }
+                  ...tapRoles.map(r => ({ id: r.id, label: r.label }))
                 ].map(tab => (
                   <button
                     key={tab.id}
@@ -425,7 +469,7 @@ export default function PhoneContactsImportModal({ isOpen, onClose, onImported }
                     </button>
 
                     <div className="flex flex-wrap items-center gap-1 shrink-0">
-                      {TAP_ROLES.map(r => {
+                      {tapRoles.map(r => {
                         const isActive = checked && c.role_id === r.id;
                         return (
                           <button
@@ -453,18 +497,31 @@ export default function PhoneContactsImportModal({ isOpen, onClose, onImported }
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-gray-800">
-              <span className="text-xs text-gray-300 font-bold">
-                Selected: <span className="text-emerald-400">{selectedPhones.size}</span> contacts
-              </span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-gray-800">
+              <div className="space-y-1">
+                <span className="text-xs text-gray-300 font-bold block">
+                  Selected: <span className="text-emerald-400">{selectedPhones.size}</span> contacts
+                </span>
+                <label className="flex items-center gap-2 text-[11px] text-gray-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={alsoAddToCrm}
+                    onChange={(e) => setAlsoAddToCrm(e.target.checked)}
+                    className="rounded border-gray-700 text-emerald-500 focus:ring-emerald-500"
+                  />
+                  <span>Inhe Sales CRM (/crm) me bhi daalein (Sirf Active Buyers ke liye)</span>
+                </label>
+              </div>
               <button
                 type="button"
                 disabled={isSaving || selectedPhones.size === 0}
                 onClick={handleSaveSelectedToCrm}
-                className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-lg disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-lg disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Users size={14} />}
-                <span>CRM + Calling Me Save Karein ({selectedPhones.size})</span>
+                <span>
+                  {alsoAddToCrm ? `Contacts + CRM Me Save (${selectedPhones.size})` : `Contacts Database Me Save (${selectedPhones.size})`}
+                </span>
               </button>
             </div>
           </div>
