@@ -534,6 +534,55 @@ export default function MobileDashboard() {
   const [generatedPairingCode, setGeneratedPairingCode] = useState('');
   const [inputPairingCode, setInputPairingCode] = useState('');
   const [isPairingDevice, setIsPairingDevice] = useState(false);
+  const [mobCarrier, setMobCarrier] = useState('auto');
+  const [mobAiCmd, setMobAiCmd] = useState('');
+  const [mobAiReply, setMobAiReply] = useState('');
+  const [mobAiLoading, setMobAiLoading] = useState(false);
+  const [mobDailyReport, setMobDailyReport] = useState(null);
+  const [showMobReport, setShowMobReport] = useState(false);
+
+  const loadMobDailyReport = async () => {
+    try {
+      const res = await api.get('/gateway/daily-report');
+      if (res.data?.report) setMobDailyReport(res.data.report);
+    } catch (_) {}
+  };
+
+  const handleMobAiCommand = async (e, overrideMsg = '') => {
+    if (e) e.preventDefault();
+    const msg = String(overrideMsg || mobAiCmd).trim();
+    if (!msg || mobAiLoading) return;
+    setMobAiLoading(true);
+    try {
+      const res = await api.post('/ai/dashboard-assistant', {
+        message: msg,
+        preferredCarrier: mobCarrier,
+        workspaceId: activeWorkspace
+      });
+      setMobAiReply(res.data?.reply || res.data?.message || '✅ Done!');
+      if (!overrideMsg) setMobAiCmd('');
+      loadMobDailyReport();
+    } catch (err) {
+      setMobAiReply(`⚠️ ${err.response?.data?.message || 'Command failed'}`);
+    } finally {
+      setMobAiLoading(false);
+    }
+  };
+
+  const startMobAiVoice = () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return toast.error('Voice Mic supported nahi hai — type karein');
+    const rec = new SpeechRec();
+    rec.lang = 'hi-IN';
+    rec.onresult = (ev) => {
+      const spoken = ev.results?.[0]?.[0]?.transcript || '';
+      if (spoken) {
+        setMobAiCmd(spoken);
+        handleMobAiCommand(null, spoken);
+      }
+    };
+    rec.start();
+  };
 
   const fetchGatewayDevices = async () => {
     try {
@@ -7790,12 +7839,120 @@ export default function MobileDashboard() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMenuSubScreen('ai_calling')}
-                    className="flex items-center gap-1.5 text-[11px] text-blue-200 hover:text-white font-bold px-3 py-1.5 rounded-xl bg-blue-950/60 border border-blue-500/40"
+                    onClick={() => { setShowMobReport(prev => !prev); if (!mobDailyReport) loadMobDailyReport(); }}
+                    className="flex items-center gap-1.5 text-[11px] text-emerald-300 font-bold px-3 py-1.5 rounded-xl bg-[#111114] border border-white/10"
                   >
-                    <Mic size={13} /> <span>🎙️ Open AI Voice Dialer</span>
+                    <span>{showMobReport ? 'Hide Report' : '📊 Report & Baatcheet'}</span>
                   </button>
                 </div>
+
+                {/* Equal AI Mobile Command Center + Carrier Switcher */}
+                <div className="bg-[#111114] border border-white/10 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Bot size={15} className="text-emerald-400" /> AI Call Command
+                    </span>
+                    <div className="inline-flex bg-[#09090B] border border-white/10 p-0.5 rounded-xl">
+                      {[
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'sim', label: 'Home SIM' },
+                        { id: 'plivo', label: 'Server' }
+                      ].map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMobCarrier(opt.id)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                            mobCarrier === opt.id ? 'bg-emerald-600 text-white' : 'text-zinc-400'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <form onSubmit={(e) => handleMobAiCommand(e)} className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={startMobAiVoice}
+                      className="p-2 rounded-xl bg-[#09090B] border border-white/10 text-emerald-400"
+                      title="Speak Command"
+                    >
+                      <Mic size={14} />
+                    </button>
+                    <input
+                      type="text"
+                      value={mobAiCmd}
+                      onChange={(e) => setMobAiCmd(e.target.value)}
+                      placeholder='"10 plumbers ko call lagao" ya number...'
+                      className="flex-1 bg-[#09090B] border border-white/10 text-white rounded-xl px-3 py-2 text-xs outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={mobAiLoading || !mobAiCmd.trim()}
+                      className="px-3 py-2 bg-emerald-600 text-white font-bold rounded-xl text-xs disabled:opacity-50"
+                    >
+                      {mobAiLoading ? '...' : 'Run'}
+                    </button>
+                  </form>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: '10 Plumbers', cmd: '10 plumbers ko call lagao' },
+                      { label: 'Painters', cmd: 'sabhi painters ko call lagao' },
+                      { label: 'Mistri', cmd: 'sabhi contractors ko call lagao' }
+                    ].map(c => (
+                      <button
+                        key={c.label}
+                        type="button"
+                        onClick={() => handleMobAiCommand(null, c.cmd)}
+                        className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] text-zinc-300"
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                  {mobAiReply && (
+                    <div className="bg-[#09090B] border border-white/10 rounded-xl p-2.5 text-[11px] text-zinc-200 whitespace-pre-line">
+                      {mobAiReply}
+                    </div>
+                  )}
+                </div>
+
+                {showMobReport && (
+                  <div className="bg-[#111114] border border-white/10 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-300">
+                        📊 Today&apos;s Calls: {mobDailyReport?.totalTodayCalls || 0}
+                      </span>
+                      <button type="button" onClick={loadMobDailyReport} className="text-[10px] text-zinc-400 underline">
+                        Refresh
+                      </button>
+                    </div>
+                    {(mobDailyReport?.roleBreakdown || []).map(r => (
+                      <div key={r.roleId} className="bg-[#09090B] border border-white/10 rounded-xl p-2.5 space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold text-white uppercase">
+                          <span>{r.roleId}</span><span>{r.totalCalls} Calls</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1 text-[9px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Int: {r.interested}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">Not Int: {r.notInterested}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-300">No Ans: {r.noAnswer}</span>
+                          {r.paymentPromised > 0 && <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">Udhar: {r.paymentPromised}</span>}
+                          {r.wantsToJoin > 0 && <span className="px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300">Join: {r.wantsToJoin}</span>}
+                        </div>
+                      </div>
+                    ))}
+                    {(mobDailyReport?.recentTranscripts || []).slice(0, 8).map(t => (
+                      <div key={t.id} className="bg-[#09090B] border border-white/10 rounded-xl p-2.5 space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold text-white">
+                          <span>{t.contactName} ({t.roleId})</span>
+                          <span className="text-emerald-300 uppercase">{t.smartTag || t.outcome}</span>
+                        </div>
+                        <p className="text-[11px] text-zinc-300 whitespace-pre-line">{t.transcript || 'Summary updating...'}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {/* 🌟 1. DYNAMIC CONNECTION STATUS & PAIRING CODE CONTROLS */}
                 {gatewayDevices.some(d => d.isOnline) ? (
