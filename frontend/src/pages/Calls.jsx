@@ -470,6 +470,7 @@ export default function Calls() {
   const [testDialGoal, setTestDialGoal] = useState('');
   const [showPhoneContactsModal, setShowPhoneContactsModal] = useState(false);
   const [dispatchingCall, setDispatchingCall] = useState(false);
+  const [dailyReport, setDailyReport] = useState(null);
   const { isListening: isDialVoiceListening, startListening: startDialVoiceInput } = useVoiceInput((spoken) => {
     setTestDialGoal((prev) => (prev ? `${prev} ${spoken}` : spoken));
   });
@@ -724,8 +725,14 @@ export default function Calls() {
   const fetchCallHistory = async () => {
     setLoadingHistory(true);
     try {
-      const res = await api.get('/calls', { params: { workspaceId: activeWorkspace } });
-      setCallHistory(res.data || []);
+      const [callsRes, reportRes] = await Promise.all([
+        api.get('/calls', { params: { workspaceId: activeWorkspace } }).catch(() => ({ data: [] })),
+        api.get('/gateway/daily-report').catch(() => ({ data: { report: null } }))
+      ]);
+      setCallHistory(callsRes.data || []);
+      if (reportRes?.data?.report) {
+        setDailyReport(reportRes.data.report);
+      }
     } catch (err) {
       console.error('Fetch Call History Error:', err);
     } finally {
@@ -2913,13 +2920,13 @@ export default function Calls() {
 
       {/* Call History Tab */}
       {activeTab === 'call_logs' && (
-        <div className="space-y-3 flex-1 overflow-y-auto">
+        <div className="space-y-4 flex-1 overflow-y-auto">
           <div className="flex justify-between items-center bg-[#101014] border border-gray-800 p-3 rounded-2xl">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                <History size={16} className="text-indigo-400" /> Recent Call Recordings &amp; Logs
+                <History size={16} className="text-indigo-400" /> Today&apos;s Role Report, Baatcheet &amp; Call Logs
               </h3>
-              <p className="text-xs text-gray-400">Live outcomes, duration and AI transcription notes.</p>
+              <p className="text-xs text-gray-400">Aaj kis role ko kitne calls gaye, kya response mila, aur poori AI baatcheet.</p>
             </div>
             <button
               onClick={fetchCallHistory}
@@ -2928,6 +2935,63 @@ export default function Calls() {
               <RefreshCw size={12} /> Refresh
             </button>
           </div>
+
+          {dailyReport && (
+            <div className="bg-[#101014] border border-indigo-500/30 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs sm:text-sm font-bold text-indigo-300">
+                  📊 Today&apos;s Role-Wise AI Call Report ({dailyReport.date}) — Total Calls Today: {dailyReport.totalTodayCalls || 0}
+                </h4>
+              </div>
+              {Array.isArray(dailyReport.roleBreakdown) && dailyReport.roleBreakdown.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {dailyReport.roleBreakdown.map((r) => (
+                    <div key={r.roleId} className="bg-[#16161d] border border-gray-800 rounded-xl p-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black uppercase text-white">{r.roleId}</span>
+                        <span className="text-xs font-bold text-indigo-300">{r.totalCalls} Calls</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Interested: {r.interested}</span>
+                        <span className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300">Ordered: {r.ordered}</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Callback: {r.callback}</span>
+                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">Not Int: {r.notInterested}</span>
+                        <span className="px-2 py-0.5 rounded bg-gray-700 text-gray-300">No Ans: {r.noAnswer}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500">Aaj abhi tak koi role-wise AI call log nahi hua hai.</p>
+              )}
+
+              {Array.isArray(dailyReport.recentTranscripts) && dailyReport.recentTranscripts.length > 0 && (
+                <div className="pt-2 border-t border-gray-800 space-y-2">
+                  <h5 className="text-xs font-bold text-emerald-300">💬 Recent AI Baatcheet / Transcripts:</h5>
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {dailyReport.recentTranscripts.map((t) => (
+                      <div key={t.id} className="bg-[#0b0b0f] border border-gray-800 rounded-xl p-3 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-white">{t.contactName}</span>
+                            <span className="text-[11px] text-gray-400">{t.contactPhone}</span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold uppercase">{t.roleId}</span>
+                          </div>
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold uppercase">{t.outcome}</span>
+                        </div>
+                        <p className="text-xs text-gray-300 whitespace-pre-line leading-relaxed">
+                          {t.transcript || 'Call summary / transcript abhi update ho raha hai.'}
+                        </p>
+                        {t.recordingUrl && (
+                          <audio controls src={t.recordingUrl} className="w-full h-8 mt-1" />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {loadingHistory ? (
             <div className="flex justify-center items-center py-16 text-gray-500">

@@ -18,6 +18,7 @@ const {
   updateCallingContact,
   recordContactPurchase,
   getCallingAnalytics,
+  getDailyCallingReport,
   triggerSchedulerEvaluation,
   submitCallResult,
   parseDiaryNotes,
@@ -53,6 +54,7 @@ router.post('/ai-filter-contacts', protect, aiFilterPhoneContacts);
 router.put('/contacts/:contactId', protect, updateCallingContact); // Update Nature Note, Tatkal Note, Balance
 router.post('/contacts/:contactId/purchase', protect, recordContactPurchase); // Record Material Billing after call
 router.get('/analytics', protect, getCallingAnalytics); // ROI & Business Growth Stats
+router.get('/daily-report', protect, getDailyCallingReport); // Today's Role-wise Report & Transcripts
 router.post('/evaluate-queue', protect, triggerSchedulerEvaluation);
 router.post('/submit-result', protect, submitCallResult);
 

@@ -9,5 +9,6 @@ router.get('/call-eligibility', protect, vyaparbookController.checkCallEligibili
 router.post('/call-log', protect, vyaparbookController.logCall);
 router.post('/dispatch-call', vyaparbookController.dispatchCallFromVyaparBook);
 router.post('/auto-sync-record', vyaparbookController.receiveAutoSyncRecord);
+router.get('/ai-call-report', vyaparbookController.getAiCallReportForVyaparBook);
 
 module.exports = router;

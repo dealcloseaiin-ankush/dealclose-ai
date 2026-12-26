@@ -551,3 +551,21 @@ exports.receiveAutoSyncRecord = async (req, res) => {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
+
+// @route   GET /api/vyaparbook/ai-call-report
+exports.getAiCallReportForVyaparBook = async (req, res) => {
+  try {
+    if (!verifyBridgeApiKey(req)) {
+      return res.status(401).json({ success: false, message: 'Invalid bridge API key' });
+    }
+    const owner = await resolveVyaparBookBridgeOwner(req.query?.userEmail || '');
+    if (!owner) {
+      return res.status(404).json({ success: false, message: 'DealClose owner workspace not found.' });
+    }
+    const { buildDailyCallingReport } = require('./gatewayController');
+    const report = await buildDailyCallingReport(owner._id);
+    return res.status(200).json({ success: true, report });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};

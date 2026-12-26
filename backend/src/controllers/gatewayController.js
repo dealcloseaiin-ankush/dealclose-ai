@@ -970,6 +970,101 @@ exports.getCallingAnalytics = async (req, res) => {
   }
 };
 
+// 📊 15B. TODAY'S ROLE-WISE CALL REPORT & TRANSCRIPT VIEWER (Shared Helper)
+async function buildDailyCallingReport(userId) {
+  const Call = require('../models/callModel');
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const [todayLogs, recentGatewayLogs, recentCalls] = await Promise.all([
+    CallingLog.find({ userId, call_time: { $gte: startOfDay } }).sort({ call_time: -1 }).lean(),
+    CallingLog.find({ userId }).sort({ call_time: -1 }).limit(30).lean(),
+    Call.find({ userId }).sort({ createdAt: -1 }).limit(30).populate('leadId', 'name contactType').lean()
+  ]);
+
+  const roleStats = {};
+  const ensureRole = (role) => {
+    const key = String(role || 'general').toLowerCase().trim();
+    if (!roleStats[key]) {
+      roleStats[key] = {
+        roleId: key,
+        totalCalls: 0,
+        interested: 0,
+        ordered: 0,
+        callback: 0,
+        notInterested: 0,
+        noAnswer: 0
+      };
+    }
+    return roleStats[key];
+  };
+
+  for (const log of todayLogs) {
+    const bucket = ensureRole(log.role_id);
+    bucket.totalCalls++;
+    const interest = String(log.result_json?.interest || '').toLowerCase().trim();
+    if (interest === 'haan' || interest === 'interested') bucket.interested++;
+    else if (interest === 'ordered' || interest === 'order' || log.result_json?.order?.item) bucket.ordered++;
+    else if (interest === 'baad_me' || log.result_json?.callback_date) bucket.callback++;
+    else if (interest === 'na' || interest === 'not_interested' || interest === 'wrong_number') bucket.notInterested++;
+    else if (interest === 'no_answer' || interest === 'busy') bucket.noAnswer++;
+  }
+
+  const formattedGateway = recentGatewayLogs.map((l) => ({
+    id: String(l._id),
+    contactName: l.contactName || 'Contact',
+    contactPhone: l.contactPhone || '',
+    roleId: l.role_id || 'general',
+    outcome: l.result_json?.interest || 'called',
+    transcript: l.transcript_or_summary || l.transitionDetails?.ruleApplied || '',
+    durationSeconds: l.durationSeconds || 0,
+    provider: l.provider || 'ai_voice',
+    callTime: l.call_time || l.createdAt,
+    recordingUrl: ''
+  }));
+
+  const formattedCalls = recentCalls.map((c) => {
+    const transcriptLines = Array.isArray(c.transcript) && c.transcript.length > 0
+      ? c.transcript.map((t) => `${t.role === 'assistant' ? '🤖 AI' : '👤 Customer'}: ${t.text}`).join('\n')
+      : '';
+    return {
+      id: String(c._id),
+      contactName: c.leadId?.name || c.to || 'Customer',
+      contactPhone: c.to || '',
+      roleId: c.leadId?.contactType || 'general',
+      outcome: c.status || 'completed',
+      transcript: transcriptLines || c.summary || '',
+      durationSeconds: c.duration || 0,
+      provider: c.provider || 'plivo',
+      callTime: c.createdAt,
+      recordingUrl: c.recordingUrl || ''
+    };
+  });
+
+  const mergedTranscripts = [...formattedGateway, ...formattedCalls]
+    .sort((a, b) => new Date(b.callTime || 0) - new Date(a.callTime || 0))
+    .slice(0, 40);
+
+  return {
+    date: startOfDay.toISOString().split('T')[0],
+    totalTodayCalls: todayLogs.length,
+    roleBreakdown: Object.values(roleStats),
+    recentTranscripts: mergedTranscripts
+  };
+}
+
+exports.buildDailyCallingReport = buildDailyCallingReport;
+
+exports.getDailyCallingReport = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    const report = await buildDailyCallingReport(userId);
+    return res.status(200).json({ success: true, report });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 // ⏸️ 16. TOGGLE DEVICE ACTIVE / PAUSE CALLING
 exports.toggleDeviceActive = async (req, res) => {
   try {
