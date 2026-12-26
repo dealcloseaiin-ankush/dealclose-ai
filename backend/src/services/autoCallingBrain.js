@@ -271,6 +271,37 @@ async function processPostCallOutcome({
 
   const interest = String(result_json.interest || '').toLowerCase().trim();
   const hasOrder = result_json.order && (result_json.order.item || result_json.order.qty);
+  const combinedNotes = `${transcript_or_summary || ''} ${result_json.notes || ''} ${result_json.objectionRaised || ''}`.toLowerCase();
+  const isTradeRole = ['plumber', 'painter', 'bore_mistri', 'electrician', 'contractor', 'carpenter', 'mason'].includes(String(contact.role_id || '').toLowerCase());
+
+  let smartTag = String(result_json.smartTag || '').trim();
+  if (!smartTag) {
+    if (result_json.payment_promise_date || /\b(kal dunga|parso|tareekh|payment.*bhej|udhar.*de|paisa.*de|upi.*kar|pay.*kar)\b/i.test(combinedNotes)) {
+      smartTag = 'payment_promised';
+    } else if (/\b(bill galat|hisab|wapas|return|dispute|nahi dunga)\b/i.test(combinedNotes)) {
+      smartTag = 'payment_dispute';
+    } else if (isTradeRole && (interest === 'haan' || interest === 'interested' || /\b(judna|kaam chahiye|site|wholesale)\b/i.test(combinedNotes))) {
+      smartTag = 'wants_to_join';
+    } else if (isTradeRole && (interest === 'na' || interest === 'not_interested' || /\b(nahi judna|dusri dukaan)\b/i.test(combinedNotes))) {
+      smartTag = 'not_joining';
+    } else if (/\b(rate|bhav|mehenga|mehnga|discount|kam karo)\b/i.test(combinedNotes)) {
+      smartTag = 'rate_issue';
+    } else if (result_json.objectionRaised || /\b(issue|problem|dikkat|kharab|damage|late|delivery|shikayat|complaint)\b/i.test(combinedNotes)) {
+      smartTag = 'other_issue';
+    } else if (hasOrder || interest === 'ordered') {
+      smartTag = 'ordered';
+    } else if (interest === 'baad_me' || result_json.callback_date) {
+      smartTag = 'callback';
+    } else if (interest === 'na' || interest === 'not_interested' || interest === 'wrong_number') {
+      smartTag = 'not_interested';
+    } else if (interest === 'no_answer' || interest === 'busy') {
+      smartTag = 'no_answer';
+    } else if (interest === 'haan' || interest === 'interested') {
+      smartTag = 'interested';
+    } else {
+      smartTag = 'called';
+    }
+  }
 
   // -------------------------------------------------------------
   // DETERMINISTIC CODE RULES:
@@ -361,7 +392,10 @@ async function processPostCallOutcome({
     provider,
     durationSeconds,
     transcript_or_summary,
-    result_json,
+    result_json: {
+      ...result_json,
+      smartTag
+    },
     transitionDetails: {
       ruleApplied,
       previousNextCallDate: prevNextCallDate,
@@ -413,7 +447,7 @@ async function processPostCallOutcome({
             createdAt: now
           },
           $addToSet: {
-            tags: { $each: [roleKey, crmStatus] }
+            tags: { $each: [roleKey, crmStatus, smartTag].filter(Boolean) }
           },
           $push: {
             timeline: {

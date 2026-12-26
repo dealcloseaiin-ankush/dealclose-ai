@@ -24,7 +24,8 @@ const callingLogSchema = new mongoose.Schema({
     payment_promise_date: { type: Date, default: null },
     callback_date: { type: Date, default: null },
     notes: { type: String, default: '' },
-    objectionRaised: { type: String, default: '' }
+    objectionRaised: { type: String, default: '' },
+    smartTag: { type: String, default: '' }
   },
 
   // State Transition Audit Log (what code calculated for next_call_date)

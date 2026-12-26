@@ -3090,6 +3090,10 @@ export default function Calls() {
                         <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Callback: {r.callback}</span>
                         <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">Not Int: {r.notInterested}</span>
                         <span className="px-2 py-0.5 rounded bg-gray-700 text-gray-300">No Ans: {r.noAnswer}</span>
+                        {r.paymentPromised > 0 && <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300">Udhar Date: {r.paymentPromised}</span>}
+                        {r.wantsToJoin > 0 && <span className="px-2 py-0.5 rounded bg-teal-500/20 text-teal-300">Join: {r.wantsToJoin}</span>}
+                        {r.notJoining > 0 && <span className="px-2 py-0.5 rounded bg-orange-500/20 text-orange-300">No Join: {r.notJoining}</span>}
+                        {r.issuesCount > 0 && <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-300">Issues: {r.issuesCount}</span>}
                       </div>
                     </div>
                   ))}
@@ -3110,7 +3114,15 @@ export default function Calls() {
                             <span className="text-[11px] text-gray-400">{t.contactPhone}</span>
                             <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold uppercase">{t.roleId}</span>
                           </div>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold uppercase">{t.outcome}</span>
+                          <div className="flex items-center gap-1.5">
+                            {t.smartTag && t.smartTag !== t.outcome && (
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold uppercase">{String(t.smartTag).replace(/_/g, ' ')}</span>
+                            )}
+                            {t.paymentPromiseDate && (
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold">Pay Date: {new Date(t.paymentPromiseDate).toLocaleDateString('en-IN')}</span>
+                            )}
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold uppercase">{t.outcome}</span>
+                          </div>
                         </div>
                         <p className="text-xs text-gray-300 whitespace-pre-line leading-relaxed">
                           {t.transcript || 'Call summary / transcript abhi update ho raha hai.'}

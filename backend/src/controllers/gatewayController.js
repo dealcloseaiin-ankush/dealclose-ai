@@ -993,7 +993,11 @@ async function buildDailyCallingReport(userId) {
         ordered: 0,
         callback: 0,
         notInterested: 0,
-        noAnswer: 0
+        noAnswer: 0,
+        paymentPromised: 0,
+        wantsToJoin: 0,
+        notJoining: 0,
+        issuesCount: 0
       };
     }
     return roleStats[key];
@@ -1003,11 +1007,17 @@ async function buildDailyCallingReport(userId) {
     const bucket = ensureRole(log.role_id);
     bucket.totalCalls++;
     const interest = String(log.result_json?.interest || '').toLowerCase().trim();
+    const sTag = String(log.result_json?.smartTag || '').toLowerCase().trim();
     if (interest === 'haan' || interest === 'interested') bucket.interested++;
     else if (interest === 'ordered' || interest === 'order' || log.result_json?.order?.item) bucket.ordered++;
     else if (interest === 'baad_me' || log.result_json?.callback_date) bucket.callback++;
     else if (interest === 'na' || interest === 'not_interested' || interest === 'wrong_number') bucket.notInterested++;
     else if (interest === 'no_answer' || interest === 'busy') bucket.noAnswer++;
+
+    if (sTag === 'payment_promised' || log.result_json?.payment_promise_date) bucket.paymentPromised++;
+    if (sTag === 'wants_to_join') bucket.wantsToJoin++;
+    if (sTag === 'not_joining') bucket.notJoining++;
+    if (['rate_issue', 'other_issue', 'payment_dispute'].includes(sTag)) bucket.issuesCount++;
   }
 
   const formattedGateway = recentGatewayLogs.map((l) => ({
@@ -1016,6 +1026,8 @@ async function buildDailyCallingReport(userId) {
     contactPhone: l.contactPhone || '',
     roleId: l.role_id || 'general',
     outcome: l.result_json?.interest || 'called',
+    smartTag: l.result_json?.smartTag || l.result_json?.interest || 'called',
+    paymentPromiseDate: l.result_json?.payment_promise_date || null,
     transcript: l.transcript_or_summary || l.transitionDetails?.ruleApplied || '',
     durationSeconds: l.durationSeconds || 0,
     provider: l.provider || 'ai_voice',
