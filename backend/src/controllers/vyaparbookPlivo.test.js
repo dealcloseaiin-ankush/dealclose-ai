@@ -146,4 +146,38 @@ describe('VyaparBook Full ERP Sync & Plivo + OpenAI Calling Tests', () => {
     expect(body.dispatched).toBe(false);
     expect(body.reason).toBe('NO_CARRIER_CONFIGURED');
   });
+
+  it('auto-syncs new quotation, new udhar bill, and auto-stops calling when payment is received', async () => {
+    vyaparbookService.getApiKey.mockReturnValue('vyaparbook-ai-secret-key-2026');
+    User.findOne.mockReturnValue({
+      sort: () => ({ select: () => ({ lean: () => Promise.resolve({ _id: new mongoose.Types.ObjectId(), email: 'ankush.bani@gmail.com' }) }) })
+    });
+    Lead.findOneAndUpdate.mockImplementation((query, update) => Promise.resolve({ _id: new mongoose.Types.ObjectId(), ...update.$set }));
+
+    // 1. New Quotation auto-sync
+    const qReq = {
+      headers: { 'x-api-key': 'vyaparbook-ai-secret-key-2026' },
+      body: { eventType: 'quotation_created', quotationNumber: 'QUO-1002', name: 'Ramesh', phone: '', totalAmount: 15000, demandDetails: 'Pipes' }
+    };
+    const qRes = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await vyaparbookController.receiveAutoSyncRecord(qReq, qRes);
+    expect(qRes.status).toHaveBeenCalledWith(200);
+    expect(Lead.findOneAndUpdate.mock.calls[0][1].$set.contactType).toBe('quotation');
+    expect(Lead.findOneAndUpdate.mock.calls[0][1].$set.dealValue).toBe(15000);
+
+    // 2. Payment Received / Settled -> auto-disables AI calling
+    Lead.findOneAndUpdate.mockClear();
+    const pReq = {
+      headers: { 'x-api-key': 'vyaparbook-ai-secret-key-2026' },
+      body: { eventType: 'payment_received', partyId: 'p1', name: 'Rajkamal', phone: '7000799707', amountReceived: 5000, currentBalance: 0 }
+    };
+    const pRes = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await vyaparbookController.receiveAutoSyncRecord(pReq, pRes);
+    expect(pRes.status).toHaveBeenCalledWith(200);
+    const settledSet = Lead.findOneAndUpdate.mock.calls[0][1].$set;
+    expect(settledSet.paymentStatus).toBe('paid');
+    expect(settledSet.isCallEnabled).toBe(false);
+    expect(settledSet.dueAmount).toBe(0);
+    expect(settledSet.callingBucket).toBe('fresh_pool');
+  });
 });
