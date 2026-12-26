@@ -473,6 +473,8 @@ export default function Calls() {
   const [dailyReport, setDailyReport] = useState(null);
   const [showSimSetup, setShowSimSetup] = useState(false);
   const [selectedGatewayRoleId, setSelectedGatewayRoleId] = useState('');
+  const [gatewayCarrier, setGatewayCarrier] = useState('auto');
+  const [selectedTranscriptDrawer, setSelectedTranscriptDrawer] = useState(null);
   const [aiCmdInput, setAiCmdInput] = useState('');
   const [aiCmdReply, setAiCmdReply] = useState('');
   const [aiCmdLoading, setAiCmdLoading] = useState(false);
@@ -480,18 +482,19 @@ export default function Calls() {
     setAiCmdInput((prev) => (prev ? `${prev} ${spoken}` : spoken));
   });
 
-  const handleGatewayAiCommand = async (e) => {
+  const handleGatewayAiCommand = async (e, overrideMsg = '') => {
     if (e) e.preventDefault();
-    const msg = aiCmdInput.trim();
+    const msg = String(overrideMsg || aiCmdInput).trim();
     if (!msg || aiCmdLoading) return;
     setAiCmdLoading(true);
     try {
       const res = await api.post('/ai/dashboard-assistant', {
         message: msg,
+        preferredCarrier: gatewayCarrier,
         workspaceId: activeWorkspace
       });
       setAiCmdReply(res.data?.reply || res.data?.message || '✅ Command processed!');
-      setAiCmdInput('');
+      if (!overrideMsg) setAiCmdInput('');
       fetchCallHistory();
     } catch (err) {
       setAiCmdReply(`⚠️ ${err.response?.data?.message || 'AI Command failed'}`);
@@ -1930,100 +1933,133 @@ export default function Calls() {
       {/* 📱 HOME SIM GATEWAY & ROLE BRAIN TAB */}
       {activeTab === 'sim_gateway' && (
         <div className="space-y-4 flex-1 overflow-y-auto">
-          {/* Header Card: Live Status of Home Mobile */}
-          <div className="bg-gradient-to-r from-emerald-950/70 via-[#101815] to-[#141420] border border-emerald-500/40 rounded-3xl p-5 md:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
-            <div className="flex items-start gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                <Smartphone size={26} />
+          {/* Equal AI Minimal Status & Action Bar */}
+          <div className="bg-[#111114] border border-white/10 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-emerald-400 shrink-0">
+                <Smartphone size={18} />
               </div>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base md:text-lg font-black text-white flex items-center gap-2">
-                    Home SIM Auto-Dialer &amp; Role Brain
-                  </h2>
-                  {gatewayDevices.some(d => d.isOnline) ? (
-                    <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">
-                      ● ONLINE (Ghar Ka Phone Connected)
-                    </span>
-                  ) : (
-                    <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">
-                      ○ OFFLINE (Phone App Waiting)
-                    </span>
-                  )}
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-bold text-white tracking-tight">AI Calling &amp; SIM Gateway</h2>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    gatewayDevices.some(d => d.isOnline)
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-zinc-800 text-zinc-400 border-white/10'
+                  }`}>
+                    {gatewayDevices.some(d => d.isOnline) ? '● SIM Online' : '○ SIM Offline'}
+                  </span>
                 </div>
-                <p className="text-xs text-gray-300 mt-1 max-w-2xl leading-relaxed">
-                  Aapka purana mobile ghar par Jio WiFi / Mobile Net se connected rahega. Office/Shop se aap AI Neha ko instruct karenge aur call ghar ke SIM se live connect hogi!
-                </p>
+                <p className="text-[11px] text-zinc-400">Clean voice/chat command center — choose Home SIM or Cloud Server.</p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setShowPhoneContactsModal(true)}
-                className="px-3 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+                className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-all"
               >
-                <Users size={14} /> <span>📱 Phone Contacts</span>
+                <Users size={13} /> <span>Phone Contacts</span>
               </button>
               <button
                 onClick={() => setShowDiaryModal(true)}
-                className="px-3 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-bold rounded-xl text-xs shadow-md flex items-center gap-1.5 transition-all"
+                className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-all"
               >
-                <FileText size={14} /> <span>📝 Diary Notes</span>
+                <FileText size={13} /> <span>Diary Notes</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowSimSetup(prev => !prev)}
-                className={`px-3 py-2 border font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all ${
+                className={`px-3 py-1.5 border font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-all ${
                   showSimSetup
-                    ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
-                    : 'bg-[#1b1b26] hover:bg-[#252535] text-gray-300 hover:text-white border-gray-700'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/10'
                 }`}
               >
-                <Settings2 size={14} /> <span>{showSimSetup ? '▲ Hide SIM Setup' : '⚙️ SIM Setup & Devices'}</span>
+                <Settings2 size={13} /> <span>{showSimSetup ? 'Hide Setup' : 'SIM Setup'}</span>
               </button>
             </div>
           </div>
 
-          {/* 🤖 AI VOICE & CHAT COMMAND BOX (Calls, Batch Role & Random Numbers) */}
-          <div className="bg-gradient-to-r from-indigo-950/60 via-[#12121d] to-[#11181c] border border-indigo-500/40 rounded-2xl p-4 space-y-2.5 shadow-lg">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-black text-white flex items-center gap-2">
-                <Bot size={16} className="text-indigo-400" /> 🤖 AI ko Bolkar ya Likhkar Call / Order Dein
-              </h3>
-              <span className="text-[11px] text-indigo-300">
-                e.g. &ldquo;10 plumbers ko call lagao&rdquo; ya &ldquo;9876543210 ko call lagao&rdquo;
-              </span>
+          {/* Equal AI Hero Voice & Chat Command Card + Carrier Toggle */}
+          <div className="bg-[#111114] border border-white/10 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Bot size={16} className="text-emerald-400" /> AI Call Command Center
+                </h3>
+                <p className="text-xs text-zinc-400">Bolkar ya likhkar call/order dein — SIM ya Cloud Server me se koi ek chunein.</p>
+              </div>
+              <div className="inline-flex bg-[#09090B] border border-white/10 p-1 rounded-xl self-start">
+                {[
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'sim', label: 'Home SIM' },
+                  { id: 'plivo', label: 'Cloud Server' }
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setGatewayCarrier(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                      gatewayCarrier === opt.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <form onSubmit={handleGatewayAiCommand} className="flex items-center gap-2">
+
+            <form onSubmit={(e) => handleGatewayAiCommand(e)} className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={startAiCmdVoice}
                 className={`p-2.5 rounded-xl border text-xs transition-all ${
                   isAiCmdListening
                     ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
-                    : 'bg-[#181824] border-gray-700 text-indigo-300 hover:text-white'
+                    : 'bg-[#09090B] border-white/10 text-emerald-400 hover:bg-white/5'
                 }`}
-                title="Bolkar AI ko order dein"
+                title="Speak AI Call Command"
               >
-                {isAiCmdListening ? <MicOff size={15} /> : <Mic size={15} />}
+                {isAiCmdListening ? <MicOff size={16} /> : <Mic size={16} />}
               </button>
               <input
                 type="text"
                 value={aiCmdInput}
                 onChange={(e) => setAiCmdInput(e.target.value)}
-                placeholder='Bolkar ya likhkar bolein: "10 plumbers ko call lagao" ya "9876543210 ko call lagao"...'
-                className="flex-1 bg-[#0b0c12] border border-gray-700 text-white rounded-xl px-3.5 py-2 text-xs outline-none focus:border-indigo-500"
+                placeholder='Bolein ya likhein: "10 plumbers ko call lagao" ya "9876543210 ko call lagao"'
+                className="flex-1 bg-[#09090B] border border-white/10 text-white rounded-xl px-4 py-2.5 text-xs outline-none focus:border-emerald-500/60"
               />
               <button
                 type="submit"
                 disabled={aiCmdLoading || !aiCmdInput.trim()}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition-all disabled:opacity-50"
+                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs transition-all disabled:opacity-50"
               >
-                {aiCmdLoading ? 'Processing...' : 'Send / Call 🚀'}
+                {aiCmdLoading ? 'Working...' : 'Run'}
               </button>
             </form>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '10 Plumbers ko Call', cmd: '10 plumbers ko call lagao' },
+                { label: 'All Painters ko Call', cmd: 'sabhi painters ko call lagao' },
+                { label: 'Mistri / Thekedar', cmd: 'sabhi contractors ko call lagao' }
+              ].map(chip => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => handleGatewayAiCommand(null, chip.cmd)}
+                  className="px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-medium text-zinc-300 transition"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
             {aiCmdReply && (
-              <div className="bg-[#0b0c12] border border-indigo-500/30 rounded-xl p-3 text-xs text-gray-200 whitespace-pre-line">
+              <div className="bg-[#09090B] border border-white/10 rounded-xl p-3.5 text-xs text-zinc-200 whitespace-pre-line leading-relaxed">
                 {aiCmdReply}
               </div>
             )}
@@ -3079,6 +3115,18 @@ export default function Calls() {
                         <p className="text-xs text-gray-300 whitespace-pre-line leading-relaxed">
                           {t.transcript || 'Call summary / transcript abhi update ho raha hai.'}
                         </p>
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTranscriptDrawer(t)}
+                            className="text-[11px] font-semibold text-emerald-400 hover:underline"
+                          >
+                            View Full Baatcheet →
+                          </button>
+                          {t.recordingUrl && (
+                            <span className="text-[10px] text-zinc-400">🎧 Audio Available</span>
+                          )}
+                        </div>
                         {t.recordingUrl && (
                           <audio controls src={t.recordingUrl} className="w-full h-8 mt-1" />
                         )}
@@ -3140,6 +3188,39 @@ export default function Calls() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Clean Equal-AI Slide-Over Baatcheet / Transcript Drawer */}
+      {selectedTranscriptDrawer && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
+          <div className="w-full max-w-md bg-[#111114] border-l border-white/10 h-full flex flex-col p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">{selectedTranscriptDrawer.contactName}</h3>
+                <p className="text-xs text-zinc-400">{selectedTranscriptDrawer.contactPhone} • {selectedTranscriptDrawer.roleId}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTranscriptDrawer(null)}
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold uppercase">
+                {selectedTranscriptDrawer.outcome}
+              </span>
+              <span className="text-zinc-400">Duration: {selectedTranscriptDrawer.durationSeconds || 0}s</span>
+            </div>
+            <div className="flex-1 overflow-y-auto bg-[#09090B] border border-white/10 rounded-xl p-4 text-xs text-zinc-200 whitespace-pre-line leading-relaxed">
+              {selectedTranscriptDrawer.transcript || 'Is call ki baatcheet / transcript text abhi generate ho raha hai.'}
+            </div>
+            {selectedTranscriptDrawer.recordingUrl && (
+              <audio controls src={selectedTranscriptDrawer.recordingUrl} className="w-full h-9" />
+            )}
+          </div>
         </div>
       )}
 

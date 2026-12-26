@@ -58,7 +58,7 @@ exports.getTrainingData = async (req, res) => {
 // @route   POST /api/ai/webchat
 exports.handleWebChat = async (req, res) => {
   try {
-    const { message } = req.body;
+    const { message, preferredCarrier = '' } = req.body;
     if (!message) return res.status(400).json({ success: false, message: 'Message is required' });
 
     const systemContext = `
@@ -300,7 +300,7 @@ exports.handleDashboardAssistant = async (req, res) => {
   try {
     const userId = req.user?._id || req.user?.id;
     if (!userId) return res.status(401).json({ success: false, message: 'Unauthorized' });
-    const { message } = req.body;
+    const { message, preferredCarrier = '' } = req.body;
     
     if (!message) return res.status(400).json({ success: false, message: 'Message is required' });
     console.log(`🤖 [Dashboard Assistant] Received message: "${message}" from user: ${userId}`);
@@ -684,6 +684,8 @@ ${onboardingChecklist}
           } else {
             const device = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
             const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
+            const carrierChoice = String(preferredCarrier || cmd.carrier || 'auto').toLowerCase();
+            const useSimFirst = carrierChoice === 'sim' || (!hasPlivo && Boolean(device));
             let dialed = 0;
             for (const c of contacts) {
               const digits = String(c.phone || '').replace(/\D/g, '');
@@ -699,7 +701,7 @@ ${onboardingChecklist}
                 },
                 { upsert: true, new: true }
               );
-              if (hasPlivo) {
+              if (!useSimFirst && hasPlivo) {
                 await placePlivoOutboundCall({ userId, phoneNumber: cleanTen, leadId: leadDoc._id, mode: 'platform', customGoal: perGoal, host: req.get('host') || 'dealclose-ai.onrender.com' }).catch(() => {});
                 dialed++;
               } else if (device) {
@@ -719,7 +721,7 @@ ${onboardingChecklist}
           const GatewayDevice = require('../models/gatewayDeviceModel');
           const CallingContact = require('../models/callingContactModel');
           const { placePlivoOutboundCall } = require('./plivo.webhook.controller');
-          const carrierPref = String(cmd.carrier || (/plivo|cloud/i.test(message) ? 'plivo' : 'auto')).toLowerCase();
+          const carrierPref = String(preferredCarrier || cmd.carrier || (/plivo|cloud/i.test(message) ? 'plivo' : 'auto')).toLowerCase();
           const device = await GatewayDevice.findOne({ userId, isOnline: true, isActive: { $ne: false } });
           const hasPlivo = Boolean(process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN);
 
